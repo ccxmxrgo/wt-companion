@@ -380,10 +380,7 @@ impl Runner {
     fn start_battle(&mut self, cfg: &Config) {
         self.in_battle = true;
         self.battle = Battle { started: Some(Instant::now()), ..Default::default() };
-        self.battle.teams.anchor(&me_key(cfg));
-        for f in &cfg.friends {
-            self.battle.teams.anchor(f.trim());
-        }
+        self.sync_anchors(cfg);
         let army = self.ind.army().map(str::to_string);
         self.battle.army = army.clone();
         match self.e.recorder.lock().unwrap().start_match(army.as_deref(), &cfg.player_name) {
@@ -728,7 +725,16 @@ impl Runner {
         self.battle.tier = tier::estimate(my_br, &seen);
     }
 
+    /// You + friends anchor the friendly side. Re-applied every tick so that
+    /// setting the nickname mid-battle (common on first run) works at once.
+    fn sync_anchors(&mut self, cfg: &Config) {
+        let me = me_key(cfg);
+        let friends = cfg.friends.iter().map(|f| f.trim()).filter(|f| !f.is_empty());
+        self.battle.teams.set_anchors(std::iter::once(me.as_str()).chain(friends));
+    }
+
     fn lineup(&mut self, cfg: &Config) -> Lineup {
+        self.sync_anchors(cfg);
         let me = me_key(cfg);
         let domain = self.domain();
         let db = self.e.brdb.read().unwrap();

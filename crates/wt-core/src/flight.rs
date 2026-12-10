@@ -56,6 +56,11 @@ pub struct Alert {
 }
 
 /// Exponential moving average with a time constant.
+/// Above this heading change rate a sample is treated as a discontinuity.
+const MAX_TURN_DPS: f64 = 150.0;
+/// Samples further apart than this can't give a meaningful turn rate.
+const MAX_TURN_GAP_S: f64 = 2.0;
+
 #[derive(Debug, Clone, Default)]
 struct Ema {
     v: Option<f64>,
@@ -146,9 +151,15 @@ impl FlightTracker {
                 } else if d < -180.0 {
                     d += 360.0;
                 }
-                let r = self.turn.push((d / dt).abs(), dt, 0.8);
-                i.turn_rate_dps = Some(r);
-                i.turn_time_s = if r > 1.0 { Some(360.0 / r) } else { None };
+                let inst = (d / dt).abs();
+                // A heading jump (respawn, teleport, a stalled poll) is not a turn:
+                // no aircraft changes heading at > MAX_TURN_DPS. Rebase instead of
+                // feeding a huge spike into the average.
+                if inst <= MAX_TURN_DPS && dt <= MAX_TURN_GAP_S {
+                    let r = self.turn.push(inst, dt, 0.8);
+                    i.turn_rate_dps = Some(r);
+                    i.turn_time_s = if r > 1.0 { Some(360.0 / r) } else { None };
+                }
             }
             self.last_heading = Some(hd);
         }
@@ -282,6 +293,20 @@ mod tests {
         assert!(a.iter().any(|a| a.code == "wep" && a.level == Level::Critical));
         // energy height: 1000 + 100^2 / 19.6 ≈ 1509.9
         assert!((f.info.energy_height_m.unwrap() - 1509.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn heading_jump_is_not_a_turn() {
+        let mut f = FlightTracker::default();
+        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: None };
+        let s = st(json!({"valid":true,"H, m":1000,"TAS, km/h":360}));
+        // 0.2 s ticks, flying straight at 90°, then the heading snaps to 270°.
+        for k in 0..20 {
+            let hd = if k < 10 { 90.0 } else { 270.0 };
+            f.update(k as f64 * 0.2, &s, &ind(json!({"valid":true,"compass": hd})), None, &lim);
+        }
+        assert!(f.info.turn_rate_dps.unwrap() < 1.0, "got {:?}", f.info.turn_rate_dps);
+        assert!(f.info.turn_time_s.is_none());
     }
 
     #[test]

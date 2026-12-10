@@ -91,6 +91,15 @@ impl TeamGraph {
         }
     }
 
+    /// Replace the anchor set (you + friends). Called every tick so a nickname
+    /// or friend list changed mid-battle takes effect immediately.
+    pub fn set_anchors<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        self.anchors.clear();
+        for n in names {
+            self.anchor(n);
+        }
+    }
+
     pub fn touch(&mut self, name: &str) {
         self.id(name);
     }
@@ -134,6 +143,17 @@ mod tests {
         g.opposed("f1", "e2"); // now connected
         assert_eq!(g.team_of("e2"), Team::Enemy);
         assert_eq!(g.team_of("f2"), Team::Friendly);
+    }
+
+    #[test]
+    fn anchors_can_change_mid_battle() {
+        let mut g = TeamGraph::new();
+        g.set_anchors(["\u{0}me"]); // battle started before the nickname was set
+        g.opposed("Carlos", "Jim");
+        assert_eq!(g.team_of("Jim"), Team::Unknown);
+        g.set_anchors(["Carlos"]);
+        assert_eq!(g.team_of("Carlos"), Team::Friendly);
+        assert_eq!(g.team_of("Jim"), Team::Enemy);
     }
 
     #[test]
