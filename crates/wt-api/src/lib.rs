@@ -3,6 +3,7 @@
 //! JSON the game's own browser map uses.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -211,10 +212,15 @@ pub struct ChatMsg {
     pub time: i64,
 }
 
+/// Called with `(path incl. query, raw response body)` for every successful
+/// response, before parsing. Used for raw captures.
+pub type Tap = Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Client {
     base: String,
     http: reqwest::Client,
+    tap: Option<Tap>,
 }
 
 impl Client {
@@ -224,16 +230,30 @@ impl Client {
             .no_proxy()
             .build()
             .expect("http client");
-        Self { base: base.into().trim_end_matches('/').to_string(), http }
+        Self { base: base.into().trim_end_matches('/').to_string(), http, tap: None }
+    }
+
+    /// Hand every raw response body to `tap` (see [`Tap`]).
+    pub fn with_tap(mut self, tap: Tap) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     pub fn base_url(&self) -> &str {
         &self.base
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+    async fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
         let url = format!("{}{}", self.base, path);
-        Ok(self.http.get(url).send().await?.error_for_status()?.json().await?)
+        let body = self.http.get(url).send().await?.error_for_status()?.bytes().await?.to_vec();
+        if let Some(tap) = &self.tap {
+            tap(path, &body);
+        }
+        Ok(body)
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        Ok(serde_json::from_slice(&self.get_bytes(path).await?)?)
     }
 
     pub async fn state(&self) -> Result<State> { self.get("/state").await }
@@ -252,11 +272,47 @@ impl Client {
 
     /// Raw map image bytes (PNG/JPEG) for the current battle.
     pub async fn map_image(&self, generation: Option<i64>) -> Result<Vec<u8>> {
-        let url = match generation {
-            Some(g) => format!("{}/map.img?gen={g}", self.base),
-            None => format!("{}/map.img", self.base),
-        };
-        Ok(self.http.get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
+        match generation {
+            Some(g) => self.get_bytes(&format!("/map.img?gen={g}")).await,
+            None => self.get_bytes("/map.img").await,
+        }
+    }
+}
+
+/// Raw capture format: one JSON object per line,
+/// `{"t": seconds since capture start, "path": "/state", "body": "<raw text>"}`.
+/// The body is kept as the exact text the game sent (even if it isn't valid
+/// JSON) so captures can become parser fixtures. `/map.img` is saved next to
+/// the capture as `map.img` instead.
+pub mod capture {
+    use std::io::BufRead;
+    use std::path::Path;
+
+    use serde::{Deserialize, Serialize};
+
+    pub const FILE_NAME: &str = "raw.jsonl";
+    pub const MAP_IMAGE: &str = "map.img";
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Entry {
+        pub t: f64,
+        pub path: String,
+        pub body: String,
+    }
+
+    impl Entry {
+        /// Path without the query string, e.g. `/hudmsg`.
+        pub fn endpoint(&self) -> &str {
+            self.path.split('?').next().unwrap_or(&self.path)
+        }
+    }
+
+    /// Read a capture file (or a capture folder holding `raw.jsonl`).
+    /// Unreadable lines are skipped, so a capture cut off mid-write still loads.
+    pub fn read(path: &Path) -> anyhow::Result<Vec<Entry>> {
+        let file = if path.is_dir() { path.join(FILE_NAME) } else { path.to_path_buf() };
+        let f = std::io::BufReader::new(std::fs::File::open(&file)?);
+        Ok(f.lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect())
     }
 }
 

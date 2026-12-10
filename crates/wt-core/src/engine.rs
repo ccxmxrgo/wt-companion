@@ -11,6 +11,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 use wt_api::{Client, Indicators, MapInfo, MapObj, State};
 
+use crate::capture::{captures_dir, RawCapture};
 use crate::brdb::{BrDb, Domain, GameMode};
 use crate::config::{strip_tag, Config, OverlayConfig};
 use crate::flight::{Alert, FlightInfo, FlightTracker, Level, VehicleLimits};
@@ -115,6 +116,8 @@ pub struct Snapshot {
     pub lights: serde_json::Value,
     pub db_generated: String,
     pub db_vehicles: usize,
+    /// Folder of the raw capture being written, if one is running.
+    pub capture_dir: Option<String>,
 }
 
 #[derive(Default)]
@@ -160,6 +163,7 @@ pub struct Shared {
     map_image: tokio::sync::Mutex<Option<CachedImage>>,
     client: RwLock<Client>,
     chat_translations: Mutex<HashMap<i64, String>>,
+    capture: Arc<RawCapture>,
 }
 
 pub type Engine = Arc<Shared>;
@@ -170,7 +174,8 @@ type CachedImage = (Option<i64>, Arc<Vec<u8>>);
 impl Shared {
     pub fn new(config: Config, recorder: Recorder) -> Engine {
         let (tx, _) = broadcast::channel(16);
-        let client = Client::new(config.game_url.clone());
+        let capture = RawCapture::new();
+        let client = make_client(&config.game_url, &capture);
         let brdb = load_brdb_override().unwrap_or_else(BrDb::bundled);
         Arc::new(Shared {
             config: RwLock::new(config),
@@ -183,6 +188,7 @@ impl Shared {
             map_image: tokio::sync::Mutex::new(None),
             client: RwLock::new(client),
             chat_translations: Mutex::new(HashMap::new()),
+            capture,
         })
     }
 
@@ -200,7 +206,7 @@ impl Shared {
 
     pub fn set_config(&self, c: Config) -> Result<()> {
         c.save()?;
-        *self.client.write().unwrap() = Client::new(c.game_url.clone());
+        *self.client.write().unwrap() = make_client(&c.game_url, &self.capture);
         *self.config.write().unwrap() = c;
         Ok(())
     }
@@ -219,6 +225,11 @@ impl Shared {
 
     pub fn overlay_edit(&self) -> bool {
         self.overlay_edit.load(Ordering::Relaxed)
+    }
+
+    /// Folder of the raw capture being written, if any.
+    pub fn capture_dir(&self) -> Option<std::path::PathBuf> {
+        self.capture.active_dir()
     }
 
     fn client(&self) -> Client {
@@ -346,6 +357,8 @@ impl Runner {
             }
         }
 
+        self.sync_capture(&cfg);
+
         if self.in_battle {
             self.track_vehicle(&cfg);
             if self.tick_n.is_multiple_of(5) {
@@ -375,6 +388,20 @@ impl Runner {
 
     fn domain(&self) -> Option<Domain> {
         self.battle.army.as_deref().and_then(Domain::from_army)
+    }
+
+    /// Keep a raw capture open exactly while in battle with the option on.
+    /// Checked every tick, so toggling it mid-battle works.
+    fn sync_capture(&mut self, cfg: &Config) {
+        let want = cfg.raw_capture && self.in_battle;
+        let active = self.e.capture.active_dir().is_some();
+        if want && !active {
+            if let Err(e) = self.e.capture.begin(&captures_dir()) {
+                tracing::warn!("raw capture: {e}");
+            }
+        } else if !want && active {
+            self.e.capture.end();
+        }
     }
 
     fn start_battle(&mut self, cfg: &Config) {
@@ -852,11 +879,18 @@ impl Runner {
             lights: self.lights.status(),
             db_generated: generated,
             db_vehicles: count,
+            capture_dir: self.e.capture.active_dir().map(|p| p.display().to_string()),
         };
         let json = Arc::new(serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()));
         *self.e.snapshot.write().unwrap() = json.clone();
         let _ = self.e.tx.send(json);
     }
+}
+
+/// 8111 client that hands every raw response to the capture (a no-op unless one is open).
+fn make_client(url: &str, capture: &Arc<RawCapture>) -> Client {
+    let c = capture.clone();
+    Client::new(url).with_tap(Arc::new(move |path, body| c.record(path, body)))
 }
 
 /// Internal key used for "you" in the team graph and player table.

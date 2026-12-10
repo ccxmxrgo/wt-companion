@@ -28,6 +28,9 @@ pub struct Config {
     pub lights: LightsConfig,
     pub translator: TranslatorConfig,
     pub overlay: OverlayConfig,
+    /// Save every raw 8111 response during battles to `captures/` (for debugging
+    /// and for building test fixtures; replay with `wt-mock --replay`).
+    pub raw_capture: bool,
 }
 
 impl Default for Config {
@@ -45,6 +48,7 @@ impl Default for Config {
             lights: LightsConfig::default(),
             translator: TranslatorConfig::default(),
             overlay: OverlayConfig::default(),
+            raw_capture: false,
         }
     }
 }

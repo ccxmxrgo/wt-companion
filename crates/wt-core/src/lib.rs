@@ -2,6 +2,7 @@
 //! features. The server and desktop app are thin layers over [`engine`].
 
 pub mod brdb;
+pub mod capture;
 pub mod config;
 pub mod engine;
 pub mod flight;

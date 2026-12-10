@@ -146,6 +146,11 @@ npx tauri build                      # Windows installer → target/release/bund
 low fuel, foreign chat) and a Pz.IV H ground battle (full uptier), so every feature can
 be developed without the game. Set your nickname to `Carlos` to match the script.
 
+To debug against real data, turn on **Settings → Raw capture (debug)** and play a battle.
+Each battle is saved under `%APPDATA%wt-companionptures`. Replay one through the
+app with `cargo run -p wt-mock -- --replay <that folder>` (close the game first: both use
+port 8111).
+
 For UI work, run `npm run dev --prefix ui` next to the headless server. Vite proxies
 `/api` to it.
 

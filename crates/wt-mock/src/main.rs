@@ -1,6 +1,7 @@
 //! Fake War Thunder telemetry server for developing without the game.
 //!
 //!   cargo run -p wt-mock -- [--port 8111] [--speed 1.0]
+//!   cargo run -p wt-mock -- --replay <capture folder or raw.jsonl> [--speed 1.0]
 //!
 //! Loops forever: an air battle (P-51D-5, partial uptier), a hangar break,
 //! a ground battle (Pz.IV H, full uptier), another hangar break. `--speed 5`
@@ -16,6 +17,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+mod replay;
 
 const PLAYER: &str = "Carlos";
 const BATTLE_S: f64 = 150.0;
@@ -301,6 +304,13 @@ async fn main() -> anyhow::Result<()> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8111);
     let speed: f64 = arg("--speed").and_then(|p| p.parse().ok()).unwrap_or(1.0);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    if let Some(path) = arg("--replay") {
+        let r = replay::Replay::load(std::path::Path::new(&path), speed)?;
+        println!("wt-mock replaying {path} ({:.0} s, speed ×{speed}) on http://127.0.0.1:{port}", r.duration());
+        axum::serve(listener, replay::router(Arc::new(r))).await?;
+        return Ok(());
+    }
     let app = Arc::new(App { t0: Instant::now(), speed });
     let router = Router::new()
         .route("/", get(index))
@@ -313,7 +323,6 @@ async fn main() -> anyhow::Result<()> {
         .route("/gamechat", get(gamechat))
         .route("/mission.json", get(mission))
         .with_state(app);
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("wt-mock listening on http://127.0.0.1:{port} (speed ×{speed})");
     axum::serve(listener, router).await?;
     Ok(())

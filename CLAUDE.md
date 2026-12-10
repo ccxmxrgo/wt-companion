@@ -54,6 +54,7 @@ npm run build --prefix ui              # REQUIRED before any cargo build: rust-e
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p wt-mock -- --speed 3      # fake game on :8111
+cargo run -p wt-mock -- --replay <capture folder>   # replay a raw capture on :8111
 cargo run -p wt-server --bin wt-companion-server   # headless, http://127.0.0.1:8112
 npx tauri dev                          # desktop app (overlay + tray)
 npx tauri build                        # installer -> target\release\bundle\
@@ -91,8 +92,12 @@ NOT yet done:
    - Battle start/end detection: `map_info.valid || indicators.valid` with a 4 s grace.
    - Wooting SDK function names/DLL name (`integrations.rs`), loaded at runtime with
      libloading; falls back from `wooting-rgb-sdk.dll` to `wooting-rgb-sdk64.dll`.
-   A good first step: add a debug "raw capture" option that saves the raw 8111 JSON
-   from a real battle to disk, then turn it into fixtures/tests.
+   Tool for this: Settings → "Raw capture (debug)" saves every raw 8111 response per
+   battle to `%APPDATA%wt-companionptures<time>aw.jsonl` (format and reader in
+   `wt_api::capture`, writer in `wt-core/src/capture.rs`). Play one back through the
+   whole app with `cargo run -p wt-mock -- --replay <folder>`. Next: capture a real air
+   and ground battle, check the list above against it, and copy trimmed captures into
+   test fixtures.
 
 ## Conventions
 

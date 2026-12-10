@@ -65,6 +65,8 @@ export interface Snapshot {
   test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg;
   map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
   db_generated: string; db_vehicles: number;
+  /** Folder of the raw 8111 capture being written, or null. */
+  capture_dir: string | null;
 }
 
 /** Subscribe to live snapshots (Server-Sent Events, auto-reconnects). */
