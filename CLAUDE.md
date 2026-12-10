@@ -67,14 +67,12 @@ Done and verified in a Linux sandbox: everything compiles (including the Tauri a
 clippy is clean, 22 unit tests pass, and the full app ran end-to-end against `wt-mock`
 (tier labels, team split, recorder, stats, test-flight perf, all four pages screenshotted).
 
+Also done on the Windows PC (2026-12-10): `cargo test --workspace` (22 pass) and clippy
+are clean on Windows; repo pushed to private `ccxmxrgo/wt-companion` (branch `main`), CI
+workflow at `.github/workflows/build.yml`, `.gitattributes` forces LF.
+
 NOT yet done:
-0. **CI workflow is parked at `ci/build.yml`** (the copy to this PC couldn't write into
-   `.github/`). Move it before the first commit:
-   `New-Item -ItemType Directory .github\workflows -Force; Move-Item ci\build.yml .github\workflows\build.yml; Remove-Item ci`
-1. **Git/GitHub**: this folder was copied over without `.git`. Run `git init -b main`,
-   commit, then create `ccxmxrgo/wt-companion` (e.g. `gh repo create ccxmxrgo/wt-companion
-   --private --source . --push`, ask the user whether it should be public or private).
-2. **Never built on Windows.** First `npx tauri dev` on this PC is the real test of the
+2. **Desktop app never launched on Windows.** First `npx tauri dev` on this PC is the real test of the
    transparent overlay on WebView2, click-through, tray and first-run flow.
 3. **Never tested against the real game.** Assumptions to check in the first real battle,
    in rough order of risk:
