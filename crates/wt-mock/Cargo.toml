@@ -1,0 +1,13 @@
+[package]
+name = "wt-mock"
+description = "Fake War Thunder localhost:8111 server that replays scripted battles, for testing without the game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+axum.workspace = true

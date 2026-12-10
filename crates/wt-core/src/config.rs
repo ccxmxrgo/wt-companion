@@ -1,0 +1,245 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use crate::brdb::GameMode;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Base URL of the game's telemetry server.
+    pub game_url: String,
+    /// Port for the companion's own dashboard / phone map server.
+    pub server_port: u16,
+    /// Listen on the whole LAN so a phone or tablet can open the map and gauges.
+    pub lan_access: bool,
+    /// Your in-game nickname exactly as it appears in the kill feed (without squadron tag).
+    pub player_name: String,
+    /// Friends / squadmates: always treated as your team in the lineup tracker.
+    pub friends: Vec<String>,
+    pub mode: GameMode,
+    /// Manually set lineup BR (the matchmaker uses your lineup's highest BR,
+    /// which the API can't see). `None` = use the highest vehicle you spawned in.
+    pub lineup_br_override: Option<f32>,
+    pub alerts: AlertConfig,
+    pub discord: DiscordConfig,
+    pub lights: LightsConfig,
+    pub translator: TranslatorConfig,
+    pub overlay: OverlayConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            game_url: wt_api::DEFAULT_BASE_URL.to_string(),
+            server_port: 8112,
+            lan_access: true,
+            player_name: String::new(),
+            friends: vec![],
+            mode: GameMode::Realistic,
+            lineup_br_override: None,
+            alerts: AlertConfig::default(),
+            discord: DiscordConfig::default(),
+            lights: LightsConfig::default(),
+            translator: TranslatorConfig::default(),
+            overlay: OverlayConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertConfig {
+    pub water_temp_warn_c: f64,
+    pub oil_temp_warn_c: f64,
+    /// Default continuous-WEP warning when no per-aircraft limit is known.
+    pub wep_warn_s: f64,
+    /// Per-vehicle overrides, keyed by vehicle id (e.g. "p-51d-5").
+    pub per_vehicle: HashMap<String, VehicleAlerts>,
+    /// Warn when remaining fuel time < time to base × this factor.
+    pub fuel_margin: f64,
+    pub sound: bool,
+}
+
+impl Default for AlertConfig {
+    fn default() -> Self {
+        Self {
+            water_temp_warn_c: 110.0,
+            oil_temp_warn_c: 95.0,
+            wep_warn_s: 240.0,
+            per_vehicle: HashMap::new(),
+            fuel_margin: 1.5,
+            sound: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VehicleAlerts {
+    pub water_temp_warn_c: Option<f64>,
+    pub oil_temp_warn_c: Option<f64>,
+    pub wep_limit_s: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordConfig {
+    pub enabled: bool,
+    pub webhook_url: String,
+    /// Shown as the webhook's username.
+    pub bot_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LightsConfig {
+    /// Wooting keyboards via the Wooting RGB SDK DLL (Windows).
+    pub wooting: bool,
+    pub wooting_dll: String,
+    /// Any HTTP endpoint (e.g. a Home Assistant webhook) that receives
+    /// `{"state": "hit" | "overheat" | "low_fuel" | "wep" | "idle"}`.
+    pub webhook: bool,
+    pub webhook_url: String,
+}
+
+impl Default for LightsConfig {
+    fn default() -> Self {
+        Self {
+            wooting: false,
+            wooting_dll: "wooting-rgb-sdk.dll".into(),
+            webhook: false,
+            webhook_url: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslatorProvider {
+    #[default]
+    None,
+    LibreTranslate,
+    DeepL,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranslatorConfig {
+    pub provider: TranslatorProvider,
+    /// LibreTranslate server URL (e.g. https://libretranslate.com or your own).
+    pub url: String,
+    pub api_key: String,
+    /// Target language code, e.g. "en" or "pt".
+    pub target: String,
+}
+
+impl Default for TranslatorConfig {
+    fn default() -> Self {
+        Self {
+            provider: TranslatorProvider::None,
+            url: "https://libretranslate.com".into(),
+            api_key: String::new(),
+            target: "en".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub show_tier: bool,
+    pub show_alerts: bool,
+    pub show_flight: bool,
+    pub show_fuel: bool,
+    pub show_lineup: bool,
+    pub show_chat: bool,
+    pub scale: f64,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            show_tier: true,
+            show_alerts: true,
+            show_flight: true,
+            show_fuel: true,
+            show_lineup: false,
+            show_chat: true,
+            scale: 1.0,
+        }
+    }
+}
+
+pub fn app_dir() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("wt-companion")
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        app_dir().join("config.json")
+    }
+
+    pub fn load_or_default() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let p = Self::path();
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(p, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+
+    pub fn is_me(&self, name: &str) -> bool {
+        !self.player_name.is_empty() && strip_tag(name).eq_ignore_ascii_case(self.player_name.trim())
+    }
+
+    pub fn is_friend(&self, name: &str) -> bool {
+        let n = strip_tag(name);
+        self.friends.iter().any(|f| f.trim().eq_ignore_ascii_case(n))
+    }
+}
+
+/// Remove a squadron tag such as `=ABC=`, `^ABC^`, `[ABC]`, `-ABC-` or `#ABC#`
+/// from the front of a nickname.
+pub fn strip_tag(name: &str) -> &str {
+    let n = name.trim();
+    let mut chars = n.char_indices();
+    if let Some((_, open)) = chars.next() {
+        let close = match open {
+            '[' => ']',
+            '=' | '^' | '-' | '#' | '~' | '*' | '|' | '_' => open,
+            _ => return n,
+        };
+        if let Some(end) = n[open.len_utf8()..].find(close) {
+            let rest = &n[open.len_utf8() + end + close.len_utf8()..];
+            if !rest.trim().is_empty() {
+                return rest.trim();
+            }
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_squad_tags() {
+        assert_eq!(strip_tag("=ABC= Carlos"), "Carlos");
+        assert_eq!(strip_tag("^GRMIO^ Carlos"), "Carlos");
+        assert_eq!(strip_tag("[TAG] Name"), "Name");
+        assert_eq!(strip_tag("Plain"), "Plain");
+        assert_eq!(strip_tag("-_-"), "-_-");
+    }
+}

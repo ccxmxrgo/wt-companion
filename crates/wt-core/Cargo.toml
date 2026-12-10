@@ -1,0 +1,20 @@
+[package]
+name = "wt-core"
+description = "Feature logic for WT Companion: tier detection, kill feed, recorder, alerts, integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wt-api = { path = "../wt-api" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+csv = "1"
+dirs = "5"
+libloading = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }

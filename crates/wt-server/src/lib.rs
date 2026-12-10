@@ -1,0 +1,250 @@
+//! HTTP server: serves the UI pages and a small JSON API over the engine.
+//!
+//! Read-only endpoints (snapshot, stream, map, stats) are open to the LAN so a
+//! phone or tablet can show the map and gauges. Anything that changes settings or
+//! reveals secrets (Discord webhook, API keys) only answers to this PC.
+
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
+use axum::http::{header, StatusCode, Uri};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream::Stream;
+use rust_embed::RustEmbed;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+use wt_core::config::{app_dir, Config};
+use wt_core::integrations::{post_discord, MatchSummary};
+use wt_core::recorder::Recorder;
+use wt_core::{Engine, Shared};
+
+#[derive(RustEmbed)]
+#[folder = "../../ui/dist"]
+struct Assets;
+
+pub struct Running {
+    pub engine: Engine,
+    pub port: u16,
+    pub lan_ip: Option<IpAddr>,
+}
+
+impl Running {
+    pub fn local_url(&self, page: &str) -> String {
+        format!("http://127.0.0.1:{}/{}", self.port, page.trim_start_matches('/'))
+    }
+}
+
+/// Start the engine and the web server on the current tokio runtime.
+pub async fn start(config: Config) -> Result<Running> {
+    let rec = Recorder::open(&app_dir().join("recorder.sqlite"))?;
+    let port = config.server_port;
+    let lan = config.lan_access;
+    let engine = Shared::new(config, rec);
+    tokio::spawn(wt_core::run(engine.clone()));
+
+    let app = router(engine.clone());
+    let bind: IpAddr = if lan { [0, 0, 0, 0].into() } else { [127, 0, 0, 1].into() };
+    let listener = tokio::net::TcpListener::bind((bind, port)).await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
+            tracing::error!("server: {e}");
+        }
+    });
+    Ok(Running { engine, port, lan_ip: if lan { lan_ip() } else { None } })
+}
+
+/// Best-effort LAN address (no packets are sent).
+pub fn lan_ip() -> Option<IpAddr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.168.0.1:9").ok()?;
+    s.local_addr().ok().map(|a| a.ip())
+}
+
+pub fn router(engine: Engine) -> Router {
+    let private = Router::new()
+        .route("/api/config", get(get_config).put(put_config))
+        .route("/api/test-mode", post(set_test_mode))
+        .route("/api/overlay-edit", post(set_overlay_edit))
+        .route("/api/brdb/refresh", post(refresh_brdb))
+        .route("/api/discord/test", post(discord_test))
+        .route("/api/matches/:id/delete", post(delete_match))
+        .route_layer(middleware::from_fn(local_only));
+
+    Router::new()
+        .route("/api/snapshot", get(snapshot))
+        .route("/api/stream", get(stream))
+        .route("/api/info", get(info))
+        .route("/api/stats", get(stats))
+        .route("/api/matches", get(matches))
+        .route("/api/matches/:id", get(match_detail))
+        .route("/api/perf", get(perf))
+        .route("/map.img", get(map_img))
+        .merge(private)
+        .fallback(static_file)
+        .with_state(engine)
+}
+
+async fn local_only(ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
+    if addr.ip().is_loopback() {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "settings can only be changed on the PC running WT Companion").into_response()
+    }
+}
+
+type ApiResult = Result<Response, (StatusCode, String)>;
+
+fn err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+async fn snapshot(State(e): State<Engine>) -> Response {
+    ([(header::CONTENT_TYPE, "application/json")], e.snapshot_json().as_str().to_owned()).into_response()
+}
+
+async fn stream(State(e): State<Engine>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let first = e.snapshot_json();
+    let rx = BroadcastStream::new(e.subscribe());
+    let s = tokio_stream::once(Ok(first))
+        .chain(rx)
+        .filter_map(|m| m.ok())
+        .map(|json: Arc<String>| Ok(Event::default().data(json.as_str())));
+    Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
+}
+
+async fn info(State(e): State<Engine>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Json<Value> {
+    let cfg = e.config();
+    let ip = if cfg.lan_access { lan_ip() } else { None };
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "port": cfg.server_port,
+        "lan_url": ip.map(|ip| format!("http://{ip}:{}/", cfg.server_port)),
+        "is_local": addr.ip().is_loopback(),
+        "data_dir": app_dir(),
+    }))
+}
+
+async fn get_config(State(e): State<Engine>) -> Json<Config> {
+    Json(e.config())
+}
+
+async fn put_config(State(e): State<Engine>, Json(c): Json<Config>) -> ApiResult {
+    e.set_config(c).map_err(err)?;
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
+#[derive(Deserialize)]
+struct On {
+    on: bool,
+}
+
+async fn set_test_mode(State(e): State<Engine>, Json(b): Json<On>) -> Json<Value> {
+    e.set_test_mode(b.on);
+    Json(json!({"ok": true}))
+}
+
+async fn set_overlay_edit(State(e): State<Engine>, Json(b): Json<On>) -> Json<Value> {
+    e.set_overlay_edit(b.on);
+    Json(json!({"ok": true}))
+}
+
+async fn refresh_brdb(State(e): State<Engine>) -> ApiResult {
+    let n = e.refresh_brdb().await.map_err(err)?;
+    Ok(Json(json!({"ok": true, "vehicles": n})).into_response())
+}
+
+async fn discord_test(State(e): State<Engine>) -> ApiResult {
+    let cfg = e.config();
+    let mut dc = cfg.discord.clone();
+    dc.enabled = true;
+    let s = MatchSummary {
+        player: if cfg.player_name.is_empty() { "Test pilot".into() } else { cfg.player_name.clone() },
+        army: Some("air".into()),
+        vehicles: vec![("P-51D-5".into(), Some(4.0))],
+        duration_s: 754.0,
+        kills: 3,
+        deaths: 1,
+        tier_label: "Uptier: at least +0.7 (match top ≥ 4.7) — test message".into(),
+        killed_by: vec!["Kurt (Bf 109 G-6)".into()],
+        victims: vec!["Ivan (Yak-3)".into(), "Sasha (La-7)".into(), "Hans (Bf 109 G-6)".into()],
+    };
+    post_discord(&dc, &s).await.map_err(err)?;
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
+async fn stats(State(e): State<Engine>) -> ApiResult {
+    let s = e.recorder.lock().unwrap().stats().map_err(err)?;
+    Ok(Json(s).into_response())
+}
+
+#[derive(Deserialize)]
+struct Limit {
+    limit: Option<i64>,
+}
+
+async fn matches(State(e): State<Engine>, Query(q): Query<Limit>) -> ApiResult {
+    let m = e.recorder.lock().unwrap().matches(q.limit.unwrap_or(100)).map_err(err)?;
+    Ok(Json(m).into_response())
+}
+
+async fn match_detail(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
+    let r = e.recorder.lock().unwrap();
+    let m = r.match_row(id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "no such match".into()))?;
+    let samples = r.samples(id).map_err(err)?;
+    let events = r.events(id).map_err(err)?;
+    Ok(Json(json!({"match": m, "samples": samples, "events": events})).into_response())
+}
+
+async fn delete_match(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
+    e.recorder.lock().unwrap().delete_match(id).map_err(err)?;
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
+async fn perf(State(e): State<Engine>) -> ApiResult {
+    let p = e.recorder.lock().unwrap().all_perf().map_err(err)?;
+    Ok(Json(p).into_response())
+}
+
+#[derive(Deserialize)]
+struct Gen {
+    gen: Option<i64>,
+}
+
+async fn map_img(State(e): State<Engine>, Query(q): Query<Gen>) -> ApiResult {
+    let bytes = e.map_image(q.gen).await.map_err(|x| (StatusCode::BAD_GATEWAY, x.to_string()))?;
+    let ct = if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
+        "image/svg+xml"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "no-cache")], bytes.as_ref().clone()).into_response())
+}
+
+async fn static_file(uri: Uri) -> Response {
+    let mut path = uri.path().trim_start_matches('/').to_string();
+    if path.is_empty() {
+        path = "index.html".into();
+    }
+    // Pretty URLs: /map -> map.html
+    let candidates = [path.clone(), format!("{path}.html")];
+    for p in candidates {
+        if let Some(f) = Assets::get(&p) {
+            let mime = mime_guess::from_path(&p).first_or_octet_stream();
+            return ([(header::CONTENT_TYPE, mime.as_ref())], f.data.into_owned()).into_response();
+        }
+    }
+    (StatusCode::NOT_FOUND, "not found").into_response()
+}

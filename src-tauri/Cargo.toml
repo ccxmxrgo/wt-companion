@@ -1,0 +1,22 @@
+[package]
+name = "wt-companion"
+description = "War Thunder companion: overlay, tier detector, phone map, stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+wt-core = { path = "../crates/wt-core" }
+wt-server = { path = "../crates/wt-server" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

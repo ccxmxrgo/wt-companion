@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.png" />
+    <title>WT Companion</title>
+  </head>
+  <body>
+    <header class="top">
+      <h1>WT <span>Companion</span></h1>
+      <span class="row small"><span id="conn" class="dot"></span><span id="connText" class="muted">connecting…</span></span>
+      <nav class="tabs" id="tabs">
+        <button data-tab="live" class="active">Live</button>
+        <button data-tab="stats">Stats</button>
+        <button data-tab="matches">Matches</button>
+        <button data-tab="perf">Test flights</button>
+        <button data-tab="settings">Settings</button>
+      </nav>
+      <span class="grow"></span>
+      <a href="/overlay" target="_blank" class="small">Overlay</a>
+      <a href="/map" target="_blank" class="small">Map</a>
+      <a href="/gauges" target="_blank" class="small">Gauges</a>
+    </header>
+    <main id="app"></main>
+    <script type="module" src="/src/dashboard.ts"></script>
+  </body>
+</html>

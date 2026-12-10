@@ -1,0 +1,15 @@
+{
+  "name": "wt-companion",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "ui": "npm --prefix ui run build",
+    "tauri": "tauri",
+    "build": "npm --prefix ui run build && tauri build",
+    "dev:mock": "cargo run -p wt-mock",
+    "dev:server": "cargo run -p wt-server --bin wt-companion-server"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0"
+  }
+}

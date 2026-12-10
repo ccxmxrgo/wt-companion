@@ -1,0 +1,299 @@
+//! Derived flight values: energy height, turn rate, WEP timer, fuel and
+//! time-to-base, plus the alert rules built on them.
+
+use serde::Serialize;
+use wt_api::{Indicators, MapInfo, MapObj, Side, State};
+
+use crate::config::AlertConfig;
+
+const G: f64 = 9.80665;
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FlightInfo {
+    pub tas_kmh: Option<f64>,
+    pub ias_kmh: Option<f64>,
+    pub alt_m: Option<f64>,
+    pub vy_ms: Option<f64>,
+    pub ny: Option<f64>,
+    pub mach: Option<f64>,
+    pub aoa_deg: Option<f64>,
+    /// Specific energy expressed as an altitude: h + v²/2g.
+    pub energy_height_m: Option<f64>,
+    /// Rate of change of energy height (m/s) — positive means gaining energy.
+    pub energy_rate_ms: Option<f64>,
+    pub turn_rate_dps: Option<f64>,
+    pub turn_time_s: Option<f64>,
+    pub throttle_pct: Option<f64>,
+    pub wep_active: bool,
+    pub wep_elapsed_s: f64,
+    pub wep_total_s: f64,
+    pub wep_limit_s: Option<f64>,
+    pub water_c: Option<f64>,
+    pub oil_c: Option<f64>,
+    pub water_warn_c: f64,
+    pub oil_warn_c: f64,
+    pub fuel_kg: Option<f64>,
+    pub fuel_max_kg: Option<f64>,
+    pub fuel_burn_kg_min: Option<f64>,
+    pub fuel_minutes: Option<f64>,
+    pub base_distance_km: Option<f64>,
+    pub time_to_base_min: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Info,
+    Warn,
+    Critical,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Alert {
+    pub level: Level,
+    pub code: &'static str,
+    pub text: String,
+}
+
+/// Exponential moving average with a time constant.
+#[derive(Debug, Clone, Default)]
+struct Ema {
+    v: Option<f64>,
+}
+
+impl Ema {
+    fn push(&mut self, x: f64, dt: f64, tau: f64) -> f64 {
+        let a = (dt / (tau + dt)).clamp(0.0, 1.0);
+        let n = match self.v {
+            Some(v) => v + a * (x - v),
+            None => x,
+        };
+        self.v = Some(n);
+        n
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct FlightTracker {
+    last_t: Option<f64>,
+    last_heading: Option<f64>,
+    last_energy: Option<f64>,
+    last_fuel: Option<f64>,
+    turn: Ema,
+    erate: Ema,
+    burn: Ema,
+    wep_start: Option<f64>,
+    wep_total: f64,
+    last_wep_tick: Option<f64>,
+    pub info: FlightInfo,
+}
+
+pub struct VehicleLimits {
+    pub water_warn_c: f64,
+    pub oil_warn_c: f64,
+    pub wep_limit_s: Option<f64>,
+}
+
+impl FlightTracker {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Feed one sample. `t` is seconds since an arbitrary epoch.
+    pub fn update(
+        &mut self,
+        t: f64,
+        st: &State,
+        ind: &Indicators,
+        map: Option<(&MapInfo, &[MapObj])>,
+        limits: &VehicleLimits,
+    ) {
+        let dt = self.last_t.map(|l| (t - l).max(1e-3)).unwrap_or(0.0);
+        let i = &mut self.info;
+        i.tas_kmh = st.tas_kmh();
+        i.ias_kmh = st.ias_kmh();
+        i.alt_m = st.altitude_m();
+        i.vy_ms = st.vy_ms();
+        i.ny = st.ny();
+        i.mach = st.mach();
+        i.aoa_deg = st.aoa_deg();
+        i.throttle_pct = st.throttle_pct();
+        i.water_c = st.water_temp_c();
+        i.oil_c = st.oil_temp_c();
+        i.fuel_kg = st.fuel_kg();
+        i.fuel_max_kg = st.fuel_max_kg();
+        i.water_warn_c = limits.water_warn_c;
+        i.oil_warn_c = limits.oil_warn_c;
+        i.wep_limit_s = limits.wep_limit_s;
+
+        // Energy height and its rate.
+        if let (Some(h), Some(v)) = (i.alt_m, i.tas_kmh) {
+            let v = v / 3.6;
+            let e = h + v * v / (2.0 * G);
+            i.energy_height_m = Some(e);
+            if let (Some(le), true) = (self.last_energy, dt > 0.0) {
+                i.energy_rate_ms = Some(self.erate.push((e - le) / dt, dt, 1.0));
+            }
+            self.last_energy = Some(e);
+        }
+
+        // Turn rate from compass heading, with wrap-around.
+        if let Some(hd) = ind.compass_deg() {
+            if let (Some(lh), true) = (self.last_heading, dt > 0.0) {
+                let mut d = hd - lh;
+                if d > 180.0 {
+                    d -= 360.0;
+                } else if d < -180.0 {
+                    d += 360.0;
+                }
+                let r = self.turn.push((d / dt).abs(), dt, 0.8);
+                i.turn_rate_dps = Some(r);
+                i.turn_time_s = if r > 1.0 { Some(360.0 / r) } else { None };
+            }
+            self.last_heading = Some(hd);
+        }
+
+        // WEP timer: throttle above 100% means WEP.
+        let wep = i.throttle_pct.map(|p| p > 100.5).unwrap_or(false);
+        if wep {
+            let start = *self.wep_start.get_or_insert(t);
+            if let Some(lt) = self.last_wep_tick {
+                self.wep_total += t - lt;
+            }
+            self.last_wep_tick = Some(t);
+            i.wep_elapsed_s = t - start;
+        } else {
+            self.wep_start = None;
+            self.last_wep_tick = None;
+            i.wep_elapsed_s = 0.0;
+        }
+        i.wep_active = wep;
+        i.wep_total_s = self.wep_total;
+
+        // Fuel burn (kg/min), only while fuel is decreasing.
+        if let (Some(f), Some(lf), true) = (i.fuel_kg, self.last_fuel, dt > 0.0) {
+            let used = lf - f;
+            if (0.0..50.0).contains(&used) {
+                let r = self.burn.push(used / dt * 60.0, dt, 20.0);
+                i.fuel_burn_kg_min = Some(r);
+                i.fuel_minutes = if r > 0.05 { Some(f / r) } else { None };
+            }
+        }
+        self.last_fuel = i.fuel_kg;
+
+        // Distance to the nearest friendly airfield.
+        if let Some((mi, objs)) = map {
+            i.base_distance_km = nearest_friendly_airfield_km(mi, objs);
+            i.time_to_base_min = match (i.base_distance_km, i.tas_kmh) {
+                (Some(d), Some(v)) if v > 50.0 => Some(d / v * 60.0),
+                _ => None,
+            };
+        }
+
+        self.last_t = Some(t);
+    }
+
+    pub fn alerts(&self, cfg: &AlertConfig) -> Vec<Alert> {
+        let i = &self.info;
+        let mut out = Vec::new();
+        if let Some(w) = i.water_c {
+            if w >= i.water_warn_c {
+                out.push(Alert { level: Level::Critical, code: "water", text: format!("Water {w:.0}°C — overheating") });
+            } else if w >= i.water_warn_c - 5.0 {
+                out.push(Alert { level: Level::Warn, code: "water", text: format!("Water {w:.0}°C — near limit") });
+            }
+        }
+        if let Some(o) = i.oil_c {
+            if o >= i.oil_warn_c {
+                out.push(Alert { level: Level::Critical, code: "oil", text: format!("Oil {o:.0}°C — overheating") });
+            } else if o >= i.oil_warn_c - 5.0 {
+                out.push(Alert { level: Level::Warn, code: "oil", text: format!("Oil {o:.0}°C — near limit") });
+            }
+        }
+        if i.wep_active {
+            let limit = i.wep_limit_s.unwrap_or(cfg.wep_warn_s);
+            let left = limit - i.wep_elapsed_s;
+            if left <= 0.0 {
+                out.push(Alert { level: Level::Critical, code: "wep", text: format!("WEP {:.0}s — past limit", i.wep_elapsed_s) });
+            } else if left <= 30.0 {
+                out.push(Alert { level: Level::Warn, code: "wep", text: format!("WEP {:.0}s left", left) });
+            }
+        }
+        if let (Some(fm), Some(tb)) = (i.fuel_minutes, i.time_to_base_min) {
+            if fm < tb * cfg.fuel_margin {
+                out.push(Alert {
+                    level: if fm < tb { Level::Critical } else { Level::Warn },
+                    code: "fuel",
+                    text: format!("Fuel {fm:.1} min, base {tb:.1} min away — RTB"),
+                });
+            }
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a.level));
+        out
+    }
+}
+
+/// Distance in km from the player marker to the nearest friendly airfield.
+pub fn nearest_friendly_airfield_km(mi: &MapInfo, objs: &[MapObj]) -> Option<f64> {
+    let (w, h) = mi.size_m()?;
+    let me = objs.iter().find(|o| o.icon == "Player")?;
+    let (px, py) = (me.x?, me.y?);
+    objs.iter()
+        .filter(|o| o.is_airfield() && matches!(o.side(), Side::Friendly | Side::Squad))
+        .filter_map(|o| {
+            let (cx, cy) = ((o.sx? + o.ex?) / 2.0, (o.sy? + o.ey?) / 2.0);
+            Some((((cx - px) * w).powi(2) + ((cy - py) * h).powi(2)).sqrt() / 1000.0)
+        })
+        .min_by(|a, b| a.partial_cmp(b).unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn st(v: serde_json::Value) -> State {
+        serde_json::from_value(v).unwrap()
+    }
+    fn ind(v: serde_json::Value) -> Indicators {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn wep_timer_and_turn_rate() {
+        let mut f = FlightTracker::default();
+        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: Some(20.0) };
+        for k in 0..30 {
+            let t = k as f64;
+            f.update(
+                t,
+                &st(json!({"valid":true,"H, m":1000,"TAS, km/h":360,"throttle 1, %":110,"Mfuel, kg":300.0 - t,"water temp 1, C":100})),
+                &ind(json!({"valid":true,"compass": (t * 18.0) % 360.0})),
+                None,
+                &lim,
+            );
+        }
+        assert!(f.info.wep_active);
+        assert!((f.info.wep_elapsed_s - 29.0).abs() < 1e-6);
+        assert!((f.info.turn_rate_dps.unwrap() - 18.0).abs() < 0.5);
+        assert!((f.info.turn_time_s.unwrap() - 20.0).abs() < 1.0);
+        assert!(f.info.fuel_burn_kg_min.unwrap() > 50.0);
+        let a = f.alerts(&AlertConfig::default());
+        assert!(a.iter().any(|a| a.code == "wep" && a.level == Level::Critical));
+        // energy height: 1000 + 100^2 / 19.6 ≈ 1509.9
+        assert!((f.info.energy_height_m.unwrap() - 1509.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn airfield_distance() {
+        let mi = MapInfo { valid: true, map_min: Some([0.0, 0.0]), map_max: Some([65536.0, 65536.0]), ..Default::default() };
+        let objs: Vec<MapObj> = serde_json::from_value(json!([
+            {"type":"aircraft","icon":"Player","color":"#faC81E","x":0.5,"y":0.5},
+            {"type":"airfield","color":"#174DFF","sx":0.5,"sy":0.6,"ex":0.5,"ey":0.6},
+            {"type":"airfield","color":"#fa0C00","sx":0.5,"sy":0.51,"ex":0.5,"ey":0.51}
+        ]))
+        .unwrap();
+        let d = nearest_friendly_airfield_km(&mi, &objs).unwrap();
+        assert!((d - 6.5536).abs() < 0.01);
+    }
+}

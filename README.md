@@ -1,0 +1,170 @@
+# WT Companion
+
+A War Thunder companion app that reads **only** the telemetry the game serves on
+`http://127.0.0.1:8111` while it's running. It never injects code, reads game memory
+or modifies game files.
+
+Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop app).
+
+## Features
+
+| | Feature | Where |
+|---|---|---|
+| 🎯 | **Up/downtier detector**: works out the match's BR range from the kill feed | overlay · dashboard · Discord |
+| 👥 | **Lineup tracker**: every player and vehicle seen, with BR, split into your team and the enemy team | dashboard · overlay |
+| 🌡️ | **Engine alerts**: water and oil overheating, WEP past its limit (with beep) | overlay · dashboard |
+| ⚡ | **Energy and turn helper**: energy height, energy gain/loss rate, climb, turn rate and turn time, G | overlay · gauges |
+| ⛽ | **Fuel vs. time-to-base**: minutes of fuel left against the time to the nearest friendly airfield, with an RTB warning | overlay |
+| 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid, zoom and tap-to-measure range | `/map` |
+| 🎛️ | **Second-screen gauges**: big dials for speed, altitude, climb, G, throttle, temps, fuel and energy (tanks: speed, rpm, crew) | `/gauges` |
+| 📼 | **Flight recorder**: every battle saved to SQLite, with altitude/speed/energy charts, kill/death markers and a ground track | Matches tab |
+| 📊 | **Personal stats**: K/D per vehicle, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
+| 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
+| 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
+| 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
+| 🌐 | **Chat translator**: translates foreign team/all chat on the fly | overlay · dashboard |
+
+## Is this allowed?
+
+War Thunder deliberately serves this data on `localhost:8111` (it powers the game's own
+browser map). Tools like WTRTI have used it for years. Gaijin's forum moderators have said that
+using these endpoints is generally fine as long as the tool isn't an **ESP-like overlay**.
+WT Companion is designed to stay on the right side of that line:
+
+- It only shows data about **your own vehicle**, the **kill feed** and the **minimap**, all
+  of which you can already see in-game.
+- It never attaches anything to enemies in the 3D view (no name tags, no boxes).
+- The tactical map is on a second screen, and it shows exactly what the minimap shows.
+
+Gaijin can change the rules or the API at any time, so use it at your own risk (see
+LICENSE).
+
+## Install (Windows)
+
+1. Download the installer (`WT Companion_x.y.z_x64-setup.exe`) from the
+   [Releases](../../releases) page, or from the latest
+   [build artifacts](../../actions).
+2. In War Thunder, set **Graphics → Mode** to **Borderless** (or Windowed). A
+   fullscreen game draws over any overlay.
+3. Start WT Companion. The dashboard opens: go to **Settings** and enter your in-game
+   nickname (without your squadron tag), plus any friends you usually squad with.
+4. Play. The overlay is click-through and only shows during battles.
+
+The app lives in the system tray (right-click it):
+
+- **Open dashboard**
+- **Hide/Show overlay**
+- **Move overlay widgets…**: drag the widgets where you want them, then choose **Lock
+  overlay**
+- **Open phone map here**
+
+### On your phone or tablet
+
+With **Allow phone / tablet on Wi-Fi** on (the default), open the address shown on the
+dashboard's Live tab, e.g. `http://192.168.1.20:8112/map` or `/gauges`. Windows may ask
+you to allow the app through the firewall; allow it on **Private** networks. Phones can
+only *view*: settings can only be changed on the PC.
+
+## How the tier detector works
+
+The matchmaker puts every lineup into a window `[top − 1.0, top]`, where *top* is the
+highest BR in the match. Two things are certain:
+
+- `top ≥` the highest BR seen in the kill feed (nobody can field a vehicle above the top).
+- `top ≤` your lineup BR + 1.0.
+
+So **every vehicle seen above you proves an uptier**, and once something a full 1.0 above
+you appears, it's a confirmed full uptier. Proving you're **top tier** is never 100% certain
+(people can bring lower vehicles), so after 6+ vehicles with nothing above you it says
+*Likely top tier*, or *Likely downtier* when vehicles ~0.7+ below you also show up.
+
+Limits worth knowing:
+
+- The API has no scoreboard, so the detector **needs a few kills** before it knows anything.
+- The matchmaker uses your **lineup's highest BR**, but the API only sees the vehicle
+  you're in. If you spawn something below your lineup's top BR, set **Lineup BR override**
+  in Settings. (If the kill feed shows something more than 1.0 above you, it adjusts
+  automatically and says so.)
+- In ground battles, aircraft and helicopters are ignored for tier purposes.
+- Vehicle names that the game shares between several vehicles resolve to the **lowest**
+  matching BR (marked `*`), so it never over-claims an uptier.
+
+Team sides are worked out the same way: every kill links two players on opposite teams,
+and you and your friends anchor your side. Players who aren't connected to you through a
+chain of kills yet are listed under *Team not known yet*.
+
+## Setting up the integrations
+
+**Discord**: in your Discord server, go to *Server Settings → Integrations → Webhooks → New
+Webhook → Copy Webhook URL*. Paste it into Settings → Discord, tick *Post match
+summaries*, and press *Send Discord test*.
+
+**Wooting keyboard**: download the 64-bit SDK DLL (`wooting-rgb-sdk.dll` or
+`wooting-rgb-sdk64.dll`) from
+[WootingKb/wooting-rgb-sdk releases](https://github.com/WootingKb/wooting-rgb-sdk/releases),
+put it in the app's install folder (or enter its full path in Settings), then tick
+*Wooting keyboard RGB*. When a battle event ends, your Wootility profile lighting comes back.
+
+**Smart lights / Home Assistant**: create an automation with a *Webhook* trigger and paste
+its URL. WT Companion POSTs `{"state": "hit" | "overheat" | "low_fuel" | "wep" | "idle"}`
+whenever the state changes.
+
+**Chat translator**: choose **LibreTranslate** (public `https://libretranslate.com` needs
+an API key; you can also self-host it with Docker) or **DeepL** (free API key, ending in
+`:fx`). Set *Translate into* to `en`, `pt` or another language code.
+
+**Test flights**: open the **Test flights** tab, press **Start test mode**, then fly a test
+flight: climb out on WEP, run level at a few altitudes, and do a full sustained turn.
+Results are merged per aircraft, and the measured WEP duration then drives the WEP
+warning in real battles.
+
+## BR data
+
+Battle ratings and vehicle names come from the community datamine
+([gszabi99/War-Thunder-Datamine](https://github.com/gszabi99/War-Thunder-Datamine)): BR
+is `economicRank / 3 + 1.0`. A snapshot ships inside the app. After a big patch with BR
+changes, press **Settings → Update BR data**.
+
+## Development
+
+Requirements: Rust (stable), Node 20+, and on Windows the WebView2 runtime (already
+present on Windows 10/11).
+
+```bash
+npm ci && npm ci --prefix ui
+npm run build --prefix ui            # the server embeds ui/dist, so build it first
+
+cargo run -p wt-mock -- --speed 3    # fake game: air battle, then ground battle, looping
+cargo run -p wt-server --bin wt-companion-server   # headless: open http://127.0.0.1:8112
+npx tauri dev                        # or the desktop app with overlay + tray
+
+cargo test --workspace
+npx tauri build                      # Windows installer → target/release/bundle/
+```
+
+`wt-mock` replays a scripted P-51D-5 air battle (partial uptier, overheating, WEP,
+low fuel, foreign chat) and a Pz.IV H ground battle (full uptier), so every feature can
+be developed without the game. Set your nickname to `Carlos` to match the script.
+
+For UI work, run `npm run dev --prefix ui` next to the headless server. Vite proxies
+`/api` to it.
+
+### Layout
+
+```
+crates/
+  wt-api/     typed client for localhost:8111 (state, indicators, map, hudmsg, chat)
+  wt-core/    engine + features: kill-feed parser, team inference, tier detector,
+              flight maths, recorder (SQLite), stats, test flights, Discord,
+              lights, translator, BR database (+ wt-brgen generator)
+  wt-server/  axum server: JSON API, SSE live stream, embedded UI
+  wt-mock/    fake game server with scripted battles
+ui/           TypeScript pages: dashboard, overlay, map, gauges (Vite, no framework)
+src-tauri/    desktop shell: transparent click-through overlay + tray
+```
+
+API, for building your own tools: `GET /api/snapshot`, `GET /api/stream` (SSE),
+`GET /api/stats`, `GET /api/matches`, `GET /api/matches/{id}`, `GET /api/perf`,
+`GET /map.img`.
+
+Data lives in `%APPDATA%\wt-companion\` (`config.json`, `recorder.sqlite`).

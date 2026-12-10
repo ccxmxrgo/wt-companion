@@ -1,0 +1,15 @@
+//! WT Companion core: everything that turns raw `localhost:8111` data into
+//! features. The server and desktop app are thin layers over [`engine`].
+
+pub mod brdb;
+pub mod config;
+pub mod engine;
+pub mod flight;
+pub mod integrations;
+pub mod killfeed;
+pub mod recorder;
+pub mod teams;
+pub mod testflight;
+pub mod tier;
+
+pub use engine::{run, Engine, Shared};

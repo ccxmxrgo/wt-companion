@@ -1,0 +1,148 @@
+// Shared types and helpers for every page.
+
+export type Level = "info" | "warn" | "critical";
+export type Side = "player" | "friendly" | "squad" | "enemy" | "neutral";
+export type TierStatus = "unknown" | "too_early" | "uptier" | "full_uptier" | "likely_top_tier";
+
+export interface Alert { level: Level; code: string; text: string }
+
+export interface FlightInfo {
+  tas_kmh: number | null; ias_kmh: number | null; alt_m: number | null;
+  vy_ms: number | null; ny: number | null; mach: number | null; aoa_deg: number | null;
+  energy_height_m: number | null; energy_rate_ms: number | null;
+  turn_rate_dps: number | null; turn_time_s: number | null;
+  throttle_pct: number | null; wep_active: boolean; wep_elapsed_s: number; wep_total_s: number;
+  wep_limit_s: number | null;
+  water_c: number | null; oil_c: number | null; water_warn_c: number; oil_warn_c: number;
+  fuel_kg: number | null; fuel_max_kg: number | null; fuel_burn_kg_min: number | null;
+  fuel_minutes: number | null; base_distance_km: number | null; time_to_base_min: number | null;
+}
+
+export interface TankInfo { speed_kmh: number | null; rpm: number | null; crew_total: number | null; crew_current: number | null }
+
+export interface Tier {
+  status: TierStatus; my_br: number | null; top_min: number | null; top_max: number | null;
+  uptier: number; seen: number; seen_far_below: number;
+  highest_seen: { vehicle: string; br: number } | null; label: string; confidence: number;
+}
+
+export interface LineupEntry {
+  player: string; vehicle: string; br: number | null; br_ambiguous: boolean;
+  vehicles_used: string[]; kills: number; deaths: number; is_me: boolean;
+}
+
+export interface MapObj {
+  type: string; icon: string; color: string; "color[]"?: [number, number, number];
+  blink?: number; x?: number; y?: number; dx?: number; dy?: number;
+  sx?: number; sy?: number; ex?: number; ey?: number;
+}
+
+export interface MapView {
+  generation: number | null; map_min: [number, number] | null; map_max: [number, number] | null;
+  grid_steps: [number, number] | null; grid_zero: [number, number] | null; objects: MapObj[];
+}
+
+export interface OverlayCfg {
+  show_tier: boolean; show_alerts: boolean; show_flight: boolean; show_fuel: boolean;
+  show_lineup: boolean; show_chat: boolean; scale: number;
+}
+
+export interface Band { alt_m: number; max_tas_kmh: number | null; best_climb_ms: number | null }
+export interface Perf {
+  bands: Record<string, Band>; top_speed_kmh: number | null; top_speed_alt_m: number | null;
+  best_turn_time_s: number | null; wep_longest_s: number | null; time_to_alt_s: Record<string, number>;
+}
+
+export interface Snapshot {
+  connected: boolean; in_battle: boolean; battle_time_s: number; army: string | null;
+  mode: "arcade" | "realistic" | "simulator"; player_name_set: boolean;
+  vehicle: { id: string; name: string; br: number | null } | null;
+  flight: FlightInfo | null; tank: TankInfo | null; alerts: Alert[]; tier: Tier;
+  lineup: { friendly: LineupEntry[]; enemy: LineupEntry[]; unknown: LineupEntry[] };
+  killfeed: { t: number; text: string; action: string | null; by_me: boolean; on_me: boolean }[];
+  chat: { id: number; sender: string; text: string; translated: string | null; enemy: boolean; mode: string }[];
+  my_kills: number; my_deaths: number; match_id: number | null;
+  test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg;
+  map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
+  db_generated: string; db_vehicles: number;
+}
+
+/** Subscribe to live snapshots (Server-Sent Events, auto-reconnects). */
+export function live(onSnap: (s: Snapshot) => void, onState?: (up: boolean) => void): () => void {
+  let es: EventSource | null = null;
+  let closed = false;
+  const open = () => {
+    es = new EventSource("/api/stream");
+    es.onopen = () => onState?.(true);
+    es.onmessage = (ev) => {
+      try { onSnap(JSON.parse(ev.data)); } catch { /* ignore partial */ }
+    };
+    es.onerror = () => {
+      onState?.(false);
+      es?.close();
+      if (!closed) setTimeout(open, 1500);
+    };
+  };
+  open();
+  return () => { closed = true; es?.close(); };
+}
+
+export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json() as Promise<T>;
+}
+
+export const esc = (s: unknown): string =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+export const num = (v: number | null | undefined, d = 0, unit = ""): string =>
+  v == null || !isFinite(v) ? "—" : `${v.toFixed(d)}${unit}`;
+
+export const br = (v: number | null | undefined): string => (v == null ? "?" : v.toFixed(1));
+
+export const mmss = (s: number): string => {
+  const m = Math.floor(s / 60);
+  const r = Math.floor(s % 60);
+  return `${m}:${r.toString().padStart(2, "0")}`;
+};
+
+export const tierClass = (t: Tier): string =>
+  ({ full_uptier: "bad", uptier: "warn", likely_top_tier: "good", too_early: "muted", unknown: "muted" }[t.status]);
+
+export const tierShort = (t: Tier): string => {
+  switch (t.status) {
+    case "full_uptier": return "FULL UPTIER +1.0";
+    case "uptier": return `UPTIER +${t.uptier.toFixed(1)}`;
+    case "likely_top_tier": return t.seen_far_below > 0 ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
+    case "too_early": return "TIER: WAIT…";
+    default: return "TIER: —";
+  }
+};
+
+/** Convert a map marker colour to a side. Mirrors the Rust logic. */
+export function sideOf(o: MapObj): Side {
+  if (o.icon === "Player") return "player";
+  let rgb = o["color[]"];
+  if (!rgb && /^#?[0-9a-f]{6}$/i.test(o.color)) {
+    const h = o.color.replace("#", "");
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+  }
+  if (!rgb) return "neutral";
+  const [r, g, b] = rgb;
+  if (b > r + 40 && b > g) return "friendly";
+  if (g > r + 40 && g > b + 40) return "squad";
+  if (r > g + 80 && r > b + 80) return "enemy";
+  return "neutral";
+}
+
+export const SIDE_COLORS: Record<Side, string> = {
+  player: "#ffd23f",
+  friendly: "#4d8dff",
+  squad: "#6bdc3a",
+  enemy: "#ff4d4d",
+  neutral: "#d0d0d0",
+};

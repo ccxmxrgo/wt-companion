@@ -1,0 +1,12 @@
+[package]
+name = "wt-api"
+description = "Typed client for War Thunder's local telemetry API (localhost:8111)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
