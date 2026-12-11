@@ -129,11 +129,34 @@ Done on Windows since then (2026-12-11):
   drawn on a map with that grid. Raw captures now fetch `/map.img` themselves, so
   replays show the terrain (older captures have none).
 
+- Your maps / heatmap (`wt-core/src/maps.rs`): the game never names a map, so a map's key
+  is a hash of its frame and grid (`/map_info.json`) plus the rounded positions of its capture
+  zones and airfields. Each recorder sample carries the key of the map it was taken on
+  (`samples.map`, added by migration), so a plane's air-map positions never mix into the
+  ground map. Kills and deaths are placed at your nearest sample within 4 s. The map picture
+  is saved once per key to `<data dir>/maps/<key>.img`; ThunderSpots' name is stored when its
+  grid matches. Endpoints: `/api/maps`, `/api/maps/:key`, `/api/maps/:key/img`.
+- Kill feed: an AI vehicle with a year in its name (`destroyed T-64A (1971)`) used to parse as
+  a player "T-64A" in vehicle "1971"; `parse_actor` now needs a letter in the vehicle. All 186
+  vehicle names in the real captures resolve in the BR database.
+- Auto-update: `tauri-plugin-updater`, manifest at the latest GitHub release's
+  `latest.json` (written by `scripts/updater-manifest.mjs`, which also fails the build if the
+  tag doesn't match the app version). Update signing key (Tauri's own, not Windows code
+  signing): `%USERPROFILE%\.tauri\wt-companion.key`, no password; the public key is in
+  tauri.conf.json; CI reads the private key from the `TAURI_SIGNING_PRIVATE_KEY` secret.
+  Losing the key means installed copies can never update again. A local `npx tauri build`
+  needs it in the environment:
+  `$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$env:USERPROFILE\.tauri\wt-companion.key"; $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""`.
+  Release = bump the version in Cargo.toml, package.json, ui/package.json and
+  tauri.conf.json, then push a `vX.Y.Z` tag.
+- Engine temperatures and throttle read the highest of every engine (`per_engine_max`), so a
+  twin's overheating engine 2 alerts; jets report no coolant.
+
 Still unverified against the real game:
 - Air battles (only ground battles have been captured so far): `/state` key names for
   jets and multi-engine aircraft, airfield markers, the fuel/time-to-base logic.
 - Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
-- Wooting SDK function/DLL names (`integrations.rs`).
+- Wooting SDK on a real keyboard (names and signatures match the SDK header).
 
 ## Conventions
 

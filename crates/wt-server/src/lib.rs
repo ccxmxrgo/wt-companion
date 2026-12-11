@@ -94,6 +94,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/test-mode", post(set_test_mode))
         .route("/api/overlay-edit", post(set_overlay_edit))
         .route("/api/app/show", post(show_app))
+        .route("/api/app/update", post(install_update))
         .route("/api/open-url", post(open_url))
         .route("/api/brdb/refresh", post(refresh_brdb))
         .route("/api/discord/test", post(discord_test))
@@ -108,6 +109,9 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/matches", get(matches))
         .route("/api/matches/:id", get(match_detail))
         .route("/api/perf", get(perf))
+        .route("/api/maps", get(maps))
+        .route("/api/maps/:key", get(map_heat))
+        .route("/api/maps/:key/img", get(saved_map_img))
         .route("/map.img", get(map_img))
         .merge(private)
         .fallback(static_file)
@@ -146,6 +150,16 @@ async fn stream(State(e): State<Engine>) -> Sse<impl Stream<Item = Result<Event,
 async fn show_app(State(e): State<Engine>) -> Json<Value> {
     e.show_dashboard.notify_one();
     Json(json!({ "app": "wt-companion" }))
+}
+
+/// The dashboard's "Install update" button. Only the desktop app installs
+/// updates; headless mode has none to offer.
+async fn install_update(State(e): State<Engine>) -> ApiResult {
+    if e.update_available.read().unwrap_or_else(PoisonError::into_inner).is_none() {
+        return Err((StatusCode::CONFLICT, "no update is waiting".into()));
+    }
+    e.install_update.notify_one();
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 /// Open a link in the user's normal browser (the app's windows are embedded
@@ -252,6 +266,37 @@ async fn match_detail(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult
     Ok(Json(json!({"match": m, "samples": samples, "events": events})).into_response())
 }
 
+async fn maps(State(e): State<Engine>) -> ApiResult {
+    let m = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).maps().map_err(err)?;
+    Ok(Json(m).into_response())
+}
+
+async fn map_heat(State(e): State<Engine>, Path(key): Path<String>) -> ApiResult {
+    if !wt_core::maps::valid_key(&key) {
+        return Err((StatusCode::BAD_REQUEST, "bad map key".into()));
+    }
+    let h = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).heat(&key).map_err(err)?;
+    let h = h.ok_or((StatusCode::NOT_FOUND, "no such map".into()))?;
+    Ok(Json(h).into_response())
+}
+
+/// A map picture saved during one of your battles (see `wt_core::maps`).
+async fn saved_map_img(Path(key): Path<String>) -> ApiResult {
+    let p = wt_core::maps::image_path(&key).ok_or((StatusCode::BAD_REQUEST, "bad map key".into()))?;
+    let bytes = tokio::fs::read(&p).await.map_err(|_| (StatusCode::NOT_FOUND, "no saved picture".into()))?;
+    Ok(([(header::CONTENT_TYPE, image_type(&bytes)), (header::CACHE_CONTROL, "max-age=86400")], bytes).into_response())
+}
+
+fn image_type(b: &[u8]) -> &'static str {
+    if b.starts_with(b"<svg") || b.starts_with(b"<?xml") {
+        "image/svg+xml"
+    } else if b.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else {
+        "image/jpeg"
+    }
+}
+
 async fn delete_match(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
     e.recorder.lock().unwrap_or_else(PoisonError::into_inner).delete_match(id).map_err(err)?;
     Ok(Json(json!({"ok": true})).into_response())
@@ -269,13 +314,7 @@ struct Gen {
 
 async fn map_img(State(e): State<Engine>, Query(q): Query<Gen>) -> ApiResult {
     let bytes = e.map_image(q.gen).await.map_err(|x| (StatusCode::BAD_GATEWAY, x.to_string()))?;
-    let ct = if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
-        "image/svg+xml"
-    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "image/png"
-    } else {
-        "image/jpeg"
-    };
+    let ct = image_type(&bytes);
     Ok(([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "no-cache")], bytes.as_ref().clone()).into_response())
 }
 

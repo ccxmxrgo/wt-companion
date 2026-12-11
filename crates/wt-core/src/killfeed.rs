@@ -86,6 +86,12 @@ pub fn parse_actor(s: &str) -> Option<Actor> {
     if player.is_empty() || vehicle.is_empty() {
         return None;
     }
+    // A bare AI vehicle with a year in its name, "T-64A (1971)", is not a player
+    // called "T-64A" in a vehicle called "1971": every real vehicle name has a
+    // letter in it (seen in real battles).
+    if !vehicle.chars().any(char::is_alphabetic) {
+        return None;
+    }
     Some(Actor { player, vehicle })
 }
 
@@ -162,6 +168,12 @@ mod tests {
         let e = parse("Bob (Pz.IV H) set afire Al (T-34 (1941))").unwrap();
         assert!(e.action.is_damage());
         assert_eq!(e.target.unwrap().vehicle, "T-34 (1941)");
+        // A real line: an AI tank whose name ends in its year.
+        let e = parse("=25FS= Bob (Leopard 2 (PzBtl 123)) destroyed T-64A (1971)").unwrap();
+        assert!(e.target.is_none());
+        assert_eq!(e.ai_target.as_deref(), Some("T-64A (1971)"));
+        assert_eq!(e.actor.vehicle, "Leopard 2 (PzBtl 123)");
+        assert!(parse("T-64A (1971) destroyed Bob (Leopard 1)").is_none_or(|e| e.actor.player != "T-64A"));
     }
 
     #[test]

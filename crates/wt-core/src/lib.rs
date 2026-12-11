@@ -8,6 +8,7 @@ pub mod engine;
 pub mod flight;
 pub mod integrations;
 pub mod killfeed;
+pub mod maps;
 pub mod recorder;
 pub mod teams;
 pub mod testflight;

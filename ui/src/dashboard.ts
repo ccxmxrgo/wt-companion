@@ -2,7 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
-  type FeedLine, type Lineup, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier,
+  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier,
 } from "./common";
 import { TacMap } from "./tacmap";
 
@@ -113,7 +113,26 @@ function renderStatus(s: Snapshot) {
   const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>REC</span>` : "";
   const r = document.getElementById("rec")!;
   if (r.innerHTML !== rec) r.innerHTML = rec;
+  // A new version found by the desktop app; quiet, beside the status, so it
+  // never competes with the verdict.
+  const upd = s.update_available ? `<button class="updbtn" id="upd-btn" title="Download and install WT Companion ${esc(s.update_available)}; the app restarts">Update ${esc(s.update_available)}</button>` : "";
+  const u = document.getElementById("upd")!;
+  if (u.innerHTML !== upd) u.innerHTML = upd;
 }
+
+document.getElementById("upd")!.addEventListener("click", async (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("#upd-btn");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await fetch("/api/app/update", { method: "POST" });
+    if (!r.ok) throw new Error(await r.text());
+    toast("Downloading the update. WT Companion restarts by itself when it's installed.", 8000);
+  } catch (err) {
+    b.disabled = false;
+    toast(`Couldn't start the update: ${(err as Error).message}. Try again from the tray icon menu.`, 8000);
+  }
+});
 
 live(
   (s) => {
@@ -467,13 +486,14 @@ let spotMap: TacMap | null = null;
 function renderSpots(s: Snapshot, v: LiveView) {
   const el = document.getElementById("lv-spots")!;
   const sp = v.kind === "battle" || v.kind === "last" ? v.spots : null;
-  el.hidden = !sp;
+  // The map picture needs the game's live map, so only in battle. It shows
+  // on every map; ThunderSpots adds the best squares when it knows the map.
+  const showMap = v.kind === "battle" && !!s.map;
+  el.hidden = !sp && !showMap;
   const early = v.kind === "battle" && s.battle_time_s < SPOTS_EARLY_S;
   el.classList.toggle("o4", early);
   el.classList.toggle("o7", !early);
-  // The map picture needs the game's live map, so only in battle.
   const link = document.getElementById("lv-spotmap-link")!;
-  const showMap = !!sp && v.kind === "battle" && !!s.map;
   link.hidden = !showMap;
   if (showMap) {
     const cv = document.getElementById("lv-spotmap") as HTMLCanvasElement;
@@ -482,7 +502,13 @@ function renderSpots(s: Snapshot, v: LiveView) {
     const d = spotMap.describe();
     if (cv.getAttribute("aria-label") !== d) cv.setAttribute("aria-label", d);
   }
-  if (!sp) { patch("lv-spots-top", ""); patch("lv-spots-credit", ""); return; }
+  if (!sp) {
+    patch("lv-spots-top", showMap
+      ? `<div class="head"><h2 class="h">Map</h2><a class="ext" href="/map" target="_blank">Open full map <span aria-hidden="true">↗</span></a></div>`
+      : "");
+    patch("lv-spots-credit", "");
+    return;
+  }
   const spot = (label: string, x: SpotView | null, cls: string) => x
     ? `<div class="${cls}"><span class="lab">${label}</span><span class="fig">${esc(x.sq)}<small>+${x.gain_pct}%</small></span></div>`
     : "";
@@ -575,12 +601,90 @@ async function renderStats() {
           }).join("")}</tbody></table>`
         : `<p class="empty"><b>No battles recorded yet.</b> Play one with the companion running and your vehicles show up here.</p>`}
     </section>
+    <section class="plate heat" id="st-maps"><div class="head"><h2 class="h">Your maps</h2></div><p class="empty">Loading…</p></section>
     <div class="cols">
       ${ranked("Who kills you most", s.top_killers, true)}
       ${ranked("Vehicles that kill you most", s.top_killer_vehicles)}
       ${ranked("Vehicles you destroy most", s.victims_vehicles)}
     </div>
   </div>`;
+  renderMapsPlate();
+}
+
+// Your maps: where you drive, score and die on each map, from your own battles.
+async function renderMapsPlate() {
+  const el = document.getElementById("st-maps");
+  if (!el) return;
+  let maps: MapSummary[];
+  try { maps = await api<MapSummary[]>("/api/maps"); } catch { maps = []; }
+  if (tab !== "stats" || !document.getElementById("st-maps")) return;
+  const head = `<div class="head"><h2 class="h">Your maps</h2><span class="count">${maps.length || ""}</span></div>`;
+  if (!maps.length) {
+    el.innerHTML = `${head}<p class="empty"><b>No maps yet.</b> Battles you play from now on are placed on their map: where you drove, where you scored and where you died.</p>`;
+    return;
+  }
+  const km = (m: MapSummary) => `${Math.round((m.frame.grid_size?.[0] ?? m.frame.map_max[0] - m.frame.map_min[0]) / 100) / 10} km`;
+  const title = (m: MapSummary) => m.name ? esc(m.name) : `Map ${m.number}`;
+  el.innerHTML = `${head}
+    <div class="heatgrid">
+      <table class="maplist"><thead><tr><th>Map</th><th class="num">Battles</th><th class="num">Hours</th></tr></thead><tbody>
+        ${maps.map((m) => `<tr data-key="${m.key}"><td><button class="rowlink" data-map="${m.key}" aria-controls="st-heat">${title(m)}</button> <span class="muted">${km(m)}${m.name ? "" : `<span class="when"> · last ${esc(new Date(m.last_seen).toLocaleDateString())}</span>`}</span></td><td class="fig num">${m.battles}</td><td class="fig num">${(m.minutes / 60).toFixed(1)}</td></tr>`).join("")}
+      </tbody></table>
+      <div class="heatview">
+        <canvas id="st-heat" role="img" aria-label="Heatmap"></canvas>
+        <p class="legend"><span class="li"><span class="k you"></span>Where you went, brighter is longer</span><span class="li"><span class="k kill"></span>Your kills</span><span class="li"><span class="k death"></span>Where you died</span></p>
+        <p class="session" id="st-heat-sum" aria-live="polite"></p>
+      </div>
+    </div>`;
+  const show = async (key: string) => {
+    el.querySelectorAll("tr[data-key]").forEach((r) => r.classList.toggle("on", (r as HTMLElement).dataset.key === key));
+    let h: Heat;
+    try { h = await api<Heat>(`/api/maps/${key}`); } catch (e) { document.getElementById("st-heat-sum")!.textContent = `Couldn't load this map: ${(e as Error).message}`; return; }
+    const cv = document.getElementById("st-heat") as HTMLCanvasElement | null;
+    if (!cv) return;
+    const max = Math.max(1, ...h.cells);
+    const heatMap = new TacMap(cv, {
+      compact: true, lockFit: true,
+      imageUrl: () => `/api/maps/${key}/img`,
+      emptyText: () => "",
+      overlay: (ctx, P, S) => {
+        const cell = S / h.n;
+        ctx.save();
+        ctx.filter = `blur(${Math.max(2, cell * 0.6)}px)`;
+        h.cells.forEach((c, i) => {
+          if (!c) return;
+          const [X, Y] = P((i % h.n) / h.n, Math.floor(i / h.n) / h.n);
+          ctx.fillStyle = `rgba(242,194,48,${(0.18 + 0.6 * Math.sqrt(c / max)).toFixed(3)})`;
+          ctx.fillRect(X, Y, cell + 0.5, cell + 0.5);
+        });
+        ctx.restore();
+        ctx.lineWidth = 2;
+        for (const [x, y] of h.kills) {
+          const [X, Y] = P(x, y);
+          ctx.fillStyle = "#f2c230"; ctx.strokeStyle = "#111315";
+          ctx.fillRect(X - 4, Y - 4, 8, 8); ctx.strokeRect(X - 4, Y - 4, 8, 8);
+        }
+        for (const [x, y] of h.deaths) {
+          const [X, Y] = P(x, y);
+          ctx.strokeStyle = "#111315"; ctx.lineWidth = 5;
+          ctx.beginPath(); ctx.moveTo(X - 5, Y - 5); ctx.lineTo(X + 5, Y + 5); ctx.moveTo(X + 5, Y - 5); ctx.lineTo(X - 5, Y + 5); ctx.stroke();
+          ctx.strokeStyle = "#e5533f"; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+      },
+    });
+    const fake = { connected: true, spots: null, map: { ...h.map.frame, generation: parseInt(key.slice(-6), 16), objects: [] } } as unknown as Snapshot;
+    heatMap.update(fake);
+    const i = maps.findIndex((m) => m.key === key);
+    const name = maps[i] ? title(maps[i]).replace(/&amp;/g, "&") : "this map";
+    const sum = `${h.map.battles} battle${h.map.battles === 1 ? "" : "s"} on ${name}: ${h.kills.length} kill${h.kills.length === 1 ? "" : "s"} and ${h.deaths.length} death${h.deaths.length === 1 ? "" : "s"} placed on the map.`;
+    document.getElementById("st-heat-sum")!.textContent = sum + (h.map.has_image ? "" : " The map picture is saved in your next battle on it.");
+    cv.setAttribute("aria-label", `Heatmap of ${name}. ${sum}`);
+  };
+  el.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-map]");
+    if (b) show(b.dataset.map!);
+  });
+  show(maps[0].key);
 }
 
 // ------------------------------------------------------------------ matches

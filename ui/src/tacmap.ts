@@ -14,6 +14,11 @@ export interface TacMapOptions {
   lockFit?: boolean;
   /** Text shown on an empty map. */
   emptyText?: (s: Snapshot | null) => string;
+  /** Where the map picture comes from (default: the game's live map). */
+  imageUrl?: (m: NonNullable<Snapshot["map"]>) => string;
+  /** Drawn over the terrain and grid, under the labels (the heatmap).
+   *  `P` turns a map position (0..1) into canvas pixels; `S` is the map's size in pixels. */
+  overlay?: (ctx: CanvasRenderingContext2D, P: (x: number, y: number) => readonly [number, number], S: number) => void;
 }
 
 /** The battle grid in normalised map coordinates (0..1 over the map image):
@@ -59,7 +64,7 @@ export class TacMap {
         // A new map: start fitted to its battle area.
         if (this.imgGen === undefined || this.opts.lockFit) this.fitGrid();
         this.imgGen = s.map.generation;
-        this.img.src = `/map.img?gen=${s.map.generation ?? ""}&t=${Date.now()}`;
+        this.img.src = this.opts.imageUrl?.(s.map) ?? `/map.img?gen=${s.map.generation ?? ""}&t=${Date.now()}`;
       }
     } else {
       this.imgGen = undefined;
@@ -277,6 +282,7 @@ export class TacMap {
         ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
       }
     }
+    this.opts.overlay?.(ctx, P, S);
     const me = m.objects.find((o) => o.icon === "Player");
     for (const o of m.objects) {
       if (o.x == null || o.y == null || o.icon === "Player") continue;

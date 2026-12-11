@@ -185,6 +185,9 @@ pub struct Snapshot {
     /// ThunderSpots view of this battle's map (Ground RB Domination maps it covers).
     pub spots: Option<SpotsView>,
     pub session_totals: SessionTotals,
+    /// A newer version of the desktop app that is ready to install (the
+    /// desktop shell checks GitHub Releases; always null in headless mode).
+    pub update_available: Option<String>,
 }
 
 #[derive(Default)]
@@ -245,6 +248,10 @@ pub struct Shared {
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
     pub thunderspots: ThunderSpots,
+    /// Set by the desktop shell when an update is found.
+    pub update_available: RwLock<Option<String>>,
+    /// Raised when the dashboard asks the desktop shell to install it.
+    pub install_update: tokio::sync::Notify,
 }
 
 pub type Engine = Arc<Shared>;
@@ -271,6 +278,8 @@ impl Shared {
             chat_translations: Mutex::new(HashMap::new()),
             capture,
             show_dashboard: tokio::sync::Notify::new(),
+            update_available: RwLock::new(None),
+            install_update: tokio::sync::Notify::new(),
             thunderspots: ThunderSpots::new(crate::config::app_dir().join("thunderspots")),
         })
     }
@@ -386,6 +395,12 @@ struct Runner {
     totals: SessionTotals,
     /// The open raw capture already asked the game for its map image.
     map_image_asked: bool,
+    /// Key of the map on screen and the map generation it was worked out for.
+    map_key: Option<(Option<i64>, String)>,
+    /// The current key is saved to the recorder (and named, when ThunderSpots
+    /// knew the map).
+    map_saved: bool,
+    map_named: bool,
 }
 
 impl Runner {
@@ -410,6 +425,9 @@ impl Runner {
             last: None,
             totals: SessionTotals::default(),
             map_image_asked: false,
+            map_key: None,
+            map_saved: false,
+            map_named: false,
         }
     }
 
@@ -473,6 +491,7 @@ impl Runner {
 
         if self.in_battle {
             self.classify_session();
+            self.track_map();
             self.track_vehicle(&cfg);
             self.ask_thunderspots(&cfg);
             if self.tick_n.is_multiple_of(5) {
@@ -920,6 +939,60 @@ impl Runner {
         self.battle.flight.update(t, &self.state, &self.ind, map, &limits);
     }
 
+    /// Work out which map is on screen (see [`crate::maps`]) and, in a real
+    /// battle, remember it with its picture for the heatmap.
+    fn track_map(&mut self) {
+        let gen = self.map_info.map_generation;
+        if self.map_key.as_ref().is_none_or(|(g, _)| *g != gen) {
+            if let Some(k) = crate::maps::map_key(&self.map_info, &self.map_objs) {
+                self.map_key = Some((gen, k));
+                self.map_saved = false;
+                self.map_named = false;
+            } else if self.map_key.is_some() {
+                self.map_key = None;
+            }
+        }
+        if self.battle.kind != SessionKind::Battle {
+            return;
+        }
+        let Some((_, key)) = self.map_key.clone() else { return };
+        let Some(frame) = crate::maps::MapFrame::from_info(&self.map_info) else { return };
+        // ThunderSpots' name, only when its squares belong to this map's grid.
+        let name = self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|sp| {
+            let same = frame.grid_zero.is_some_and(|z| (z[0] - sp.grid_zero[0]).abs() < 1.0 && (z[1] - sp.grid_zero[1]).abs() < 1.0)
+                && frame.grid_steps.is_some_and(|st| (st[0] - sp.grid_step).abs() < 0.5);
+            same.then(|| sp.name.clone())
+        });
+        if self.map_saved && (self.map_named || name.is_none()) {
+            return;
+        }
+        let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = rec.save_map(&key, &frame, name.as_deref()) {
+            tracing::warn!("saving map: {e}");
+            return;
+        }
+        drop(rec);
+        self.map_named |= name.is_some();
+        if !self.map_saved {
+            self.map_saved = true;
+            let Some(path) = crate::maps::image_path(&key) else { return };
+            if !path.exists() {
+                let e = self.e.clone();
+                tokio::spawn(async move {
+                    match e.map_image(gen).await {
+                        Ok(bytes) => {
+                            let _ = std::fs::create_dir_all(crate::maps::maps_dir());
+                            if let Err(err) = std::fs::write(&path, bytes.as_slice()) {
+                                tracing::warn!("saving map image: {err}");
+                            }
+                        }
+                        Err(err) => tracing::warn!("map image: {err}"),
+                    }
+                });
+            }
+        }
+    }
+
     fn record_sample(&mut self) {
         let Some(id) = self.battle.match_id else { return };
         if self.battle.last_sample.map(|t| t.elapsed() < Duration::from_millis(500)).unwrap_or(false) {
@@ -946,7 +1019,8 @@ impl Runner {
         if me.is_none() && !air && s.tas.is_none() {
             return; // dead / spectating, nothing to record
         }
-        let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_sample(id, &s);
+        let map = self.map_key.as_ref().filter(|(g, _)| *g == self.map_info.map_generation).map(|(_, k)| k.as_str());
+        let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_sample(id, &s, map);
     }
 
     fn update_test_flight(&mut self) {
@@ -1200,6 +1274,7 @@ impl Runner {
                 None
             },
             session_totals: self.totals.clone(),
+            update_available: self.e.update_available.read().unwrap_or_else(PoisonError::into_inner).clone(),
         };
         let json = Arc::new(serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()));
         *self.e.snapshot.write().unwrap_or_else(PoisonError::into_inner) = json.clone();

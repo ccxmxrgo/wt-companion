@@ -35,6 +35,17 @@ export type VehicleView = { id: string; name: string; br: number | null };
 /** A ThunderSpots spot (thunderspots.com): a grid square and how well first lives through it score. */
 export interface SpotView { sq: string; points: number; gain_pct: number; uv: [number, number] }
 /** ThunderSpots view of the battle's map. side is "north"/"south" in the site's terms. */
+/** The map frame saved with a map in your history (same fields as MapView). */
+export interface MapFrame {
+  map_min: [number, number]; map_max: [number, number];
+  grid_zero: [number, number] | null; grid_steps: [number, number] | null; grid_size: [number, number] | null;
+}
+export interface MapSummary {
+  key: string; name: string | null; number: number; frame: MapFrame; battles: number; minutes: number; last_seen: string; has_image: boolean;
+}
+/** Your positions on one map (row-major counts, n per row), and where your kills and deaths were. */
+export interface Heat { map: MapSummary; cells: number[]; n: number; kills: [number, number][]; deaths: [number, number][] }
+
 export interface SpotsView {
   /** The game grid the squares are named in (world metres). */
   grid_zero: [number, number];
@@ -95,6 +106,8 @@ export interface Perf {
 }
 
 export interface Snapshot {
+  /** A newer desktop app version ready to install, from GitHub Releases. */
+  update_available: string | null;
   connected: boolean; in_battle: boolean; battle_time_s: number; army: string | null;
   mode: "arcade" | "realistic" | "simulator"; player_name_set: boolean;
   vehicle: VehicleView | null;

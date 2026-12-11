@@ -46,7 +46,9 @@ LICENSE).
 
 1. Download the installer (`WT Companion_x.y.z_x64-setup.exe`) from the
    [Releases](../../releases) page, or from the latest
-   [build artifacts](../../actions).
+   [build artifacts](../../actions). The installer isn't code-signed yet, so Windows
+   SmartScreen may say "Windows protected your PC": click **More info**, then
+   **Run anyway**.
 2. In War Thunder, set **Graphics → Mode** to **Borderless** (or Windowed). A
    fullscreen game draws over any overlay.
 3. Start WT Companion. The dashboard opens: go to **Settings** and enter your in-game
@@ -63,7 +65,18 @@ The app lives in the system tray. Click it to open the dashboard; right-click fo
 - **Hide/Show overlay**, also from anywhere with **Ctrl+Shift+O** (even mid-battle)
 - **Move overlay widgets…**: drag a widget to give it its own place (double-click puts it
   back in the column), then choose **Lock overlay**
+- **Check for updates** / **Install update x.y.z**
 - **Quit WT Companion**
+
+Updates: the app checks GitHub Releases 30 seconds after it starts and every 6 hours. When
+a new version is out, the tray item and a button beside the status in the dashboard header
+offer it; nothing installs until you click. Updates are signed, and the app refuses one
+whose signature doesn't match.
+
+Your maps (Stats tab): every battle you play is placed on its map, so you can see where
+you drive or fly most, where your kills were and where you died. Maps ThunderSpots knows
+carry their name; the map picture is saved in your first battle on each map, so the
+heatmap works with the game closed.
 
 Closing the dashboard only hides it; the app keeps running in the tray. Windows reopen
 where you left them, also on a second monitor. Starting the app again while it runs just

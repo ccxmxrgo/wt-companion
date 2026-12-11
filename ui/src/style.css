@@ -132,6 +132,9 @@ nav.tabs button.active::after { transform: scaleX(1); height: 3px; bottom: 0; }
 .status .txt { font: 600 15px/1 var(--fig); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .sq { width: 9px; height: 9px; display: inline-block; background: var(--red); flex: none; }
 .sq.on { background: var(--green); }
+.updbtn { font: 700 13px/1 var(--fig); letter-spacing: .06em; text-transform: uppercase; padding: 7px 10px; background: var(--plate-3); color: var(--ink); border: 0; cursor: pointer; }
+.updbtn:hover { filter: brightness(1.2); }
+.updbtn:disabled { opacity: .6; cursor: default; }
 .sq.battle { background: var(--yellow); animation: beat 1.6s steps(2) infinite; }
 @keyframes beat { 50% { opacity: 0.35; } }
 .rec { display: inline-flex; align-items: center; gap: 6px; color: var(--red); font: 700 13px/1 var(--fig); letter-spacing: 0.1em; }
@@ -425,3 +428,18 @@ input[type="checkbox"] { width: 20px; height: 20px; padding: 0; accent-color: va
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* Your maps (Stats): the map list beside the heatmap. */
+.heat .heatgrid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.5fr); gap: 24px; align-items: start; }
+.heat .maplist tr.on td { background: var(--plate-3); }
+.heat .maplist .rowlink { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.heat .heatview canvas { display: block; width: 100%; aspect-ratio: 1; max-height: 640px; background: var(--ground); }
+.heat .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+.heat .legend .li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.heat .legend .k { display: inline-block; width: 10px; height: 10px; flex: none; }
+.heat .maplist { width: 100%; }
+.heat .legend .k.you { background: rgba(242, 194, 48, .45); }
+.heat .legend .k.kill { background: var(--yellow); outline: 2px solid var(--ground); }
+.heat .legend .k.death { background: linear-gradient(45deg, transparent 40%, var(--red) 40% 60%, transparent 60%), linear-gradient(-45deg, transparent 40%, var(--red) 40% 60%, transparent 60%); }
+@media (max-width: 900px) { .heat .heatgrid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .heat .maplist .when { display: none; } .heat .maplist th, .heat .maplist td { padding-left: 6px; padding-right: 6px; } }

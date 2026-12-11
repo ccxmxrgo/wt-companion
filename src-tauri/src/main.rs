@@ -22,6 +22,7 @@ use tauri::{
     WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_updater::{Update, UpdaterExt};
 use wt_core::config::{app_dir, Config};
 use wt_core::Engine;
 
@@ -32,6 +33,108 @@ struct AppState {
 
 /// The tray's "Hide/Show overlay" item, so the hotkey can keep its text in step.
 struct ToggleItem(MenuItem<tauri::Wry>);
+
+/// The tray's update item: "Check for updates", or "Install update X" once one is found.
+struct UpdateItem(MenuItem<tauri::Wry>);
+
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+/// Look for a newer release on GitHub (`plugins.updater` in tauri.conf.json).
+/// Checks 30 s after start and every 6 hours; the tray item and the dashboard
+/// offer the install, nothing installs by itself.
+fn start_update_checks(app: AppHandle, engine: Engine) {
+    {
+        let (app, engine) = (app.clone(), engine.clone());
+        tauri::async_runtime::spawn(async move {
+            loop {
+                engine.install_update.notified().await;
+                install_update(app.clone()).await;
+            }
+        });
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        loop {
+            check_update(&app, false).await;
+            tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+fn set_update_text(app: &AppHandle, text: &str, enabled: bool) {
+    if let Some(item) = app.try_state::<UpdateItem>() {
+        let _ = item.0.set_text(text);
+        let _ = item.0.set_enabled(enabled);
+    }
+}
+
+async fn check_update(app: &AppHandle, manual: bool) -> Option<Update> {
+    if UPDATING.load(Ordering::SeqCst) {
+        return None;
+    }
+    let found = match app.updater() {
+        Ok(u) => u.check().await,
+        Err(e) => Err(e),
+    };
+    let engine = app.state::<AppState>().engine.clone();
+    match found {
+        Ok(Some(u)) => {
+            tracing::info!("update {} available (running {})", u.version, u.current_version);
+            *engine.update_available.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(u.version.clone());
+            set_update_text(app, &format!("Install update {}", u.version), true);
+            if let Some(tray) = app.tray_by_id("tray") {
+                let _ = tray.set_tooltip(Some(format!("WT Companion: update {} ready", u.version)));
+            }
+            Some(u)
+        }
+        Ok(None) => {
+            if manual {
+                set_update_text(app, "Up to date (check again)", true);
+            }
+            None
+        }
+        Err(e) => {
+            tracing::warn!("update check: {e}");
+            if manual {
+                set_update_text(app, "Update check failed (try again)", true);
+            }
+            None
+        }
+    }
+}
+
+/// Download the update, then hand over to its installer, which closes this copy
+/// and starts the new one.
+async fn install_update(app: AppHandle) {
+    let Some(u) = check_update(&app, true).await else { return };
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    set_update_text(&app, &format!("Downloading update {}…", u.version), false);
+    match u.download(|_, _| {}, || {}).await {
+        Ok(bytes) => {
+            QUITTING.store(true, Ordering::SeqCst);
+            for w in app.webview_windows().values() {
+                if w.label() != "overlay" {
+                    save_placement(w);
+                }
+            }
+            if let Err(e) = u.install(bytes) {
+                tracing::warn!("update install: {e}");
+                QUITTING.store(false, Ordering::SeqCst);
+                UPDATING.store(false, Ordering::SeqCst);
+                set_update_text(&app, "Update failed (try again)", true);
+                return;
+            }
+            app.restart();
+        }
+        Err(e) => {
+            tracing::warn!("update download: {e}");
+            UPDATING.store(false, Ordering::SeqCst);
+            set_update_text(&app, "Update failed (try again)", true);
+        }
+    }
+}
 
 /// Hide or show the overlay from anywhere, even mid-battle.
 const OVERLAY_HOTKEY: &str = "Ctrl+Shift+O";
@@ -325,6 +428,7 @@ fn main() {
     let force_dashboard = std::env::args().any(|a| a == "--dashboard");
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -383,10 +487,12 @@ fn main() {
             }
             watch_autostart(running.engine.clone());
             let edit = MenuItem::with_id(app, "edit", "Move overlay widgets…", true, None::<&str>)?;
+            let update = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
+            app.manage(UpdateItem(update.clone()));
             let quit = MenuItem::with_id(app, "quit", "Quit WT Companion", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &gauges, &map, &sep, &toggle, &edit, &sep2, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &gauges, &map, &sep, &toggle, &edit, &sep2, &update, &quit])?;
 
             let edit_c = edit.clone();
             TrayIconBuilder::with_id("tray")
@@ -406,6 +512,18 @@ fn main() {
                     "gauges" => open_page(app, "gauges", "gauges", "WT Companion gauges", (900.0, 560.0), (360.0, 280.0)),
                     "map" => open_page(app, "map", "map", "WT Companion map", (720.0, 820.0), (320.0, 360.0)),
                     "toggle" => toggle_overlay(app),
+                    "update" => {
+                        let app = app.clone();
+                        let waiting = app.state::<AppState>().engine.update_available.read().map(|v| v.is_some()).unwrap_or(false);
+                        tauri::async_runtime::spawn(async move {
+                            if waiting {
+                                install_update(app).await;
+                            } else {
+                                set_update_text(&app, "Checking for updates…", false);
+                                check_update(&app, true).await;
+                            }
+                        });
+                    }
                     "edit" => {
                         let on = !app.state::<AppState>().engine.overlay_edit();
                         set_edit_mode(app, on, &edit_c);
@@ -423,6 +541,7 @@ fn main() {
                 })
                 .build(app)?;
 
+            start_update_checks(app.handle().clone(), running.engine.clone());
             if let Err(e) = create_overlay(app.handle()) {
                 tracing::warn!("overlay window: {e}");
             }

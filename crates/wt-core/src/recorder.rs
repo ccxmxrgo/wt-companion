@@ -7,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::killfeed::FeedEvent;
+use crate::maps::{heat_cells, Heat, MapFrame, MapSummary};
 
 pub struct Recorder {
     db: Connection,
@@ -144,6 +145,25 @@ impl Recorder {
             );
             "#,
         )?;
+        // Which map each sample was on (a plane in a ground battle moves to the
+        // air map). Added after release, so older databases get the column here.
+        let has_map: bool = db
+            .prepare("SELECT 1 FROM pragma_table_info('samples') WHERE name = 'map'")?
+            .exists([])?;
+        if !has_map {
+            db.execute("ALTER TABLE samples ADD COLUMN map TEXT", [])?;
+        }
+        db.execute_batch(
+            r#"
+            CREATE INDEX IF NOT EXISTS samples_map ON samples(map);
+            CREATE TABLE IF NOT EXISTS maps (
+                key TEXT PRIMARY KEY,
+                name TEXT,
+                frame TEXT NOT NULL,
+                last_seen TEXT NOT NULL
+            );
+            "#,
+        )?;
         // Close battles left open by a crash or the PC shutting down mid-battle.
         db.execute(
             "UPDATE matches SET ended_at = started_at,
@@ -196,13 +216,80 @@ impl Recorder {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
-    pub fn add_sample(&self, id: i64, s: &Sample) -> Result<()> {
+    /// `map` is the key of the map the position is on (see [`crate::maps`]).
+    pub fn add_sample(&self, id: i64, s: &Sample, map: Option<&str>) -> Result<()> {
         self.db.execute(
-            "INSERT INTO samples (match_id, t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![id, s.t, s.x, s.y, s.alt, s.tas, s.vy, s.ny, s.fuel, s.throttle, s.water, s.oil, s.energy],
+            "INSERT INTO samples (match_id, t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy, map)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![id, s.t, s.x, s.y, s.alt, s.tas, s.vy, s.ny, s.fuel, s.throttle, s.water, s.oil, s.energy, map],
         )?;
         Ok(())
+    }
+
+    /// Remember a map seen in battle. A known name is kept when none is given.
+    pub fn save_map(&self, key: &str, frame: &MapFrame, name: Option<&str>) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO maps (key, name, frame, last_seen) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(key) DO UPDATE SET name = COALESCE(excluded.name, maps.name), frame = excluded.frame, last_seen = excluded.last_seen",
+            params![key, name, serde_json::to_string(frame)?, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Every map you have position samples on, most recent first.
+    pub fn maps(&self) -> Result<Vec<MapSummary>> {
+        let mut q = self.db.prepare(
+            r#"SELECT m.key, m.name, m.frame, m.last_seen, m.rowid,
+                 (SELECT count(DISTINCT s.match_id) FROM samples s WHERE s.map = m.key),
+                 COALESCE((SELECT count(*) FROM samples s WHERE s.map = m.key), 0)
+               FROM maps m ORDER BY m.last_seen DESC, m.rowid DESC"#,
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (key, name, frame, last_seen, number, battles, n) = row?;
+            let Ok(frame) = serde_json::from_str::<MapFrame>(&frame) else { continue };
+            if battles == 0 {
+                continue;
+            }
+            let has_image = crate::maps::image_path(&key).is_some_and(|p| p.exists());
+            // Samples are taken every 0.5 s.
+            out.push(MapSummary { key, name, number, frame, battles, minutes: n as f64 * 0.5 / 60.0, last_seen, has_image });
+        }
+        Ok(out)
+    }
+
+    /// Where you drove or flew on one map, and where your kills and deaths were.
+    /// A kill or death is placed at your nearest position sample on that map
+    /// within 4 s of the kill-feed line.
+    pub fn heat(&self, key: &str) -> Result<Option<Heat>> {
+        let Some(map) = self.maps()?.into_iter().find(|m| m.key == key) else { return Ok(None) };
+        let mut q = self.db.prepare("SELECT x, y FROM samples WHERE map = ?1 AND x IS NOT NULL AND y IS NOT NULL")?;
+        let pts = q.query_map([key], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        let cells = heat_cells(pts.into_iter());
+        let mut near = self.db.prepare(
+            "SELECT x, y FROM samples WHERE match_id = ?1 AND map = ?2 AND x IS NOT NULL AND y IS NOT NULL
+               AND t > ?3 - 4 AND t < ?3 + 4 ORDER BY abs(t - ?3) LIMIT 1",
+        )?;
+        let mut place = |who: &str| -> Result<Vec<[f64; 2]>> {
+            let sql = format!(
+                "SELECT match_id, t FROM events WHERE {who} = 1 AND action IN ('destroyed','shot_down')
+                   AND match_id IN (SELECT DISTINCT match_id FROM samples WHERE map = ?1)"
+            );
+            let mut q = self.db.prepare(&sql)?;
+            let evs = q.query_map([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            let mut out = Vec::new();
+            for (m, t) in evs {
+                if let Some(p) = near.query_row(params![m, key, t], |r| Ok([r.get::<_, f64>(0)?, r.get::<_, f64>(1)?])).optional()? {
+                    out.push(p);
+                }
+            }
+            Ok(out)
+        };
+        let (kills, deaths) = (place("by_me")?, place("on_me")?);
+        Ok(Some(Heat { map, cells, n: crate::maps::HEAT_N, kills, deaths }))
     }
 
     pub fn add_event(&self, id: i64, t: f64, ev: &FeedEvent, raw: &str, by_me: bool, on_me: bool) -> Result<()> {
@@ -467,5 +554,32 @@ mod tests {
         l.sort();
         assert_eq!(l, ["leo1", "old_a", "tam"]);
         assert!(r.lineup_with("unknown", 3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn heat_places_kills_and_deaths_on_their_map_only() {
+        let r = Recorder::in_memory().unwrap();
+        let frame = MapFrame { map_min: [0.0, 0.0], map_max: [2048.0, 2048.0], grid_zero: Some([124.0, 1924.0]), grid_steps: Some([250.0, 250.0]), grid_size: Some([1800.0, 1800.0]) };
+        r.save_map("00000000000000aa", &frame, None).unwrap();
+        r.save_map("00000000000000aa", &frame, Some("Hollow Ford")).unwrap();
+        r.save_map("00000000000000aa", &frame, None).unwrap(); // keeps the name
+        let m = r.start_match(Some("tank"), "Carlos").unwrap();
+        let at = |t: f64, x: f64, y: f64| Sample { t, x: Some(x), y: Some(y), alt: None, tas: None, vy: None, ny: None, fuel: None, throttle: None, water: None, oil: None, energy: None };
+        r.add_sample(m, &at(9.5, 0.25, 0.75), Some("00000000000000aa")).unwrap();
+        r.add_sample(m, &at(19.0, 0.5, 0.5), Some("00000000000000aa")).unwrap();
+        // Later in a plane, on the air map: not part of this map's heat.
+        r.add_sample(m, &at(60.0, 0.9, 0.1), Some("00000000000000bb")).unwrap();
+        r.add_event(m, 10.0, &parse("Carlos (Pz.IV H) destroyed Hans (M4A1)").unwrap(), "k", true, false).unwrap();
+        r.add_event(m, 20.0, &parse("Ivan (T-34) destroyed Carlos (Pz.IV H)").unwrap(), "d", false, true).unwrap();
+        r.add_event(m, 61.0, &parse("Carlos (P-51D-5) shot down Ivan (Yak-3)").unwrap(), "k2", true, false).unwrap();
+        let maps = r.maps().unwrap();
+        assert_eq!(maps.len(), 1, "the air map has no saved frame, so it is not listed");
+        assert_eq!(maps[0].name.as_deref(), Some("Hollow Ford"));
+        assert_eq!(maps[0].battles, 1);
+        let h = r.heat("00000000000000aa").unwrap().unwrap();
+        assert_eq!(h.cells.iter().sum::<u32>(), 2);
+        assert_eq!(h.kills, vec![[0.25, 0.75]]);
+        assert_eq!(h.deaths, vec![[0.5, 0.5]]);
+        assert!(r.heat("00000000000000cc").unwrap().is_none());
     }
 }

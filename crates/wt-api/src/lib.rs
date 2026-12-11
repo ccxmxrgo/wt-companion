@@ -28,6 +28,12 @@ impl Flat {
     pub fn str(&self, key: &str) -> Option<&str> {
         self.0.get(key).and_then(Value::as_str)
     }
+    /// The highest value of a per-engine key over every engine the vehicle
+    /// reports: `per_engine_max("water temp", "C")` reads "water temp 1, C",
+    /// "water temp 2, C", … Twin- and four-engine planes number their engines.
+    pub fn per_engine_max(&self, name: &str, unit: &str) -> Option<f64> {
+        (1..=8).filter_map(|n| self.num(&format!("{name} {n}, {unit}"))).reduce(f64::max)
+    }
 }
 
 /// Aircraft/vehicle state from `/state`.
@@ -45,10 +51,12 @@ impl State {
     pub fn ny(&self) -> Option<f64> { self.0.num("Ny") }
     pub fn fuel_kg(&self) -> Option<f64> { self.0.num("Mfuel, kg") }
     pub fn fuel_max_kg(&self) -> Option<f64> { self.0.num("Mfuel0, kg") }
-    /// Throttle of engine 1 in percent. Above 100 means WEP is engaged.
-    pub fn throttle_pct(&self) -> Option<f64> { self.0.num("throttle 1, %") }
-    pub fn water_temp_c(&self) -> Option<f64> { self.0.num("water temp 1, C") }
-    pub fn oil_temp_c(&self) -> Option<f64> { self.0.num("oil temp 1, C") }
+    /// Highest engine throttle in percent. Above 100 means WEP (or afterburner) is engaged.
+    pub fn throttle_pct(&self) -> Option<f64> { self.0.per_engine_max("throttle", "%") }
+    /// The hottest engine's coolant; jets report none.
+    pub fn water_temp_c(&self) -> Option<f64> { self.0.per_engine_max("water temp", "C") }
+    /// The hottest engine's oil.
+    pub fn oil_temp_c(&self) -> Option<f64> { self.0.per_engine_max("oil temp", "C") }
 }
 
 /// Cockpit / vehicle indicators from `/indicators`.
@@ -334,6 +342,20 @@ mod tests {
         assert!(s.valid());
         assert_eq!(s.altitude_m(), Some(1500.0));
         assert_eq!(s.throttle_pct(), Some(110.0));
+    }
+
+    #[test]
+    fn reads_the_hottest_engine_and_jets_without_coolant() {
+        // A twin with engine 2 overheating, and a jet that reports thrust, no coolant.
+        let twin: State = serde_json::from_str(
+            r#"{"valid":true,"throttle 1, %":100,"throttle 2, %":100,"water temp 1, C":95,"water temp 2, C":121,"oil temp 1, C":80,"oil temp 2, C":84}"#,
+        )
+        .unwrap();
+        assert_eq!(twin.water_temp_c(), Some(121.0));
+        assert_eq!(twin.oil_temp_c(), Some(84.0));
+        let jet: State = serde_json::from_str(r#"{"valid":true,"throttle 1, %":104,"thrust 1, kgs":2400,"Mfuel, kg":900}"#).unwrap();
+        assert_eq!(jet.water_temp_c(), None);
+        assert_eq!(jet.throttle_pct(), Some(104.0));
     }
 
     #[test]
