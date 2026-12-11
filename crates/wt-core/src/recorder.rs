@@ -183,6 +183,19 @@ impl Recorder {
         Ok(())
     }
 
+    /// Vehicle ids you took into your last `n` finished battles that included
+    /// `vehicle_id`: your usual lineup around that vehicle.
+    pub fn lineup_with(&self, vehicle_id: &str, n: usize) -> Result<Vec<String>> {
+        let mut q = self.db.prepare(
+            "SELECT DISTINCT vehicle_id FROM match_vehicles WHERE match_id IN (
+                 SELECT v.match_id FROM match_vehicles v JOIN matches m ON m.id = v.match_id
+                 WHERE v.vehicle_id = ?1 AND m.ended_at IS NOT NULL
+                 ORDER BY v.match_id DESC LIMIT ?2)",
+        )?;
+        let rows = q.query_map(params![vehicle_id, n as i64], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     pub fn add_sample(&self, id: i64, s: &Sample) -> Result<()> {
         self.db.execute(
             "INSERT INTO samples (match_id, t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy)
@@ -429,5 +442,30 @@ mod tests {
         let rows = r.matches(10).unwrap();
         assert_eq!(rows[0].kills, 1);
         assert_eq!(rows[0].vehicles, "P-51D-5");
+    }
+
+    #[test]
+    fn learns_lineup_from_recent_finished_battles() {
+        let r = Recorder::in_memory().unwrap();
+        let battle = |vehicles: &[&str], finished: bool| {
+            let m = r.start_match(Some("tank"), "Carlos").unwrap();
+            for v in vehicles {
+                r.add_vehicle(m, v, v, None).unwrap();
+            }
+            if finished {
+                r.end_match(m, 300.0, None).unwrap();
+            }
+        };
+        battle(&["old_a", "leo1"], true);
+        battle(&["leo1", "tam"], true);
+        battle(&["gepard", "jet"], true); // other lineup
+        battle(&["leo1", "leo2"], false); // the battle running now: ignored
+        let mut l = r.lineup_with("leo1", 1).unwrap();
+        l.sort();
+        assert_eq!(l, ["leo1", "tam"]);
+        let mut l = r.lineup_with("leo1", 3).unwrap();
+        l.sort();
+        assert_eq!(l, ["leo1", "old_a", "tam"]);
+        assert!(r.lineup_with("unknown", 3).unwrap().is_empty());
     }
 }

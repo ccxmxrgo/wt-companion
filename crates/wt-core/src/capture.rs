@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use anyhow::Result;
@@ -56,7 +56,7 @@ impl RawCapture {
         }
         std::fs::create_dir_all(&dir)?;
         let out = BufWriter::new(File::create(dir.join(FILE_NAME))?);
-        *self.session.lock().unwrap() = Some(Session {
+        *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
             dir: dir.clone(),
             out,
             t0: Instant::now(),
@@ -70,7 +70,7 @@ impl RawCapture {
     }
 
     pub fn end(&self) {
-        if let Some(mut s) = self.session.lock().unwrap().take() {
+        if let Some(mut s) = self.session.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = s.out.flush();
             tracing::info!("raw capture saved: {} ({} KB)", s.dir.display(), s.bytes / 1024);
         }
@@ -78,12 +78,12 @@ impl RawCapture {
 
     /// Folder of the capture in progress, if any.
     pub fn active_dir(&self) -> Option<PathBuf> {
-        self.session.lock().unwrap().as_ref().map(|s| s.dir.clone())
+        self.session.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|s| s.dir.clone())
     }
 
     /// Feed one raw response. No-op when no capture is open.
     pub fn record(&self, path: &str, body: &[u8]) {
-        let mut g = self.session.lock().unwrap();
+        let mut g = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(s) = g.as_mut() else { return };
         if let Err(e) = s.record(path, body) {
             tracing::warn!("raw capture write failed, stopping: {e}");

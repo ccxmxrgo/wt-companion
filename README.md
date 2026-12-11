@@ -48,15 +48,29 @@ LICENSE).
    fullscreen game draws over any overlay.
 3. Start WT Companion. The dashboard opens: go to **Settings** and enter your in-game
    nickname (without your squadron tag), plus any friends you usually squad with.
-4. Play. The overlay is click-through and only shows during battles.
+4. Play. The overlay is click-through and only shows during battles. Its widgets stack in
+   one column on the left edge, at 38% of the screen height, away from the game's own
+   HUD; **Settings → Overlay** moves the column to the right edge, changes where it starts
+   and how see-through it is. The matchmaking verdict shrinks to a small chip 40 seconds
+   after it last changed.
 
-The app lives in the system tray (right-click it):
+The app lives in the system tray. Click it to open the dashboard; right-click for:
 
-- **Open dashboard**
+- **Open dashboard**, **Open gauges window**, **Open map window**
 - **Hide/Show overlay**
-- **Move overlay widgets…**: drag the widgets where you want them, then choose **Lock
-  overlay**
-- **Open phone map here**
+- **Move overlay widgets…**: drag a widget to give it its own place (double-click puts it
+  back in the column), then choose **Lock overlay**
+- **Quit WT Companion**
+
+Closing the dashboard only hides it; the app keeps running in the tray. Windows reopen
+where you left them, also on a second monitor. Starting the app again while it runs just
+brings the dashboard back.
+
+Between battles the Live tab keeps showing the battle that just ended: verdict, your kills
+and deaths, who killed you, and the full lineup. Test drives are recognised (no spawn
+points on the map) and are never recorded in your stats.
+
+If something goes wrong, the log is at `%APPDATA%\wt-companion\logs\wt-companion.log`.
 
 ### On your phone or tablet
 
@@ -82,9 +96,14 @@ Limits worth knowing:
 
 - The API has no scoreboard, so the detector **needs a few kills** before it knows anything.
 - The matchmaker uses your **lineup's highest BR**, but the API only sees the vehicle
-  you're in. If you spawn something below your lineup's top BR, set **Lineup BR override**
-  in Settings. (If the kill feed shows something more than 1.0 above you, it adjusts
-  automatically and says so.)
+  you're in. The companion remembers which vehicles you took into your last battles, so
+  from the first spawn it uses the highest BR of the lineup you've been playing (the
+  verdict shows **LINEUP** next to your BR when it does). If that's wrong, set **Lineup BR
+  override** in Settings. (If the kill feed shows something more than 1.0 above you, it
+  adjusts automatically and says so.)
+- The API has no list of your teammates or their vehicles: the only places other players'
+  vehicles appear are the kill feed and chat. Until the first kills, the verdict shows the
+  possible range of the match's top BR (your BR to your BR + 1.0).
 - In ground battles, aircraft and helicopters are ignored for tier purposes.
 - Vehicle names that the game shares between several vehicles resolve to the **lowest**
   matching BR (marked `*`), so it never over-claims an uptier.

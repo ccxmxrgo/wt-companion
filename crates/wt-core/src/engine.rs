@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -25,6 +25,44 @@ use crate::tier::{self, TierEstimate};
 const TICK: Duration = Duration::from_millis(200);
 const END_GRACE: Duration = Duration::from_secs(4);
 const HIT_FLASH: Duration = Duration::from_millis(1500);
+/// Kill-feed lines are stamped with seconds since the mission started, 5-8 s
+/// before we see the map. A line stamped well after our own start is from earlier.
+const STALE_SLACK_S: f64 = 30.0;
+/// ... checked during this many seconds of a battle (see `poll_hud`).
+const STALE_WINDOW_S: f64 = 60.0;
+/// With no spawn points, airfields, capture zones or teammates on the map after this
+/// long, the session is a test drive (or a hangar test flight), not a battle.
+const TEST_DRIVE_AFTER: Duration = Duration::from_secs(12);
+
+/// What the current map is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    /// Not decided yet (the first seconds of a map).
+    #[default]
+    Unknown,
+    /// A real battle with other players.
+    Battle,
+    /// A test drive / test flight against AI targets: never recorded.
+    TestDrive,
+}
+
+/// The battle that just ended, kept on screen in the hangar until the next one.
+#[derive(Debug, Clone, Serialize)]
+pub struct LastBattle {
+    pub match_id: Option<i64>,
+    pub army: Option<String>,
+    pub vehicles: Vec<VehicleView>,
+    pub duration_s: f64,
+    /// Unix seconds.
+    pub ended_at: i64,
+    pub tier: TierEstimate,
+    pub lineup: Lineup,
+    pub killfeed: Vec<FeedLine>,
+    pub my_kills: u32,
+    pub my_deaths: u32,
+    pub killed_by: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VehicleView {
@@ -118,6 +156,10 @@ pub struct Snapshot {
     pub db_vehicles: usize,
     /// Folder of the raw capture being written, if one is running.
     pub capture_dir: Option<String>,
+    /// Battle or test drive (only meaningful while `in_battle`).
+    pub session: SessionKind,
+    /// The last finished battle, while in the hangar.
+    pub last_battle: Option<LastBattle>,
 }
 
 #[derive(Default)]
@@ -147,6 +189,16 @@ struct Battle {
     last_sample: Option<Instant>,
     flight: FlightTracker,
     tier: TierEstimate,
+    kind: SessionKind,
+    /// The battle began while we were watching the hangar, so kill-feed times can
+    /// be checked against our own clock (see [`STALE_SLACK_S`]).
+    from_hangar: bool,
+    /// When map objects first arrived.
+    map_since: Option<Instant>,
+    /// Your lineup's BR as learnt from your recent battles with these vehicles,
+    /// and the vehicle that sets it. The matchmaker uses the lineup's highest BR,
+    /// which you may not have spawned yet.
+    lineup_guess: Option<(f32, String)>,
 }
 
 pub struct Shared {
@@ -161,6 +213,8 @@ pub struct Shared {
     client: RwLock<Client>,
     chat_translations: Mutex<HashMap<i64, String>>,
     capture: Arc<RawCapture>,
+    /// Raised when another launch of the app asks this one to show its dashboard.
+    pub show_dashboard: tokio::sync::Notify,
 }
 
 pub type Engine = Arc<Shared>;
@@ -186,11 +240,12 @@ impl Shared {
             client: RwLock::new(client),
             chat_translations: Mutex::new(HashMap::new()),
             capture,
+            show_dashboard: tokio::sync::Notify::new(),
         })
     }
 
     pub fn snapshot_json(&self) -> Arc<String> {
-        self.snapshot.read().unwrap().clone()
+        self.snapshot.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<String>> {
@@ -198,13 +253,13 @@ impl Shared {
     }
 
     pub fn config(&self) -> Config {
-        self.config.read().unwrap().clone()
+        self.config.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn set_config(&self, c: Config) -> Result<()> {
         c.save()?;
-        *self.client.write().unwrap() = make_client(&c.game_url, &self.capture);
-        *self.config.write().unwrap() = c;
+        *self.client.write().unwrap_or_else(PoisonError::into_inner) = make_client(&c.game_url, &self.capture);
+        *self.config.write().unwrap_or_else(PoisonError::into_inner) = c;
         Ok(())
     }
 
@@ -230,7 +285,7 @@ impl Shared {
     }
 
     fn client(&self) -> Client {
-        self.client.read().unwrap().clone()
+        self.client.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Download fresh BR data from the datamine and persist it.
@@ -240,7 +295,7 @@ impl Shared {
         let p = crate::config::app_dir().join("vehicles.json");
         std::fs::create_dir_all(crate::config::app_dir())?;
         std::fs::write(p, serde_json::to_string(&file)?)?;
-        *self.brdb.write().unwrap() = BrDb::from_file(file);
+        *self.brdb.write().unwrap_or_else(PoisonError::into_inner) = BrDb::from_file(file);
         Ok(n)
     }
 
@@ -294,6 +349,9 @@ struct Runner {
     /// Last kill-feed / chat ids read. The game keeps these running across
     /// battles, so they must outlive [`Battle`].
     cursor: MsgCursor,
+    /// We have seen the game outside a battle (hangar or loading) this session.
+    seen_hangar: bool,
+    last: Option<LastBattle>,
 }
 
 impl Runner {
@@ -314,6 +372,8 @@ impl Runner {
             translator: Arc::new(tokio::sync::Mutex::new(Translator::default())),
             test: None,
             cursor: MsgCursor::default(),
+            seen_hangar: false,
+            last: None,
         }
     }
 
@@ -327,11 +387,9 @@ impl Runner {
         let cfg = self.e.config();
 
         let (st, ind) = tokio::join!(client.state(), client.indicators());
+        // Note: the message cursor survives the game not answering (loading screens
+        // stall the API); a restarted game is detected in `read_damage` instead.
         self.connected = st.is_ok() || ind.is_ok();
-        if !self.connected {
-            // Game closed: a restarted game numbers its messages from scratch.
-            self.cursor = MsgCursor::default();
-        }
         self.state = st.unwrap_or_default();
         self.ind = ind.unwrap_or_default();
         // While choosing a spawn the game reports a placeholder aircraft
@@ -357,6 +415,12 @@ impl Runner {
         // Only the map means "in battle": in the hangar /indicators is valid too
         // (it describes the selected vehicle), while /map_info.json is not.
         let valid = self.connected && self.map_info.valid;
+        if !valid {
+            self.seen_hangar = true;
+            // Markers belong to one map: never let a new map see the last one's
+            // spawn points (that would make a test drive look like a battle).
+            self.map_objs.clear();
+        }
         if valid {
             self.invalid_since = None;
             if !self.in_battle {
@@ -372,6 +436,7 @@ impl Runner {
         self.sync_capture(&cfg);
 
         if self.in_battle {
+            self.classify_session();
             self.track_vehicle(&cfg);
             if self.tick_n.is_multiple_of(5) {
                 self.poll_hud(&client, &cfg).await;
@@ -423,33 +488,59 @@ impl Runner {
 
     fn start_battle(&mut self, cfg: &Config) {
         self.in_battle = true;
-        self.battle = Battle { started: Some(Instant::now()), ..Default::default() };
+        self.battle = Battle { started: Some(Instant::now()), from_hangar: self.seen_hangar, ..Default::default() };
         self.sync_anchors(cfg);
         let army = self.ind.army().map(str::to_string);
         self.battle.army = army.clone();
-        match self.e.recorder.lock().unwrap().start_match(army.as_deref(), &cfg.player_name) {
+        match self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).start_match(army.as_deref(), &cfg.player_name) {
             Ok(id) => self.battle.match_id = Some(id),
             Err(e) => tracing::warn!("recorder: {e}"),
         }
-        self.e.chat_translations.lock().unwrap().clear();
+        self.e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).clear();
         tracing::info!("battle started");
     }
 
     async fn end_battle(&mut self, cfg: &Config) {
+        let lineup = self.lineup(cfg);
         self.in_battle = false;
         let b = std::mem::take(&mut self.battle);
         let dur = b.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0) - END_GRACE.as_secs_f64();
         let dur = dur.max(0.0);
+        let test_drive = b.kind == SessionKind::TestDrive;
+        // Nothing happened (e.g. a menu blip): don't keep an empty match.
+        let empty = b.my_vehicles.is_empty() && b.feed.is_empty() && dur < 20.0;
         if let Some(id) = b.match_id {
-            let rec = self.e.recorder.lock().unwrap();
-            if b.my_vehicles.is_empty() && b.feed.is_empty() && dur < 20.0 {
-                // Nothing happened (e.g. a menu blip): don't keep an empty match.
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            if test_drive || empty {
                 let _ = rec.delete_match(id);
             } else {
                 let _ = rec.end_match(id, dur, Some(&b.tier.label));
             }
         }
         self.save_test_flight();
+        if test_drive {
+            tracing::info!("test drive ended (not recorded)");
+            return;
+        }
+        if !empty {
+            self.last = Some(LastBattle {
+                match_id: b.match_id,
+                army: b.army.clone(),
+                vehicles: b
+                    .my_vehicles
+                    .iter()
+                    .map(|(id, name, br)| VehicleView { id: id.clone(), name: name.clone(), br: *br })
+                    .collect(),
+                duration_s: dur,
+                ended_at: chrono::Utc::now().timestamp(),
+                tier: b.tier.clone(),
+                lineup,
+                killfeed: b.feed.iter().rev().take(15).cloned().collect(),
+                my_kills: b.my_kills,
+                my_deaths: b.my_deaths,
+                killed_by: b.killed_by.clone(),
+            });
+        }
         if !b.my_vehicles.is_empty() {
             let summary = MatchSummary {
                 player: if cfg.player_name.is_empty() { "Unknown pilot".into() } else { cfg.player_name.clone() },
@@ -477,7 +568,7 @@ impl Runner {
             if let Some(a) = self.ind.army() {
                 self.battle.army = Some(a.to_string());
                 if let Some(id) = self.battle.match_id {
-                    let _ = self.e.recorder.lock().unwrap().set_army(id, a);
+                    let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_army(id, a);
                 }
             }
         }
@@ -486,22 +577,48 @@ impl Runner {
             return;
         }
         let (name, br) = {
-            let db = self.e.brdb.read().unwrap();
+            let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
             match db.by_id(&raw) {
                 Some(v) => (v.display_name().to_string(), Some(v.br(cfg.mode))),
                 None => (raw.rsplit('/').next().unwrap_or(&raw).to_string(), None),
             }
         };
         if let Some(id) = self.battle.match_id {
-            let _ = self.e.recorder.lock().unwrap().add_vehicle(id, &raw, &name, br);
+            let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_vehicle(id, &raw, &name, br);
         }
         self.battle.my_vehicles.push((raw, name, br));
+        self.guess_lineup(cfg);
         self.battle.flight.reset();
+    }
+
+    /// Learn the lineup BR from your last battles with the vehicles you have
+    /// spawned so far (same kind of vehicle as this battle).
+    fn guess_lineup(&mut self, cfg: &Config) {
+        let domain = self.domain();
+        let ids: Vec<String> = {
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ids: Vec<String> = vec![];
+            for (raw, _, _) in &self.battle.my_vehicles {
+                for id in rec.lineup_with(raw, 3).unwrap_or_default() {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            ids
+        };
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
+        self.battle.lineup_guess = ids
+            .iter()
+            .filter_map(|id| db.by_id(id))
+            .filter(|v| domain.is_none_or(|d| v.domain == d))
+            .map(|v| (v.br(cfg.mode), v.display_name().to_string()))
+            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     }
 
     fn current_vehicle(&self, cfg: &Config) -> Option<VehicleView> {
         let raw = self.ind.vehicle_type()?;
-        let db = self.e.brdb.read().unwrap();
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
         Some(match db.by_id(raw) {
             Some(v) => VehicleView { id: v.id.clone(), name: v.display_name().into(), br: Some(v.br(cfg.mode)) },
             None => VehicleView { id: raw.into(), name: raw.rsplit('/').next().unwrap_or(raw).into(), br: None },
@@ -512,28 +629,64 @@ impl Runner {
     /// battle starts after the last message of this one (the game keeps old
     /// messages in its buffer, and ids keep counting across battles).
     async fn drain_feeds(&mut self, client: &Client) {
-        if let Ok(h) = client.hudmsg(self.cursor.evt, self.cursor.dmg).await {
-            self.cursor.evt = h.events.iter().map(|e| e.id).fold(self.cursor.evt, i64::max);
-            self.cursor.dmg = h.damage.iter().map(|d| d.id).fold(self.cursor.dmg, i64::max);
-        }
+        let _ = self.read_damage(client).await;
         if let Ok(c) = client.gamechat(self.cursor.chat).await {
             self.cursor.chat = c.iter().map(|m| m.id).fold(self.cursor.chat, i64::max);
         }
     }
 
-    async fn poll_hud(&mut self, client: &Client, cfg: &Config) {
-        let Ok(h) = client.hudmsg(self.cursor.evt, self.cursor.dmg).await else { return };
+    /// New kill-feed lines since the last read. Each read also asks for the last
+    /// line we already have: if the game no longer has it, the game restarted
+    /// (ids start over), so the whole buffer is new to us and `fresh` is true.
+    /// A fresh buffer can still hold earlier battles; callers filter it.
+    async fn read_damage(&mut self, client: &Client) -> Option<(Vec<wt_api::HudMsg>, bool)> {
+        let c = self.cursor.clone();
+        let h = client.hudmsg(c.evt, (c.dmg - 1).max(0)).await.ok()?;
         if let Some(m) = h.events.iter().map(|e| e.id).max() {
             self.cursor.evt = self.cursor.evt.max(m);
         }
-        if let Some(m) = h.damage.iter().map(|d| d.id).max() {
-            self.cursor.dmg = self.cursor.dmg.max(m);
+        let mut dmg = h.damage;
+        let mut fresh = c.dmg == 0;
+        if c.dmg > 0 {
+            match dmg.iter().position(|d| d.id == c.dmg) {
+                Some(i) if dmg[i].msg == c.dmg_msg => {
+                    dmg.drain(..=i);
+                }
+                _ => {
+                    tracing::info!("kill feed numbering restarted (game restarted?); re-reading it");
+                    self.cursor = MsgCursor::default();
+                    fresh = true;
+                    dmg = client.hudmsg(0, 0).await.ok()?.damage;
+                }
+            }
         }
-        // On the first read after the app starts, the game's buffer can still hold
-        // the previous battle: keep only the part after `time` last went backwards.
-        let damage = current_battle_tail(h.damage, |d| d.time);
+        if let Some(last) = dmg.iter().max_by_key(|d| d.id) {
+            self.cursor.dmg = last.id;
+            self.cursor.dmg_msg = last.msg.clone();
+        }
+        Some((dmg, fresh))
+    }
+
+    async fn poll_hud(&mut self, client: &Client, cfg: &Config) {
+        let Some((dmg, fresh)) = self.read_damage(client).await else { return };
         // Battle-relative time so events line up with recorded samples.
         let now = self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+        // A fresh buffer (first read since the app or game started) can still hold
+        // earlier battles and test drives.
+        let damage = if self.battle.from_hangar && now < STALE_WINDOW_S {
+            // We saw this battle begin, so a line stamped well after our start is
+            // old. Leftovers only ever come in the first reads, so this check stops
+            // after a minute: a battle whose clock runs far ahead of ours (a custom
+            // battle joined in progress) then still gets its kill feed.
+            let dmg = if fresh { current_battle_tail(dmg, |d| d.time) } else { dmg };
+            dmg.into_iter().filter(|d| !is_stale(d.time, now)).collect()
+        } else if !fresh {
+            dmg
+        } else {
+            // Joined mid-battle (app started in battle): keep only the part after
+            // `time` last went backwards.
+            current_battle_tail(dmg, |d| d.time)
+        };
         let me = me_key(cfg);
         for d in damage {
             if !self.battle.seen_msgs.insert(d.id) || killfeed::is_untranslated(&d.msg) {
@@ -548,9 +701,13 @@ impl Runner {
                 None => (false, false),
             };
             if let Some(ev) = &ev {
+                // Another human in the feed: this is a real battle, not a test drive.
+                if !by_me && !ev.actor.player.starts_with("[ai]") {
+                    self.battle.kind = SessionKind::Battle;
+                }
                 self.apply_event(ev, by_me, on_me, &me);
                 if let Some(id) = self.battle.match_id {
-                    let _ = self.e.recorder.lock().unwrap().add_event(id, now, ev, &d.msg, by_me, on_me);
+                    let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_event(id, now, ev, &d.msg, by_me, on_me);
                 }
             }
             self.battle.feed.push_back(FeedLine {
@@ -635,7 +792,7 @@ impl Runner {
                 let (id, text) = (m.id, m.msg.clone());
                 tokio::spawn(async move {
                     if let Some(t) = tr.lock().await.translate(&tcfg, &text).await {
-                        e.chat_translations.lock().unwrap().insert(id, t);
+                        e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).insert(id, t);
                     }
                 });
             }
@@ -704,7 +861,7 @@ impl Runner {
         if me.is_none() && !air && s.tas.is_none() {
             return; // dead / spectating, nothing to record
         }
-        let _ = self.e.recorder.lock().unwrap().add_sample(id, &s);
+        let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_sample(id, &s);
     }
 
     fn update_test_flight(&mut self) {
@@ -742,7 +899,7 @@ impl Runner {
         if tf.perf.bands.is_empty() {
             return;
         }
-        let rec = self.e.recorder.lock().unwrap();
+        let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
         let mut merged: Perf = rec
             .load_perf(&vid)
             .ok()
@@ -758,10 +915,16 @@ impl Runner {
     fn update_tier(&mut self, cfg: &Config) {
         let domain = self.domain();
         let me = me_key(cfg);
-        let db = self.e.brdb.read().unwrap();
-        let my_br = cfg
-            .lineup_br_override
-            .or_else(|| self.battle.my_vehicles.iter().filter_map(|(_, _, br)| *br).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b)))));
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
+        let spawned = self.battle.my_vehicles.iter().filter_map(|(_, _, br)| *br).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))));
+        // Your lineup BR: your setting, else the higher of what you spawned and what
+        // your recent lineups with these vehicles say. Underestimating it would
+        // invent uptiers, so the learnt lineup only ever raises it.
+        let (my_br, note) = match (cfg.lineup_br_override, spawned, &self.battle.lineup_guess) {
+            (Some(o), _, _) => (Some(o), Some("set in Settings".to_string())),
+            (None, s, Some((g, v))) if s.is_none_or(|s| *g > s + 0.01) => (Some(*g), Some(format!("your lineup ({v})"))),
+            (None, s, _) => (s, None),
+        };
         let mut seen: HashMap<String, f32> = HashMap::new();
         for (player, info) in &self.battle.players {
             if *player == me {
@@ -778,6 +941,40 @@ impl Runner {
         }
         let seen: Vec<(String, f32)> = seen.into_iter().collect();
         self.battle.tier = tier::estimate(my_br, &seen);
+        if self.battle.tier.my_br == my_br {
+            self.battle.tier.my_br_note = note;
+        }
+        if self.battle.kind == SessionKind::TestDrive {
+            self.battle.tier.label = "Test drive: not a battle, not recorded".into();
+        }
+    }
+
+    /// Battle or test drive? Real battles show spawn points, airfields, capture
+    /// zones or teammates on the map; a test drive shows only you and AI targets.
+    /// Leans to "battle": a test drive is only declared after [`TEST_DRIVE_AFTER`]
+    /// of map data with none of those, and any sign of a battle overrides it.
+    fn classify_session(&mut self) {
+        if self.battle.kind == SessionKind::Battle {
+            return;
+        }
+        let battle_sign = self.map_objs.iter().any(|o| {
+            o.kind.starts_with("respawn_base")
+                || o.is_airfield()
+                || o.kind == "capture_zone"
+                || matches!(o.side(), wt_api::Side::Friendly | wt_api::Side::Squad)
+        });
+        if battle_sign {
+            self.battle.kind = SessionKind::Battle;
+            return;
+        }
+        if self.map_objs.is_empty() {
+            return;
+        }
+        let since = *self.battle.map_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= TEST_DRIVE_AFTER && self.battle.kind != SessionKind::TestDrive {
+            self.battle.kind = SessionKind::TestDrive;
+            tracing::info!("no spawn points, airfields or teammates on the map: test drive");
+        }
     }
 
     /// You + friends anchor the friendly side. Re-applied every tick so that
@@ -792,7 +989,7 @@ impl Runner {
         self.sync_anchors(cfg);
         let me = me_key(cfg);
         let domain = self.domain();
-        let db = self.e.brdb.read().unwrap();
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
         let mut out = Lineup::default();
         let names: Vec<String> = self.battle.players.keys().cloned().collect();
         for name in names {
@@ -846,7 +1043,7 @@ impl Runner {
 
     fn publish(&mut self, cfg: &Config, alerts: Vec<Alert>) {
         let lineup = if self.in_battle { self.lineup(cfg) } else { Lineup::default() };
-        let translations = self.e.chat_translations.lock().unwrap().clone();
+        let translations = self.e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let chat = self
             .battle
             .chat
@@ -858,7 +1055,7 @@ impl Runner {
             .collect();
         let air = self.is_air() && self.state.valid();
         let (generated, count) = {
-            let db = self.e.brdb.read().unwrap();
+            let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
             (db.generated.clone(), db.len())
         };
         let snap = Snapshot {
@@ -908,9 +1105,11 @@ impl Runner {
             db_generated: generated,
             db_vehicles: count,
             capture_dir: self.e.capture.active_dir().map(|p| p.display().to_string()),
+            session: self.battle.kind,
+            last_battle: if self.in_battle { None } else { self.last.clone() },
         };
         let json = Arc::new(serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()));
-        *self.e.snapshot.write().unwrap() = json.clone();
+        *self.e.snapshot.write().unwrap_or_else(PoisonError::into_inner) = json.clone();
         let _ = self.e.tx.send(json);
     }
 }
@@ -921,10 +1120,12 @@ fn make_client(url: &str, capture: &Arc<RawCapture>) -> Client {
     Client::new(url).with_tap(Arc::new(move |path, body| c.record(path, body)))
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct MsgCursor {
     evt: i64,
     dmg: i64,
+    /// Text of message `dmg`, to tell our last line from a restarted game's.
+    dmg_msg: String,
     chat: i64,
 }
 
@@ -934,6 +1135,12 @@ struct MsgCursor {
 fn current_battle_tail<T>(mut msgs: Vec<T>, time: impl Fn(&T) -> i64) -> Vec<T> {
     let cut = msgs.windows(2).rposition(|w| time(&w[1]) < time(&w[0])).map_or(0, |i| i + 1);
     msgs.split_off(cut)
+}
+
+/// A kill-feed line stamped `time` (seconds into the mission) is from an earlier
+/// battle if it is well past `elapsed`, our own seconds since this battle began.
+fn is_stale(time: i64, elapsed: f64) -> bool {
+    time as f64 > elapsed + STALE_SLACK_S
 }
 
 /// `/indicators` "type" values that aren't a real vehicle (spawn screen).
@@ -962,6 +1169,16 @@ mod tests {
         assert_eq!(times(vec![5, 9, 9, 30]), vec![5, 9, 9, 30]);
         assert_eq!(times(vec![]), Vec::<i64>::new());
         assert_eq!(times(vec![300, 2, 400, 3]), vec![3]);
+    }
+
+    #[test]
+    fn stale_lines_are_well_past_our_clock() {
+        // Real offsets (2026-12-11): new lines are stamped 5-8 s after our start.
+        assert!(!is_stale(8, 1.0));
+        assert!(!is_stale(66, 58.0));
+        // Previous battle's tail read in the first second of the next one.
+        assert!(is_stale(444, 0.8));
+        assert!(is_stale(241, 1.0));
     }
 
     #[test]

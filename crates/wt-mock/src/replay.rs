@@ -62,7 +62,13 @@ impl Replay {
                     for m in v.get(list).and_then(Value::as_array).into_iter().flatten() {
                         let id = m.get("id").and_then(Value::as_i64).unwrap_or_default();
                         if seen_hud.insert((list, id)) {
-                            hud.push((e.t, list, m.clone()));
+                            // The mission clock runs at replay speed too, so the
+                            // companion sees the same clock offsets as in the game.
+                            let mut m = m.clone();
+                            if let Some(t) = m.get("time").and_then(Value::as_f64).filter(|_| speed > 0.0 && speed != 1.0) {
+                                m["time"] = Value::from((t / speed).round() as i64);
+                            }
+                            hud.push((e.t, list, m));
                         }
                     }
                 }

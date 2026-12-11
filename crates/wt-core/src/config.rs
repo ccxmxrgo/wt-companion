@@ -31,6 +31,8 @@ pub struct Config {
     /// Save every raw 8111 response during battles to `captures/` (for debugging
     /// and for building test fixtures; replay with `wt-mock --replay`).
     pub raw_capture: bool,
+    /// Desktop app: show the dashboard when the app starts.
+    pub open_dashboard_on_start: bool,
 }
 
 impl Default for Config {
@@ -49,6 +51,7 @@ impl Default for Config {
             translator: TranslatorConfig::default(),
             overlay: OverlayConfig::default(),
             raw_capture: false,
+            open_dashboard_on_start: true,
         }
     }
 }
@@ -161,6 +164,12 @@ pub struct OverlayConfig {
     pub show_lineup: bool,
     pub show_chat: bool,
     pub scale: f64,
+    /// Background opacity of the widgets, 0.3 to 1.
+    pub opacity: f64,
+    /// Screen edge the widget column sits on: "left" or "right".
+    pub anchor: String,
+    /// Where the column starts, in percent of the screen height from the top.
+    pub top_pct: f64,
 }
 
 impl Default for OverlayConfig {
@@ -173,11 +182,19 @@ impl Default for OverlayConfig {
             show_lineup: false,
             show_chat: true,
             scale: 1.0,
+            opacity: 0.8,
+            anchor: "left".into(),
+            top_pct: 38.0,
         }
     }
 }
 
+/// Data folder: `%APPDATA%\wt-companion` (`WTC_DATA_DIR` overrides it, for tests
+/// and replays that must not touch your real stats).
 pub fn app_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("WTC_DATA_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("wt-companion")
 }

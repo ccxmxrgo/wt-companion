@@ -24,6 +24,20 @@ export interface Tier {
   status: TierStatus; my_br: number | null; top_min: number | null; top_max: number | null;
   uptier: number; seen: number; seen_far_below: number;
   highest_seen: { vehicle: string; br: number } | null; label: string; confidence: number;
+  /** Where my_br comes from when it isn't your highest spawned vehicle, e.g. "your lineup (TAM 2IP)". */
+  my_br_note: string | null;
+}
+
+export type FeedLine = { t: number; text: string; action: string | null; by_me: boolean; on_me: boolean };
+export type Lineup = { friendly: LineupEntry[]; enemy: LineupEntry[]; unknown: LineupEntry[] };
+export type VehicleView = { id: string; name: string; br: number | null };
+
+/** The battle that just ended, kept on screen in the hangar until the next one. */
+export interface LastBattle {
+  match_id: number | null; army: string | null; vehicles: VehicleView[]; duration_s: number;
+  /** Unix seconds. */
+  ended_at: number;
+  tier: Tier; lineup: Lineup; killfeed: FeedLine[]; my_kills: number; my_deaths: number; killed_by: string[];
 }
 
 export interface LineupEntry {
@@ -45,6 +59,11 @@ export interface MapView {
 export interface OverlayCfg {
   show_tier: boolean; show_alerts: boolean; show_flight: boolean; show_fuel: boolean;
   show_lineup: boolean; show_chat: boolean; scale: number;
+  /** Widget background opacity, 0.3 to 1. */
+  opacity: number;
+  anchor: "left" | "right";
+  /** Where the widget column starts, % of screen height. */
+  top_pct: number;
 }
 
 export interface Band { alt_m: number; max_tas_kmh: number | null; best_climb_ms: number | null }
@@ -56,10 +75,10 @@ export interface Perf {
 export interface Snapshot {
   connected: boolean; in_battle: boolean; battle_time_s: number; army: string | null;
   mode: "arcade" | "realistic" | "simulator"; player_name_set: boolean;
-  vehicle: { id: string; name: string; br: number | null } | null;
+  vehicle: VehicleView | null;
   flight: FlightInfo | null; tank: TankInfo | null; alerts: Alert[]; tier: Tier;
-  lineup: { friendly: LineupEntry[]; enemy: LineupEntry[]; unknown: LineupEntry[] };
-  killfeed: { t: number; text: string; action: string | null; by_me: boolean; on_me: boolean }[];
+  lineup: Lineup;
+  killfeed: FeedLine[];
   chat: { id: number; sender: string; text: string; translated: string | null; enemy: boolean; mode: string }[];
   my_kills: number; my_deaths: number; match_id: number | null;
   test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg;
@@ -67,6 +86,10 @@ export interface Snapshot {
   db_generated: string; db_vehicles: number;
   /** Folder of the raw 8111 capture being written, or null. */
   capture_dir: string | null;
+  /** Battle or test drive (meaningful while in_battle). */
+  session: "unknown" | "battle" | "test_drive";
+  /** The last finished battle, while in the hangar. */
+  last_battle: LastBattle | null;
 }
 
 /** Subscribe to live snapshots (Server-Sent Events, auto-reconnects). */

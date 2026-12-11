@@ -72,32 +72,40 @@ Also done on the Windows PC (2026-12-10): `cargo test --workspace` (22 pass) and
 are clean on Windows; repo pushed to private `ccxmxrgo/wt-companion` (branch `main`), CI
 workflow at `.github/workflows/build.yml`, `.gitattributes` forces LF.
 
-NOT yet done:
-2. **Desktop app never launched on Windows.** First `npx tauri dev` on this PC is the real test of the
-   transparent overlay on WebView2, click-through, tray and first-run flow.
-3. **Never tested against the real game.** Assumptions to check in the first real battle,
-   in rough order of risk:
-   - Kill-feed vehicle names: we index units.csv `_shop`/`_0` names first, then `_1`
-     short names, then `_2` family names (generic ones dropped). Check which form
-     `/hudmsg` actually uses and whether names carry odd glyphs or NBSPs
-     (`brdb::normalize_name` strips/unifies them).
-   - `/hudmsg` id behaviour across battles (engine resets if ids go backwards) and
-     whether all kill lines arrive in `damage` (not `events`).
-   - `/indicators` `army` values (`air`/`tank`/`ship`) and `type` format
-     (`tankModels/...` prefix) used to look up your own BR.
-   - `/state` key names (`"throttle 1, %"`, `"water temp 1, C"`, `"Mfuel, kg"`, ...);
-     multi-engine and jet aircraft may differ.
-   - Map marker colours used for side classification (`MapObj::side` in wt-api and
-     `sideOf` in ui/src/common.ts), and `map_info` grid fields for the map's grid labels.
-   - Battle start/end detection: `map_info.valid || indicators.valid` with a 4 s grace.
-   - Wooting SDK function names/DLL name (`integrations.rs`), loaded at runtime with
-     libloading; falls back from `wooting-rgb-sdk.dll` to `wooting-rgb-sdk64.dll`.
-   Tool for this: Settings → "Raw capture (debug)" saves every raw 8111 response per
-   battle to `%APPDATA%wt-companionptures<time>aw.jsonl` (format and reader in
-   `wt_api::capture`, writer in `wt-core/src/capture.rs`). Play one back through the
-   whole app with `cargo run -p wt-mock -- --replay <folder>`. Next: capture a real air
-   and ground battle, check the list above against it, and copy trimmed captures into
-   test fixtures.
+Done on Windows since then (2026-12-11):
+- Desktop app built, installed (`%LOCALAPPDATA%\Programs\WT Companion\`) and played with
+  in real battles. Raw captures of real ground battles live in
+  `%APPDATA%\wt-companion\captures\<time>\raw.jsonl` (writer `wt-core/src/capture.rs`,
+  reader `wt_api::capture`); replay them with `wt-mock --replay`. `--speed N` also
+  divides `/hudmsg` `time` by N, so the companion sees the same clock offsets as live.
+- Verified facts about the real game (keep them in mind when touching `engine.rs`):
+  - `/hudmsg?lastDmg=N` returns ids strictly greater than N. The buffer survives across
+    battles (~130–150 lines), so a first read returns the previous battle's lines; a
+    message's `time` is mission seconds, ~5–8 s ahead of our battle-start detection.
+    The engine keeps its cursor across loading screens and detects a game restart by
+    re-reading the last seen id and comparing its text (`read_damage`).
+  - Loading screens make the API stop answering for a few seconds (`connected` blips).
+  - Test drive: map 4096×4096, `map_obj` holds only enemy-coloured AI units plus the
+    Player marker, no `respawn_base_*`, airfields, capture zones or friendly units. Real
+    battles always have `respawn_base_*`. `classify_session` uses this; test drives are
+    deleted instead of recorded. AI kill lines (`[ai] ...` or a bare vehicle name) never
+    reach the lineup or the tier.
+- App lifecycle: single instance (a second launch POSTs `/api/app/show` to the running
+  one and exits), closing the dashboard hides it, window placement saved per window in
+  the data dir (`window-<label>.json`), the overlay window is recreated if it dies, the
+  engine loop is restarted if it panics, all locks are poison-tolerant.
+- Log file with panic hook: `%APPDATA%\wt-companion\logs\wt-companion.log` (rotates at
+  4 MB). `WTC_DATA_DIR` overrides the data dir (use it for replays and tests so the
+  user's stats are never touched).
+- Faster own BR: `recorder.lineup_with` remembers which vehicles went into the last 3
+  battles with the vehicle you spawn, and `my_br` uses the highest of them
+  (`tier.my_br_note`).
+
+Still unverified against the real game:
+- Air battles (only ground battles have been captured so far): `/state` key names for
+  jets and multi-engine aircraft, airfield markers, the fuel/time-to-base logic.
+- Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
+- Wooting SDK function/DLL names (`integrations.rs`).
 
 ## Conventions
 

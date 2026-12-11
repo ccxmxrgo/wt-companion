@@ -44,6 +44,9 @@ pub struct TierEstimate {
     pub label: String,
     /// 0..1, how sure we are of the label.
     pub confidence: f32,
+    /// Where `my_br` comes from when it isn't simply your highest spawned vehicle
+    /// (e.g. "your lineup (TAM 2IP)").
+    pub my_br_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +68,7 @@ impl Default for TierEstimate {
             highest_seen: None,
             label: "Waiting for battle".into(),
             confidence: 0.0,
+            my_br_note: None,
         }
     }
 }
@@ -134,6 +138,7 @@ pub fn estimate(my_br: Option<f32>, seen: &[(String, f32)]) -> TierEstimate {
         highest_seen: highest,
         label,
         confidence,
+        my_br_note: None,
     }
 }
 

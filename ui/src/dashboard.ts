@@ -2,7 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, esc, gameText, live, mmss, num, tierShort, tierState, tierStateOfLabel,
-  type LineupEntry, type Perf, type Snapshot, type Tier,
+  type FeedLine, type Lineup, type LineupEntry, type Perf, type Snapshot, type Tier,
 } from "./common";
 
 const app = document.getElementById("app")!;
@@ -60,7 +60,9 @@ api<typeof info>("/api/info").then((i) => { info = i; if (tab === "live") render
 function renderStatus(s: Snapshot) {
   const dot = document.getElementById("conn")!;
   dot.className = "sq " + (s.in_battle ? "battle" : s.connected ? "on" : "");
-  const txt = s.in_battle ? `In battle · ${mmss(s.battle_time_s)}` : s.connected ? "In hangar" : "Game not running";
+  const txt = s.in_battle
+    ? `${s.session === "test_drive" ? "Test drive" : "In battle"} · ${mmss(s.battle_time_s)}`
+    : s.connected ? "In hangar" : "Game not running";
   const el = document.getElementById("connText")!;
   if (el.textContent !== txt) el.textContent = txt;
   const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>REC</span>` : "";
@@ -116,7 +118,7 @@ function buildLive() {
       </section>
     </div>
     <div class="stack">
-      <section class="plate"><div class="head"><h2 class="h">This battle</h2></div><div id="lv-battle"></div></section>
+      <section class="plate"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div id="lv-battle"></div></section>
       <section class="plate" id="lv-flight" hidden></section>
       <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
       <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
@@ -139,6 +141,44 @@ function buildLive() {
   });
 }
 
+/** What the Live tab shows: the battle now, a test drive, or (in the hangar) the
+ *  battle that just ended, so the result stays on screen after the match. */
+type LiveView = {
+  kind: "battle" | "test" | "last" | "idle";
+  tier: Tier; lineup: Lineup; killfeed: FeedLine[];
+  kills: number; deaths: number; time: number; vehicle: string | null;
+  matchId: number | null; endedAt: number | null; killedBy: string[];
+};
+
+function viewOf(s: Snapshot): LiveView {
+  if (s.in_battle) {
+    return {
+      kind: s.session === "test_drive" ? "test" : "battle", tier: s.tier, lineup: s.lineup, killfeed: s.killfeed,
+      kills: s.my_kills, deaths: s.my_deaths, time: s.battle_time_s, vehicle: s.vehicle?.name ?? null,
+      matchId: s.match_id, endedAt: null, killedBy: [],
+    };
+  }
+  const lb = s.last_battle;
+  if (lb) {
+    return {
+      kind: "last", tier: lb.tier, lineup: lb.lineup, killfeed: lb.killfeed, kills: lb.my_kills, deaths: lb.my_deaths,
+      time: lb.duration_s, vehicle: lb.vehicles.at(-1)?.name ?? null, matchId: lb.match_id, endedAt: lb.ended_at,
+      killedBy: lb.killed_by,
+    };
+  }
+  return {
+    kind: "idle", tier: s.tier, lineup: { friendly: [], enemy: [], unknown: [] }, killfeed: [], kills: 0, deaths: 0,
+    time: 0, vehicle: null, matchId: null, endedAt: null, killedBy: [],
+  };
+}
+
+const MODE_SHORT: Record<string, string> = { arcade: "AB", realistic: "RB", simulator: "SB" };
+
+function ago(unix: number): string {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - unix) / 60));
+  return m < 1 ? "just now" : m === 1 ? "a minute ago" : m < 60 ? `${m} minutes ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+}
+
 function proofLine(t: Tier): string {
   const note = t.label.includes(" — ") ? ` ${t.label.split(" — ")[1].replace(/^./, (c) => c.toUpperCase())}.` : "";
   const h = t.highest_seen;
@@ -148,38 +188,49 @@ function proofLine(t: Tier): string {
       return `${t.status === "uptier" ? `At least +${t.uptier.toFixed(1)}: proven` : "Proven"} by ${esc(h?.vehicle ?? "a vehicle")} at ${br(h?.br)} in the kill feed.${note}`;
     case "likely_top_tier":
       return `${t.seen} vehicles seen, none above ${br(t.my_br)}${t.seen_far_below ? `, ${t.seen_far_below} far below you` : ""}. ${Math.round(t.confidence * 100)}% sure.${note}`;
-    case "too_early":
-      return `${t.seen ? `${t.seen} seen so far, none above ${br(t.my_br)}.` : "Nothing seen yet."} Any vehicle above you proves an uptier; six without one make you top tier.`;
+    case "too_early": {
+      const range = t.top_min != null && t.top_max != null ? `Match top is between ${br(t.top_min)} and ${br(t.top_max)}. ` : "";
+      return `${range}${t.seen ? `${t.seen} seen so far, none above ${br(t.my_br)}.` : "Nothing seen yet."} Any vehicle above you proves an uptier.`;
+    }
     default:
       return "Your BR isn't known yet. Spawn in a vehicle, or set your lineup BR in Settings.";
   }
 }
 
-function renderVerdict(s: Snapshot) {
-  const t = s.tier;
+function renderVerdict(s: Snapshot, v: LiveView) {
+  const t = v.tier;
   const el = document.getElementById("lv-verdict")!;
-  const state = s.in_battle ? tierState(t) : "wait";
+  const shows = v.kind === "battle" || v.kind === "last";
+  const state = shows ? tierState(t) : "wait";
   if (el.dataset.state !== state) el.dataset.state = state;
   let head: string, proof: string;
-  if (!s.connected) {
-    head = "Game not running";
-    proof = "Start War Thunder. The companion connects by itself as soon as the game's local API answers.";
-  } else if (!s.in_battle) {
-    head = "In hangar";
-    proof = "The verdict appears when the next battle starts and the kill feed shows vehicles.";
-  } else {
+  if (v.kind === "test") {
+    head = "Test drive";
+    proof = "AI targets only. It isn't a battle, so nothing here is recorded or counted in your stats.";
+  } else if (v.kind === "battle") {
     head = tierShort(t);
     proof = proofLine(t);
+  } else if (v.kind === "last") {
+    head = tierShort(t);
+    proof = `Last battle, ended ${ago(v.endedAt ?? 0)} after ${mmss(v.time)}. ${t.status === "too_early" ? "Not enough vehicles were seen to call it." : proofLine(t)}`;
+  } else if (!s.connected) {
+    head = "Game not running";
+    proof = "Start War Thunder. The companion connects by itself as soon as the game's local API answers.";
+  } else {
+    head = "In hangar";
+    proof = "The verdict appears when the next battle starts and the kill feed shows vehicles.";
   }
-  const top = t.top_min == null || !s.in_battle ? "—" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
+  const top = t.top_min == null || !shows ? "—" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
+  const src = t.my_br_note ? (t.my_br_note.startsWith("your lineup") ? " · LINEUP" : " · SET") : "";
+  const brTitle = t.my_br_note ? `From ${t.my_br_note}: the matchmaker uses your lineup's highest BR` : "Your highest BR spawned this battle";
   patch("lv-verdict", `
     <div class="v">${esc(head)}</div>
     <p class="proof">${proof}</p>
     <div class="block">
-      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig" title="${esc(s.vehicle?.name ?? "")}">${esc(s.in_battle ? s.vehicle?.name ?? "—" : "—")}</span></div>
-      <div><span class="lab">Your BR</span><span class="fig">${s.in_battle ? br(t.my_br) : "—"} <small>${esc(s.mode.toUpperCase())}</small></span></div>
+      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig">${esc(shows ? v.vehicle ?? "—" : "—")}</span></div>
+      <div title="${esc(brTitle)}"><span class="lab">Your BR</span><span class="fig">${shows ? br(t.my_br) : "—"} <small>${esc((MODE_SHORT[s.mode] ?? s.mode) + src)}</small></span></div>
       <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
-      <div><span class="lab">Vehicles seen</span><span class="fig">${s.in_battle ? t.seen : "—"}</span></div>
+      <div><span class="lab">Vehicles seen</span><span class="fig">${shows ? t.seen : "—"}</span></div>
     </div>`);
 }
 
@@ -218,29 +269,34 @@ function renderFlight(s: Snapshot) {
 type Side = "f" | "e" | "u";
 const keyOf = (r: LineupEntry) => `${r.player}|${r.vehicle}`;
 
-function renderTower(s: Snapshot) {
-  if (s.match_id !== towerMatch) { towerMatch = s.match_id; seenKeys = new Set(); towerPrimed = false; }
-  const L = s.lineup;
-  const mine = s.tier.my_br ?? s.vehicle?.br ?? null;
+function renderTower(v: LiveView) {
+  if (v.matchId !== towerMatch) { towerMatch = v.matchId; seenKeys = new Set(); towerPrimed = false; }
+  const L = v.lineup;
+  const mine = v.tier.my_br;
+  const shown = v.kind === "battle" || v.kind === "last";
   // Your own row sits at your matchmaking BR (every gap is measured from it), named
   // after the vehicle you are in now; the other vehicles you used stay in "+N".
   const meFix = (r: LineupEntry): LineupEntry => r.is_me
-    ? { ...r, vehicle: s.vehicle?.name ?? r.vehicle, br: mine ?? r.br, br_ambiguous: false }
+    ? { ...r, vehicle: v.vehicle ?? r.vehicle, br: mine ?? r.br, br_ambiguous: false }
     : r;
   const all: (LineupEntry & { side: Side })[] = [
     ...L.friendly.map((r) => ({ ...meFix(r), side: "f" as Side })),
     ...L.enemy.map((r) => ({ ...meFix(r), side: "e" as Side })),
     ...L.unknown.map((r) => ({ ...meFix(r), side: "u" as Side })),
   ];
-  patch("lv-count", s.in_battle && all.length ? String(all.length) : "");
-  patch("lv-sides", s.in_battle && all.length
+  patch("lv-count", shown && all.length ? String(all.length) : "");
+  patch("lv-sides", shown && all.length
     ? `<div class="half f"><span>Your team</span><b>${L.friendly.length}</b></div><div class="half e"><b>${L.enemy.length}</b><span>Enemy</span></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet</p>` : ""}`
     : "");
   const rows = all
     .filter((r) => filter === "all" || (filter === "friendly" ? r.side === "f" : r.side === "e"))
     .sort((a, b) => (b.br ?? -1) - (a.br ?? -1) || Number(b.is_me) - Number(a.is_me));
 
-  if (!s.in_battle || !all.length) {
+  if (v.kind === "test") {
+    patch("lv-tower", `<p class="empty"><b>Test drive.</b> The AI targets aren't players, so there is no lineup to rank.</p>`);
+    return;
+  }
+  if (!shown || !all.length) {
     patch("lv-tower", `<p class="empty"><b>Nobody seen yet.</b> Vehicles appear here as the kill feed proves them, ranked by BR, with the gap to yours. Anything above your yellow row proves an uptier.</p>`);
     return;
   }
@@ -278,16 +334,23 @@ function renderTower(s: Snapshot) {
   patch("lv-tower", html);
 }
 
-function renderSide(s: Snapshot) {
+function renderSide(s: Snapshot, v: LiveView) {
+  const has = v.kind !== "idle";
+  patch("lv-battle-h", v.kind === "last" ? "Last battle" : v.kind === "test" ? "Test drive" : "This battle");
+  const killedBy = v.killedBy.length
+    ? `<p class="killed"><span class="lab">Killed by</span> ${v.killedBy.map((k) => gameText(k)).join(", ")}</p>`
+    : "";
+  const alerts = s.alerts.length
+    ? `<div class="alerts">${s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("")}</div>`
+    : v.kind === "battle" || v.kind === "test"
+      ? `<p class="empty" style="padding:16px 0 0">No alerts. Engine heat, WEP time and fuel warnings show here.</p>`
+      : "";
   patch("lv-battle", `<div class="figs big">
-      ${cell("Kills", s.in_battle ? String(s.my_kills) : "—")}
-      ${cell("Deaths", s.in_battle ? String(s.my_deaths) : "—")}
-      ${cell("Time", s.in_battle ? mmss(s.battle_time_s) : "—")}
-    </div>
-    ${s.alerts.length
-      ? `<div class="alerts">${s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("")}</div>`
-      : `<p class="empty" style="padding:16px 0 0">No alerts. Engine heat, WEP time and fuel warnings show here.</p>`}`);
-  const kills = s.killfeed.filter((k) => k.action !== "achievement");
+      ${cell("Kills", has ? String(v.kills) : "—")}
+      ${cell("Deaths", has ? String(v.deaths) : "—")}
+      ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
+    </div>${killedBy}${alerts}`);
+  const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
     ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
     : `<li class="muted">Kills and losses show here as the game reports them.</li>`);
@@ -307,10 +370,11 @@ function renderLive() {
   if (!s) { app.innerHTML = loading(3); liveBuilt = false; return; }
   if (!liveBuilt || !document.getElementById("lv-verdict")) buildLive();
   patch("lv-notice", s.player_name_set ? "" : `<div class="notice"><p>Set your in-game nickname so the kill feed knows which kills are yours and which team is which.</p><button class="btn primary" data-goto="settings">Open Settings</button></div>`);
-  renderVerdict(s);
+  const v = viewOf(s);
+  renderVerdict(s, v);
   renderFlight(s);
-  renderTower(s);
-  renderSide(s);
+  renderTower(v);
+  renderSide(s, v);
 }
 
 // ------------------------------------------------------------------ stats
@@ -499,7 +563,10 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("player_name", "In-game nickname", "text", "Exactly as in the kill feed, without squadron tag."),
     field("friends", "Friends and squadmates", "text", "Comma-separated. Always counted as your team."),
     field("mode", "Game mode", "select", "Which BR column to use.", [["arcade", "Arcade"], ["realistic", "Realistic"], ["simulator", "Simulator"]]),
-    field("lineup_br_override", "Lineup BR override", "number", "Leave empty to use the highest vehicle you spawn in. Set it if your lineup has a higher BR than what you fly or drive."),
+    field("lineup_br_override", "Lineup BR override", "number", "Leave empty: the companion uses the highest of what you spawn and what your recent battles with the same vehicles say your lineup is. Set it only if that is wrong."),
+  ]],
+  ["App", [
+    field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
   ]],
   ["Connection", [
     field("game_url", "Game API URL", "text", "Normally http://127.0.0.1:8111"),
@@ -538,7 +605,10 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("overlay.show_fuel", "Fuel and time to base", "check"),
     field("overlay.show_lineup", "Enemy lineup", "check"),
     field("overlay.show_chat", "Translated chat", "check"),
+    field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge. To place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
+    field("overlay.top_pct", "Column starts at (% from top)", "number", "38 keeps it clear of the corners and the top-centre score."),
     field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger."),
+    field("overlay.opacity", "Background opacity", "number", "0.3 (see-through) to 1 (solid). Text stays fully readable."),
   ]],
 ];
 

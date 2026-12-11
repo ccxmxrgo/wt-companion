@@ -3,14 +3,11 @@
 //!
 //!   wt-companion-server [--game-url http://127.0.0.1:8111] [--port 8112]
 
-use tracing_subscriber::EnvFilter;
 use wt_core::config::Config;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    wt_server::logging::init("wt-companion-server");
 
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();

@@ -6,7 +6,7 @@
 
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -28,6 +28,8 @@ use wt_core::integrations::{post_discord, MatchSummary};
 use wt_core::recorder::Recorder;
 use wt_core::{Engine, Shared};
 
+pub mod logging;
+
 #[derive(RustEmbed)]
 #[folder = "../../ui/dist"]
 struct Assets;
@@ -46,16 +48,31 @@ impl Running {
 
 /// Start the engine and the web server on the current tokio runtime.
 pub async fn start(config: Config) -> Result<Running> {
-    let rec = Recorder::open(&app_dir().join("recorder.sqlite"))?;
     let port = config.server_port;
     let lan = config.lan_access;
-    let engine = Shared::new(config, rec);
-    tokio::spawn(wt_core::run(engine.clone()));
-
-    let app = router(engine.clone());
+    // Bind first: if another copy owns the port we must fail before touching the
+    // recorder, whose startup closes "unfinished" matches (the other copy's live one).
     let bind: IpAddr = if lan { [0, 0, 0, 0].into() } else { [127, 0, 0, 1].into() };
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     let port = listener.local_addr()?.port();
+    let rec = Recorder::open(&app_dir().join("recorder.sqlite"))?;
+    let engine = Shared::new(config, rec);
+    // Supervise the engine: if a tick ever panics (the panic is logged by
+    // `logging::init`), start a fresh loop instead of freezing the app.
+    let e = engine.clone();
+    tokio::spawn(async move {
+        loop {
+            match tokio::spawn(wt_core::run(e.clone())).await {
+                Err(err) if err.is_panic() => {
+                    tracing::error!("engine loop crashed, restarting it");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                _ => break,
+            }
+        }
+    });
+
+    let app = router(engine.clone());
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
             tracing::error!("server: {e}");
@@ -76,6 +93,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/test-mode", post(set_test_mode))
         .route("/api/overlay-edit", post(set_overlay_edit))
+        .route("/api/app/show", post(show_app))
         .route("/api/brdb/refresh", post(refresh_brdb))
         .route("/api/discord/test", post(discord_test))
         .route("/api/matches/:id/delete", post(delete_match))
@@ -121,6 +139,12 @@ async fn stream(State(e): State<Engine>) -> Sse<impl Stream<Item = Result<Event,
         .filter_map(|m| m.ok())
         .map(|json: Arc<String>| Ok(Event::default().data(json.as_str())));
     Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
+}
+
+/// Another launch of the desktop app asks this one to show its dashboard.
+async fn show_app(State(e): State<Engine>) -> Json<Value> {
+    e.show_dashboard.notify_one();
+    Json(json!({ "app": "wt-companion" }))
 }
 
 async fn info(State(e): State<Engine>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Json<Value> {
@@ -184,7 +208,7 @@ async fn discord_test(State(e): State<Engine>) -> ApiResult {
 }
 
 async fn stats(State(e): State<Engine>) -> ApiResult {
-    let s = e.recorder.lock().unwrap().stats().map_err(err)?;
+    let s = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).stats().map_err(err)?;
     Ok(Json(s).into_response())
 }
 
@@ -194,12 +218,12 @@ struct Limit {
 }
 
 async fn matches(State(e): State<Engine>, Query(q): Query<Limit>) -> ApiResult {
-    let m = e.recorder.lock().unwrap().matches(q.limit.unwrap_or(100)).map_err(err)?;
+    let m = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).matches(q.limit.unwrap_or(100)).map_err(err)?;
     Ok(Json(m).into_response())
 }
 
 async fn match_detail(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
-    let r = e.recorder.lock().unwrap();
+    let r = e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
     let m = r.match_row(id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "no such match".into()))?;
     let samples = r.samples(id).map_err(err)?;
     let events = r.events(id).map_err(err)?;
@@ -207,12 +231,12 @@ async fn match_detail(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult
 }
 
 async fn delete_match(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
-    e.recorder.lock().unwrap().delete_match(id).map_err(err)?;
+    e.recorder.lock().unwrap_or_else(PoisonError::into_inner).delete_match(id).map_err(err)?;
     Ok(Json(json!({"ok": true})).into_response())
 }
 
 async fn perf(State(e): State<Engine>) -> ApiResult {
-    let p = e.recorder.lock().unwrap().all_perf().map_err(err)?;
+    let p = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).all_perf().map_err(err)?;
     Ok(Json(p).into_response())
 }
 
