@@ -133,10 +133,7 @@ struct Battle {
     started: Option<Instant>,
     match_id: Option<i64>,
     army: Option<String>,
-    last_dmg: i64,
-    last_evt: i64,
     seen_msgs: HashSet<i64>,
-    last_chat: i64,
     feed: VecDeque<FeedLine>,
     chat: VecDeque<ChatLine>,
     teams: TeamGraph,
@@ -294,6 +291,9 @@ struct Runner {
     lights: Lights,
     translator: Arc<tokio::sync::Mutex<Translator>>,
     test: Option<(String, String, TestFlight)>,
+    /// Last kill-feed / chat ids read. The game keeps these running across
+    /// battles, so they must outlive [`Battle`].
+    cursor: MsgCursor,
 }
 
 impl Runner {
@@ -313,6 +313,7 @@ impl Runner {
             lights: Lights::default(),
             translator: Arc::new(tokio::sync::Mutex::new(Translator::default())),
             test: None,
+            cursor: MsgCursor::default(),
         }
     }
 
@@ -327,6 +328,10 @@ impl Runner {
 
         let (st, ind) = tokio::join!(client.state(), client.indicators());
         self.connected = st.is_ok() || ind.is_ok();
+        if !self.connected {
+            // Game closed: a restarted game numbers its messages from scratch.
+            self.cursor = MsgCursor::default();
+        }
         self.state = st.unwrap_or_default();
         self.ind = ind.unwrap_or_default();
         // While choosing a spawn the game reports a placeholder aircraft
@@ -376,8 +381,13 @@ impl Runner {
             self.record_sample();
             self.update_test_flight();
             self.update_tier(&cfg);
-        } else if self.test.is_some() {
-            self.save_test_flight();
+        } else {
+            if self.connected && self.tick_n.is_multiple_of(5) {
+                self.drain_feeds(&client).await;
+            }
+            if self.test.is_some() {
+                self.save_test_flight();
+            }
         }
 
         let alerts = if self.is_air() && self.state.valid() {
@@ -498,23 +508,34 @@ impl Runner {
         })
     }
 
+    /// Outside battles, read and discard the kill feed and chat so the next
+    /// battle starts after the last message of this one (the game keeps old
+    /// messages in its buffer, and ids keep counting across battles).
+    async fn drain_feeds(&mut self, client: &Client) {
+        if let Ok(h) = client.hudmsg(self.cursor.evt, self.cursor.dmg).await {
+            self.cursor.evt = h.events.iter().map(|e| e.id).fold(self.cursor.evt, i64::max);
+            self.cursor.dmg = h.damage.iter().map(|d| d.id).fold(self.cursor.dmg, i64::max);
+        }
+        if let Ok(c) = client.gamechat(self.cursor.chat).await {
+            self.cursor.chat = c.iter().map(|m| m.id).fold(self.cursor.chat, i64::max);
+        }
+    }
+
     async fn poll_hud(&mut self, client: &Client, cfg: &Config) {
-        let Ok(h) = client.hudmsg(self.battle.last_evt, self.battle.last_dmg).await else { return };
+        let Ok(h) = client.hudmsg(self.cursor.evt, self.cursor.dmg).await else { return };
         if let Some(m) = h.events.iter().map(|e| e.id).max() {
-            self.battle.last_evt = self.battle.last_evt.max(m);
+            self.cursor.evt = self.cursor.evt.max(m);
         }
-        // IDs restart when the game restarts; reset if they go backwards.
-        if let Some(maxid) = h.damage.iter().map(|d| d.id).max() {
-            if maxid < self.battle.last_dmg {
-                self.battle.last_dmg = 0;
-                self.battle.seen_msgs.clear();
-            }
+        if let Some(m) = h.damage.iter().map(|d| d.id).max() {
+            self.cursor.dmg = self.cursor.dmg.max(m);
         }
+        // On the first read after the app starts, the game's buffer can still hold
+        // the previous battle: keep only the part after `time` last went backwards.
+        let damage = current_battle_tail(h.damage, |d| d.time);
         // Battle-relative time so events line up with recorded samples.
         let now = self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
         let me = me_key(cfg);
-        for d in h.damage {
-            self.battle.last_dmg = self.battle.last_dmg.max(d.id);
+        for d in damage {
             if !self.battle.seen_msgs.insert(d.id) || killfeed::is_untranslated(&d.msg) {
                 continue;
             }
@@ -593,12 +614,12 @@ impl Runner {
     }
 
     async fn poll_chat(&mut self, client: &Client, cfg: &Config) {
-        let Ok(msgs) = client.gamechat(self.battle.last_chat).await else { return };
+        let Ok(msgs) = client.gamechat(self.cursor.chat).await else { return };
         for m in msgs {
-            if m.id <= self.battle.last_chat && self.battle.last_chat != 0 {
+            if m.id <= self.cursor.chat {
                 continue;
             }
-            self.battle.last_chat = self.battle.last_chat.max(m.id);
+            self.cursor.chat = m.id;
             let line = ChatLine {
                 id: m.id,
                 sender: m.sender.clone(),
@@ -900,6 +921,21 @@ fn make_client(url: &str, capture: &Arc<RawCapture>) -> Client {
     Client::new(url).with_tap(Arc::new(move |path, body| c.record(path, body)))
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct MsgCursor {
+    evt: i64,
+    dmg: i64,
+    chat: i64,
+}
+
+/// Messages of the current battle out of one /hudmsg read. Ids keep counting
+/// across battles but `time` (seconds into the battle) restarts, so whatever
+/// comes before the last point where `time` goes backwards is an older battle.
+fn current_battle_tail<T>(mut msgs: Vec<T>, time: impl Fn(&T) -> i64) -> Vec<T> {
+    let cut = msgs.windows(2).rposition(|w| time(&w[1]) < time(&w[0])).map_or(0, |i| i + 1);
+    msgs.split_off(cut)
+}
+
 /// `/indicators` "type" values that aren't a real vehicle (spawn screen).
 fn is_placeholder_vehicle(t: &str) -> bool {
     t.rsplit('/').next().unwrap_or(t).starts_with("dummy")
@@ -917,6 +953,16 @@ fn me_key(cfg: &Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_only_current_battle_messages() {
+        // Real buffer shape (2026-12-11): old battle up to t=557, new one from t=14.
+        let times = |v: Vec<i64>| current_battle_tail(v, |t| *t);
+        assert_eq!(times(vec![179, 182, 557, 557, 14, 14, 20]), vec![14, 14, 20]);
+        assert_eq!(times(vec![5, 9, 9, 30]), vec![5, 9, 9, 30]);
+        assert_eq!(times(vec![]), Vec::<i64>::new());
+        assert_eq!(times(vec![300, 2, 400, 3]), vec![3]);
+    }
 
     #[test]
     fn spawn_screen_placeholder_is_not_a_vehicle() {
