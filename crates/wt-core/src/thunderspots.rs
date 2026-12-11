@@ -248,7 +248,32 @@ impl MapFacts {
             .filter_map(pos)
             .collect();
         let me = objs.iter().find(|o| o.icon == "Player").and_then(pos);
-        (zones.len() >= 2).then_some(Self { frame, zones, friendly_spawns, me })
+        (!zones.is_empty()).then_some(Self { frame, zones, friendly_spawns, me })
+    }
+}
+
+/// Why a battle's map has no ThunderSpots view, said in the Map panel so an
+/// empty panel never looks broken.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Miss {
+    /// One capture zone (Conquest): the site only covers three-zone Domination.
+    OneZone,
+    /// No site map has these zones; the site covers this many maps.
+    NotCovered(usize),
+    /// Zones matched a site map but its size or grid didn't.
+    Mismatch(String),
+    /// The site couldn't be reached and nothing was cached.
+    Unreachable,
+}
+
+impl Miss {
+    pub fn note(&self) -> String {
+        match self {
+            Miss::OneZone => "ThunderSpots has no data for this mode: it only covers Domination (three capture zones).".into(),
+            Miss::NotCovered(n) => format!("This map isn't on ThunderSpots yet (it covers {n} Domination maps)."),
+            Miss::Mismatch(name) => format!("This map looked like {name} on ThunderSpots but didn't line up exactly, so its spots aren't shown."),
+            Miss::Unreachable => "ThunderSpots couldn't be reached this battle.".into(),
+        }
     }
 }
 
@@ -376,22 +401,24 @@ impl ThunderSpots {
         Some(d)
     }
 
-    /// Recognise the battle's map and build its view; None when the map isn't one
-    /// the site covers (or the site can't be reached and nothing is cached).
-    pub async fn lookup(&self, facts: &MapFacts) -> Option<SpotsView> {
-        let idx = self.index().await?;
-        let (m, metres) = identify(&idx.maps, &facts.frame, &facts.zones)?;
-        let d = self.detail(&m.key, &Self::version_tag(&idx)).await?;
+    /// Recognise the battle's map and build its view, or say why there is none.
+    pub async fn lookup(&self, facts: &MapFacts) -> Result<SpotsView, Miss> {
+        if facts.zones.len() < 2 {
+            return Err(Miss::OneZone);
+        }
+        let idx = self.index().await.ok_or(Miss::Unreachable)?;
+        let (m, metres) = identify(&idx.maps, &facts.frame, &facts.zones).ok_or(Miss::NotCovered(idx.maps.len()))?;
+        let d = self.detail(&m.key, &Self::version_tag(&idx)).await.ok_or(Miss::Unreachable)?;
         // The solved size and grid must agree with the map's own data.
         let size_ok = (metres - d.metres).abs() / d.metres < 0.01;
         let grid_ok = facts.frame.step <= 0.0 || (d.grid_step * d.metres - facts.frame.step).abs() < 2.0;
         if !(size_ok && grid_ok) {
             tracing::info!("thunderspots: {} looked close but its size or grid differs; not using it", m.key);
-            return None;
+            return Err(Miss::Mismatch(m.name.clone()));
         }
         let v = view(m, &d, facts);
         tracing::info!("thunderspots: map {} ({}), your side {:?}", v.name, v.mode, v.side);
-        Some(v)
+        Ok(v)
     }
 }
 

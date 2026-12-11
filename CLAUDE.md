@@ -101,7 +101,7 @@ Done on Windows since then (2026-12-11):
   frame, `(world − grid_zero) / metres`, y down. `identify` solves `metres` from the
   capture zones and needs every zone within 0.01; `lookup` then checks size and grid
   step against the map's own file. Verified exact on real Flanders, Sinai and Cargo Port
-  battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps).
+  battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps). The site only has three-zone Domination (16 maps on 2026-12-11), so a Conquest battle (one zone, judged after 20 s) never matches; `lookup` returns a `Miss` and the Map panel shows `Snapshot.spots_note` instead of staying silent.
   Side = vote of friendly `respawn_base_tank` points. Only `data/maps.json` (daily) and a
   slim copy of `data/<map>.json` per site version are fetched/cached. Links open through
   loopback-only `POST /api/open-url`, which only allows the ThunderSpots site.

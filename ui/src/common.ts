@@ -143,6 +143,8 @@ export interface Snapshot {
   last_battle: LastBattle | null;
   /** ThunderSpots view of this battle's map, when recognised. */
   spots: SpotsView | null;
+  /** Why this battle has no ThunderSpots view (Conquest, uncovered map…). */
+  spots_note: string | null;
   /** Totals since the app started. */
   session_totals: SessionTotals;
 }

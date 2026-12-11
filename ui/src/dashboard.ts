@@ -499,7 +499,8 @@ function renderSpots(s: Snapshot, v: LiveView) {
   }
   if (!sp) {
     patch("lv-spots-top", showMap
-      ? `<div class="head"><h2 class="h">Map</h2><a class="ext" href="/map" target="_blank">Open full map <span aria-hidden="true">↗</span></a></div>`
+      ? `<div class="head"><h2 class="h">Map</h2><a class="ext" href="/map" target="_blank">Open full map <span aria-hidden="true">↗</span></a></div>
+        ${s.spots_note ? `<p class="dim">${esc(s.spots_note)}</p>` : ""}`
       : "");
     patch("lv-spots-credit", "");
     return;

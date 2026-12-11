@@ -185,6 +185,9 @@ pub struct Snapshot {
     pub last_battle: Option<LastBattle>,
     /// ThunderSpots view of this battle's map (Ground RB Domination maps it covers).
     pub spots: Option<SpotsView>,
+    /// Why this battle has no ThunderSpots view (Conquest, uncovered map…),
+    /// once the lookup has given up.
+    pub spots_note: Option<String>,
     pub session_totals: SessionTotals,
     /// A newer version of the desktop app that is ready to install (the
     /// desktop shell checks GitHub Releases; always null in headless mode).
@@ -231,6 +234,8 @@ struct Battle {
     /// Filled in by a background lookup once the map is recognised. Per battle, so
     /// a late answer can never land in the next battle.
     spots: Arc<Mutex<Option<SpotsView>>>,
+    /// Why there is no ThunderSpots view, once the lookup has given up.
+    spots_note: Arc<Mutex<Option<String>>>,
     spots_asked: bool,
 }
 
@@ -698,11 +703,21 @@ impl Runner {
             return;
         }
         let Some(facts) = MapFacts::read(&self.map_info, &self.map_objs) else { return };
+        // One zone this early may be a map still filling in; Conquest shows its
+        // single zone the whole battle, so judge it after the first 20 s.
+        let secs = self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+        if facts.zones.len() < 2 && secs < 20.0 {
+            return;
+        }
         self.battle.spots_asked = true;
-        let (e, slot) = (self.e.clone(), self.battle.spots.clone());
+        let (e, slot, note) = (self.e.clone(), self.battle.spots.clone(), self.battle.spots_note.clone());
         tokio::spawn(async move {
-            if let Some(v) = e.thunderspots.lookup(&facts).await {
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(v);
+            match e.thunderspots.lookup(&facts).await {
+                Ok(v) => *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(v),
+                Err(m) => {
+                    tracing::info!("thunderspots: no view ({m:?})");
+                    *note.lock().unwrap_or_else(PoisonError::into_inner) = Some(m.note());
+                }
             }
         });
     }
@@ -1364,6 +1379,11 @@ impl Runner {
             last_battle: if self.in_battle { None } else { self.last.clone() },
             spots: if self.in_battle && self.battle.kind == SessionKind::Battle {
                 self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).clone()
+            } else {
+                None
+            },
+            spots_note: if self.in_battle && self.battle.kind == SessionKind::Battle {
+                self.battle.spots_note.lock().unwrap_or_else(PoisonError::into_inner).clone()
             } else {
                 None
             },
