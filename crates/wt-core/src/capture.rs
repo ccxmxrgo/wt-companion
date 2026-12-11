@@ -114,6 +114,8 @@ impl Session {
         let line = serde_json::to_string(&e)?;
         self.out.write_all(line.as_bytes())?;
         self.out.write_all(b"\n")?;
+        // Flush per line: a crash or app restart must not lose the tail.
+        self.out.flush()?;
         self.bytes += line.len() as u64 + 1;
         if self.bytes >= MAX_BYTES {
             self.full = true;

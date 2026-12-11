@@ -89,6 +89,17 @@ pub fn parse_actor(s: &str) -> Option<Actor> {
     Some(Actor { player, vehicle })
 }
 
+/// Lines where the game failed to localise a message and leaked the raw key,
+/// e.g. `RushingHooktd! kd?NET_PLAYER_DISCONNECT_FROM_GAME`. Not worth showing.
+pub fn is_untranslated(msg: &str) -> bool {
+    msg.contains("kd?")
+        || msg.split_whitespace().any(|w| {
+            let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+            // Long enough and underscore-heavy so nicknames like XX_SNIPER_XX pass.
+            w.len() >= 16 && w.matches('_').count() >= 3 && w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+}
+
 pub fn parse(msg: &str) -> Option<FeedEvent> {
     let msg = msg.trim().trim_end_matches('.');
 
@@ -156,5 +167,15 @@ mod tests {
     #[test]
     fn rejects_noise() {
         assert!(parse("Team A has captured point B").is_none());
+    }
+
+    #[test]
+    fn spots_untranslated_keys() {
+        // Seen in a real battle (2026-12-10).
+        assert!(is_untranslated("RushingHooktd! kd?NET_PLAYER_DISCONNECT_FROM_GAME"));
+        assert!(!is_untranslated("[HookR] RushingHook has disconnected from the game."));
+        assert!(!is_untranslated("=GRMIO= Joao (Pz.IV H) destroyed Jim (M24)"));
+        assert!(!is_untranslated("Bob (M4A1 (76) W) destroyed Max (Jagdpanzer IV)"));
+        assert!(!is_untranslated("XX_SNIPER_XX (F-16A) shot down Fritz (MiG-23ML)"));
     }
 }

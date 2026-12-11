@@ -329,6 +329,11 @@ impl Runner {
         self.connected = st.is_ok() || ind.is_ok();
         self.state = st.unwrap_or_default();
         self.ind = ind.unwrap_or_default();
+        // While choosing a spawn the game reports a placeholder aircraft
+        // ("dummy_plane"). It is not your vehicle: treat it as no vehicle.
+        if self.ind.vehicle_type().is_some_and(is_placeholder_vehicle) {
+            self.ind = Indicators::default();
+        }
 
         if self.tick_n % 5 == 1 || !self.in_battle {
             if let Ok(mi) = client.map_info().await {
@@ -344,7 +349,9 @@ impl Runner {
         }
 
         // Battle lifecycle with a short grace period (loading screens, respawn).
-        let valid = self.connected && (self.map_info.valid || self.ind.valid());
+        // Only the map means "in battle": in the hangar /indicators is valid too
+        // (it describes the selected vehicle), while /map_info.json is not.
+        let valid = self.connected && self.map_info.valid;
         if valid {
             self.invalid_since = None;
             if !self.in_battle {
@@ -508,7 +515,7 @@ impl Runner {
         let me = me_key(cfg);
         for d in h.damage {
             self.battle.last_dmg = self.battle.last_dmg.max(d.id);
-            if !self.battle.seen_msgs.insert(d.id) {
+            if !self.battle.seen_msgs.insert(d.id) || killfeed::is_untranslated(&d.msg) {
                 continue;
             }
             let ev = killfeed::parse(&d.msg);
@@ -893,11 +900,29 @@ fn make_client(url: &str, capture: &Arc<RawCapture>) -> Client {
     Client::new(url).with_tap(Arc::new(move |path, body| c.record(path, body)))
 }
 
+/// `/indicators` "type" values that aren't a real vehicle (spawn screen).
+fn is_placeholder_vehicle(t: &str) -> bool {
+    t.rsplit('/').next().unwrap_or(t).starts_with("dummy")
+}
+
 /// Internal key used for "you" in the team graph and player table.
 fn me_key(cfg: &Config) -> String {
     if cfg.player_name.trim().is_empty() {
         "\u{0}me".into()
     } else {
         cfg.player_name.trim().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_screen_placeholder_is_not_a_vehicle() {
+        // Real /indicators types seen on 2026-12-10.
+        assert!(is_placeholder_vehicle("dummy_plane"));
+        assert!(!is_placeholder_vehicle("su_30mk2v_venezuela"));
+        assert!(!is_placeholder_vehicle("tankModels/germ_thyssen_henschel_tam_2ip"));
     }
 }

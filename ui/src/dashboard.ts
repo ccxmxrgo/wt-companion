@@ -274,7 +274,7 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("game_url", "Game API URL", "text", "Normally http://127.0.0.1:8111"),
     field("server_port", "Companion port", "number", "Restart the app after changing."),
     field("lan_access", "Allow phone / tablet on Wi-Fi", "check", "Restart the app after changing. Settings stay editable only on this PC."),
-    field("raw_capture", "Raw capture (debug)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 1 MB per minute of battle."),
+    field("raw_capture", "Raw capture (debug)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 2 MB per minute of battle."),
   ]],
   ["Alerts", [
     field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number"),
