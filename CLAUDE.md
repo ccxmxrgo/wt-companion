@@ -97,6 +97,16 @@ Done on Windows since then (2026-12-11):
 - Log file with panic hook: `%APPDATA%\wt-companion\logs\wt-companion.log` (rotates at
   4 MB). `WTC_DATA_DIR` overrides the data dir (use it for replays and tests so the
   user's stats are never touched).
+- ThunderSpots sync (`wt-core/src/thunderspots.rs`): the site's frame is the game's grid
+  frame, `(world − grid_zero) / metres`, y down. `identify` solves `metres` from the
+  capture zones and needs every zone within 0.01; `lookup` then checks size and grid
+  step against the map's own file. Verified exact on real Flanders, Sinai and Cargo Port
+  battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps).
+  Side = vote of friendly `respawn_base_tank` points. Only `data/maps.json` (daily) and a
+  slim copy of `data/<map>.json` per site version are fetched/cached. Links open through
+  loopback-only `POST /api/open-url`, which only allows the ThunderSpots site.
+- Desktop: Ctrl+Shift+O toggles the overlay (global-shortcut plugin); Start with Windows
+  writes HKCU `Run` (never touched when `WTC_DATA_DIR` is set).
 - Faster own BR: `recorder.lineup_with` remembers which vehicles went into the last 3
   battles with the vehicle you spawn, and `my_br` uses the highest of them
   (`tier.my_br_note`).

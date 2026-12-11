@@ -23,6 +23,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
 | 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
 | 🌐 | **Chat translator**: translates foreign team/all chat on the fly | overlay · dashboard |
+| 📍 | **ThunderSpots sync**: recognises the Ground RB map and your spawn, shows the best spot for your side and the enemy's from [ThunderSpots](https://thunderspots.com) | dashboard · map · overlay |
 
 ## Is this allowed?
 
@@ -35,6 +36,8 @@ WT Companion is designed to stay on the right side of that line:
   of which you can already see in-game.
 - It never attaches anything to enemies in the 3D view (no name tags, no boxes).
 - The tactical map is on a second screen, and it shows exactly what the minimap shows.
+  The only thing added to it is ThunderSpots' community statistics: a fixed grid square
+  per spawn, the same for everyone, never anything about where players are.
 
 Gaijin can change the rules or the API at any time, so use it at your own risk (see
 LICENSE).
@@ -57,7 +60,7 @@ LICENSE).
 The app lives in the system tray. Click it to open the dashboard; right-click for:
 
 - **Open dashboard**, **Open gauges window**, **Open map window**
-- **Hide/Show overlay**
+- **Hide/Show overlay**, also from anywhere with **Ctrl+Shift+O** (even mid-battle)
 - **Move overlay widgets…**: drag a widget to give it its own place (double-click puts it
   back in the column), then choose **Lock overlay**
 - **Quit WT Companion**
@@ -67,8 +70,12 @@ where you left them, also on a second monitor. Starting the app again while it r
 brings the dashboard back.
 
 Between battles the Live tab keeps showing the battle that just ended: verdict, your kills
-and deaths, who killed you, and the full lineup. Test drives are recognised (no spawn
-points on the map) and are never recorded in your stats.
+and deaths, who killed you, and the full lineup, plus this session's totals (battles, K/D,
+how many uptiers). Test drives are recognised (no spawn points on the map) and are never
+recorded in your stats.
+
+**Settings → App** has **Start with Windows** (starts quietly in the tray) and whether the
+dashboard opens when the app starts.
 
 If something goes wrong, the log is at `%APPDATA%\wt-companion\logs\wt-companion.log`.
 
@@ -111,6 +118,28 @@ Limits worth knowing:
 Team sides are worked out the same way: every kill links two players on opposite teams,
 and you and your friends anchor your side. Players who aren't connected to you through a
 chain of kills yet are listed under *Team not known yet*.
+
+## ThunderSpots
+
+[ThunderSpots](https://thunderspots.com) is a free fan project by Narzgel WT. It analyses
+thousands of Ground RB Domination replays to find where first lives score the most points
+on each map. WT Companion syncs with it:
+
+- When a ground battle starts, it **recognises the map** from the game's own map data: the
+  capture zones are matched against the site's, together with the map's grid size, so a
+  map the site doesn't cover is simply left alone. It also works out **which spawn is
+  yours** from your team's spawn points.
+- The **Map** panel on the Live tab names the map, your spawn, **your side's best spot** and
+  **the enemy side's best spot** (where they score most, so where to expect them), with a
+  link that opens the map on ThunderSpots for spawn routes, kill heatmaps, first blood and
+  sniping spots by BR.
+- The phone/second-screen **map** outlines both squares on the grid (yellow yours, red
+  theirs), and the **overlay** shows them for the first 90 seconds of the battle.
+
+It downloads the site's small map list once a day and a few numbers per map (cached in
+`%APPDATA%\wt-companion\thunderspots\`); nothing about you is sent. Turn it off in
+**Settings → App → Map tips from ThunderSpots**. Only Ground RB Domination maps are
+covered, because that's what the site analyses.
 
 ## Setting up the integrations
 

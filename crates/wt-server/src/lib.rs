@@ -94,6 +94,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/test-mode", post(set_test_mode))
         .route("/api/overlay-edit", post(set_overlay_edit))
         .route("/api/app/show", post(show_app))
+        .route("/api/open-url", post(open_url))
         .route("/api/brdb/refresh", post(refresh_brdb))
         .route("/api/discord/test", post(discord_test))
         .route("/api/matches/:id/delete", post(delete_match))
@@ -145,6 +146,27 @@ async fn stream(State(e): State<Engine>) -> Sse<impl Stream<Item = Result<Event,
 async fn show_app(State(e): State<Engine>) -> Json<Value> {
     e.show_dashboard.notify_one();
     Json(json!({ "app": "wt-companion" }))
+}
+
+/// Open a link in the user's normal browser (the app's windows are embedded
+/// webviews). Only links to sites the app itself links to are allowed.
+async fn open_url(Json(body): Json<Value>) -> Response {
+    let Some(url) = body.get("url").and_then(Value::as_str) else { return StatusCode::BAD_REQUEST.into_response() };
+    let allowed = [wt_core::thunderspots::SITE];
+    if !allowed.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c == '"') {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer.exe").arg(url).spawn();
+    #[cfg(not(windows))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    match r {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => {
+            tracing::warn!("open {url}: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 async fn info(State(e): State<Engine>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Json<Value> {

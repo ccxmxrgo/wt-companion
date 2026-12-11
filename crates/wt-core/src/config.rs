@@ -33,6 +33,10 @@ pub struct Config {
     pub raw_capture: bool,
     /// Desktop app: show the dashboard when the app starts.
     pub open_dashboard_on_start: bool,
+    /// Desktop app: start with Windows (in the tray).
+    pub start_with_windows: bool,
+    /// Look up ground maps on ThunderSpots (thunderspots.com) for the best spots.
+    pub thunderspots: bool,
 }
 
 impl Default for Config {
@@ -52,6 +56,8 @@ impl Default for Config {
             overlay: OverlayConfig::default(),
             raw_capture: false,
             open_dashboard_on_start: true,
+            start_with_windows: false,
+            thunderspots: true,
         }
     }
 }
@@ -170,6 +176,8 @@ pub struct OverlayConfig {
     pub anchor: String,
     /// Where the column starts, in percent of the screen height from the top.
     pub top_pct: f64,
+    /// ThunderSpots best spots for your side, for the first minutes of a battle.
+    pub show_spots: bool,
 }
 
 impl Default for OverlayConfig {
@@ -185,6 +193,7 @@ impl Default for OverlayConfig {
             opacity: 0.8,
             anchor: "left".into(),
             top_pct: 38.0,
+            show_spots: true,
         }
     }
 }

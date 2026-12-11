@@ -11,6 +11,7 @@ pub mod killfeed;
 pub mod recorder;
 pub mod teams;
 pub mod testflight;
+pub mod thunderspots;
 pub mod tier;
 
 pub use engine::{run, Engine, Shared};

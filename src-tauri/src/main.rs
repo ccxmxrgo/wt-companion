@@ -21,12 +21,99 @@ use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use wt_core::config::{app_dir, Config};
 use wt_core::Engine;
 
 struct AppState {
     engine: Engine,
     port: u16,
+}
+
+/// The tray's "Hide/Show overlay" item, so the hotkey can keep its text in step.
+struct ToggleItem(MenuItem<tauri::Wry>);
+
+/// Hide or show the overlay from anywhere, even mid-battle.
+const OVERLAY_HOTKEY: &str = "Ctrl+Shift+O";
+
+fn overlay_hotkey() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO)
+}
+
+fn toggle_overlay(app: &AppHandle) {
+    let item = app.try_state::<ToggleItem>();
+    let label = |t: &str| {
+        if let Some(i) = &item {
+            let _ = i.0.set_text(format!("{t} overlay ({OVERLAY_HOTKEY})"));
+        }
+    };
+    match overlay(app) {
+        Some(w) if w.is_visible().unwrap_or(false) => {
+            let _ = w.hide();
+            label("Show");
+        }
+        Some(w) => {
+            let _ = w.show();
+            label("Hide");
+        }
+        None => {
+            if create_overlay(app).is_ok() {
+                label("Hide");
+            }
+        }
+    }
+}
+
+// ---------- start with Windows ----------
+
+#[cfg(windows)]
+fn set_autostart(on: bool) -> std::io::Result<()> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let (run, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")?;
+    if on {
+        let exe = std::env::current_exe()?;
+        run.set_value("WT Companion", &format!("\"{}\" --minimized", exe.display()))
+    } else {
+        match run.delete_value("WT Companion") {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn set_autostart(_on: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Keep the Windows sign-in entry in step with the setting. At start it is only
+/// refreshed when on (so the path follows the app if it moved); it is removed only
+/// when the user turns the setting off while the app runs. Runs with a separate
+/// data folder (tests, replays) never touch it.
+fn watch_autostart(engine: Engine) {
+    if std::env::var_os("WTC_DATA_DIR").is_some() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let mut applied = engine.config().start_with_windows;
+        if applied {
+            if let Err(e) = set_autostart(true) {
+                tracing::warn!("start with Windows: {e}");
+            }
+        }
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let want = engine.config().start_with_windows;
+            if want != applied {
+                match set_autostart(want) {
+                    Ok(()) => tracing::info!("start with Windows: {}", if want { "on" } else { "off" }),
+                    Err(e) => tracing::warn!("start with Windows: {e}"),
+                }
+                applied = want;
+            }
+        }
+    });
 }
 
 /// Set when the user chose Quit, so closing windows doesn't bring them back.
@@ -238,6 +325,15 @@ fn main() {
     let force_dashboard = std::env::args().any(|a| a == "--dashboard");
 
     let app = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed && *shortcut == overlay_hotkey() {
+                        toggle_overlay(app);
+                    }
+                })
+                .build(),
+        )
         .setup(move |app| {
             let cfg = Config::load_or_default();
             let needs_setup = cfg.player_name.trim().is_empty();
@@ -280,14 +376,19 @@ fn main() {
             let open = MenuItem::with_id(app, "open", "Open dashboard", true, None::<&str>)?;
             let gauges = MenuItem::with_id(app, "gauges", "Open gauges window", true, None::<&str>)?;
             let map = MenuItem::with_id(app, "map", "Open map window", true, None::<&str>)?;
-            let toggle = MenuItem::with_id(app, "toggle", "Hide overlay", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle", format!("Hide overlay ({OVERLAY_HOTKEY})"), true, None::<&str>)?;
+            app.manage(ToggleItem(toggle.clone()));
+            if let Err(e) = app.global_shortcut().register(overlay_hotkey()) {
+                tracing::warn!("hotkey {OVERLAY_HOTKEY} unavailable: {e}");
+            }
+            watch_autostart(running.engine.clone());
             let edit = MenuItem::with_id(app, "edit", "Move overlay widgets…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit WT Companion", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open, &gauges, &map, &sep, &toggle, &edit, &sep2, &quit])?;
 
-            let (toggle_c, edit_c) = (toggle.clone(), edit.clone());
+            let edit_c = edit.clone();
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().cloned().expect("icon"))
                 .tooltip("WT Companion: click for the dashboard")
@@ -304,21 +405,7 @@ fn main() {
                     "open" => open_dashboard(app),
                     "gauges" => open_page(app, "gauges", "gauges", "WT Companion gauges", (900.0, 560.0), (360.0, 280.0)),
                     "map" => open_page(app, "map", "map", "WT Companion map", (720.0, 820.0), (320.0, 360.0)),
-                    "toggle" => match overlay(app) {
-                        Some(w) if w.is_visible().unwrap_or(false) => {
-                            let _ = w.hide();
-                            let _ = toggle_c.set_text("Show overlay");
-                        }
-                        Some(w) => {
-                            let _ = w.show();
-                            let _ = toggle_c.set_text("Hide overlay");
-                        }
-                        None => {
-                            if create_overlay(app).is_ok() {
-                                let _ = toggle_c.set_text("Hide overlay");
-                            }
-                        }
-                    },
+                    "toggle" => toggle_overlay(app),
                     "edit" => {
                         let on = !app.state::<AppState>().engine.overlay_edit();
                         set_edit_mode(app, on, &edit_c);

@@ -329,6 +329,9 @@ Every vehicle the kill feed proves, ranked by BR, as a dense table: position, si
 ### Team Halves
 Two hard halves above the tower, one per side, showing only the seen count (never an invented team size): "Your team" on Friendly Field with a 32px light-blue count, the count on the inside edge, and "Enemy" mirrored on Enemy Field. Players not yet placed get a quiet 13px line below.
 
+### Map Panel (ThunderSpots)
+A plate in the Live tab's right column, shown only when the map is recognised: the map name as a 24px Condensed uppercase headline with mode and your spawn beside it, then two figure cells (your best spot in Rescue Yellow, the enemy side's in Enemy Red, each with its "+N%" gain as the small unit), then a 12.5px `ink-3` credit line. The header link "ThunderSpots ↗" opens the site in the user's browser. On the tactical map the same two squares get a 2.5px dashed outline in the same colours with a solid label tab in the cell's bottom-left corner.
+
 ### Alerts
 Full-width bars, 11px 14px, 600 15px Barlow. Neutral on Control Plate; warn on Rescue Yellow; critical on Enemy Red, blinking in two steps every 0.9 s.
 
@@ -347,6 +350,7 @@ The transparent click-through overlay runs as its own window with its own inline
 - **Alerts:** 700 16px uppercase Condensed bars, warn yellow, critical red with a two-step blink (disabled under reduced motion), plus a short beep on a new critical.
 - **Flight and fuel:** a two-column label/figure grid at 18px (energy height, energy rate, turn; WEP only while it runs); WEP active in yellow, negative energy rate in red.
 - **Enemy list (off by default):** the top 8 enemies by BR with a 3px red tick; those below your BR dim and their tick darkens.
+- **Best spots:** under the tier widget for the first 90 s of a recognised ThunderSpots map: a label line ("FLANDERS · YOU: SOUTH") over two 20px Condensed squares, yours in Rescue Yellow, the enemy side's in Enemy Red.
 - **Layout mode:** every widget gets a 2px dashed yellow outline and the screen a yellow instruction bar. A dragged widget leaves the column and keeps its own place; double-clicking puts it back.
 
 ### Motion

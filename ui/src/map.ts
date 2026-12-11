@@ -1,5 +1,6 @@
 // Phone / tablet tactical map. Shows exactly what the in-game minimap shows,
-// just bigger, plus grid labels and a tap-to-measure range tool.
+// just bigger, plus grid labels, a tap-to-measure range tool and, on maps
+// ThunderSpots covers, the best grid square for each spawn (community stats).
 
 import "./style.css";
 import { SIDE_COLORS, br, esc, live, mmss, num, sideOf, tierShort, tierState, type MapObj, type Snapshot } from "./common";
@@ -117,6 +118,36 @@ function draw() {
       const [, Y] = P(0, y);
       ctx.beginPath(); ctx.moveTo(ox, Y); ctx.lineTo(ox + S, Y); ctx.stroke();
       if (y + step <= 1.0001) ctx.fillText(String.fromCharCode(65 + i), ox + 4, Y + (step * S) / 2 + 4);
+    }
+
+    // ThunderSpots: outline your side's best square (yellow) and the enemy side's (red).
+    const sp = snap?.spots;
+    const cellOf = (sq: string) => {
+      const row = sq.charCodeAt(0) - 65, col = Number(sq.slice(1)) - 1;
+      return row >= 0 && col >= 0 ? [zeroX + col * step, zeroY + row * step] as const : null;
+    };
+    const mark = (sq: string | undefined, color: string, label: string) => {
+      const c = sq ? cellOf(sq) : null;
+      if (!c) return;
+      const [X, Y] = P(c[0], c[1]);
+      const w = step * S;
+      ctx.save();
+      ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]);
+      ctx.strokeRect(X + 2, Y + 2, w - 4, w - 4);
+      ctx.setLineDash([]);
+      ctx.font = "700 12px \"Barlow Condensed\", system-ui";
+      const t = `${label} ${sq}`;
+      ctx.fillStyle = color; ctx.fillRect(X + 2, Y + w - 18, ctx.measureText(t).width + 10, 16);
+      ctx.fillStyle = color === "#f2c230" ? "#15130b" : "#160604";
+      ctx.fillText(t, X + 7, Y + w - 6);
+      ctx.restore();
+    };
+    if (sp) {
+      mark(sp.enemy_best?.sq, "#e5533f", "ENEMY BEST");
+      mark(sp.best?.sq, "#f2c230", "YOUR BEST");
+      ctx.font = "500 12px Barlow, system-ui";
+      ctx.fillStyle = "rgba(228,230,223,.7)";
+      ctx.fillText(`Best spots: ThunderSpots (${sp.name})`, ox + 8, oy + S - 8);
     }
   }
 

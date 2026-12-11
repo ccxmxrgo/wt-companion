@@ -47,6 +47,10 @@ body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans
 .lineup .r.below { color: #9aa099; }
 .lineup .r.below i { background: #6d3a33; }
 .w.chat { max-width: 460px; white-space: normal; display: grid; gap: 3px; }
+.spots .r { display: flex; gap: 14px; margin-top: 4px; align-items: baseline; }
+.spots .fig { font-size: 20px; line-height: 1; margin-right: 4px; }
+.spots .you { color: #f2c230; }
+.spots .foe { color: #e5533f; }
 .chat .l { font-size: 13px; }
 .chat .s { color: #f2c230; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .alert.critical { animation: none; } }
@@ -60,7 +64,9 @@ const col = document.createElement("div");
 col.className = "col";
 root.append(col);
 
-const ORDER = ["tier", "alerts", "flight", "fuel", "lineup", "chat"] as const;
+const ORDER = ["tier", "spots", "alerts", "flight", "fuel", "lineup", "chat"] as const;
+/** The best-spot widget is for planning your first drive, then it goes away. */
+const SPOTS_FOR_S = 90;
 
 // Only widgets the player dragged have a position of their own; the rest stack in
 // the column. (The old key stored a position for every widget, so it is not reused.)
@@ -195,7 +201,15 @@ function render(s: Snapshot) {
     ? s.chat.filter((c) => c.translated).slice(-3).map((c) => `<div class="l"><span class="s">${esc(c.sender)}</span> ${gameText(c.translated)}</div>`).join("")
     : "";
 
+  const sp = s.spots;
+  const spots = o.show_spots && sp && (sp.best || sp.enemy_best) && s.battle_time_s < SPOTS_FOR_S
+    ? `<div class="lab">${esc(sp.name)}${sp.side_label ? ` · you: ${esc(sp.side_label)}` : ""}</div><div class="r">${
+        sp.best ? `<span><span class="fig you">${esc(sp.best.sq)}</span><span class="lab">your best</span></span>` : ""}${
+        sp.enemy_best ? `<span><span class="fig foe">${esc(sp.enemy_best.sq)}</span><span class="lab">enemy best</span></span>` : ""}</div>`
+    : "";
+
   widget("tier", tierHtml, edit && o.show_tier, state, mini ? "mini" : "");
+  widget("spots", spots, edit && o.show_spots);
   widget("alerts", alerts, edit && o.show_alerts);
   widget("flight", flight, edit && o.show_flight);
   widget("fuel", fuel, edit && o.show_fuel);

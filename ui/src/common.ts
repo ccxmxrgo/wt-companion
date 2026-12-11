@@ -32,12 +32,26 @@ export type FeedLine = { t: number; text: string; action: string | null; by_me: 
 export type Lineup = { friendly: LineupEntry[]; enemy: LineupEntry[]; unknown: LineupEntry[] };
 export type VehicleView = { id: string; name: string; br: number | null };
 
+/** A ThunderSpots spot (thunderspots.com): a grid square and how well first lives through it score. */
+export interface SpotView { sq: string; points: number; gain_pct: number; uv: [number, number] }
+/** ThunderSpots view of the battle's map. side is "north"/"south" in the site's terms. */
+export interface SpotsView {
+  key: string; name: string; mode: string; url: string;
+  side: string | null; side_label: string | null; enemy_label: string | null;
+  best: SpotView | null; enemy_best: SpotView | null; replays: number | null;
+}
+export interface SessionTotals {
+  battles: number; kills: number; deaths: number; uptiers: number; full_uptiers: number; top_or_down: number;
+  since: number | null;
+}
+
 /** The battle that just ended, kept on screen in the hangar until the next one. */
 export interface LastBattle {
   match_id: number | null; army: string | null; vehicles: VehicleView[]; duration_s: number;
   /** Unix seconds. */
   ended_at: number;
   tier: Tier; lineup: Lineup; killfeed: FeedLine[]; my_kills: number; my_deaths: number; killed_by: string[];
+  spots: SpotsView | null;
 }
 
 export interface LineupEntry {
@@ -64,6 +78,7 @@ export interface OverlayCfg {
   anchor: "left" | "right";
   /** Where the widget column starts, % of screen height. */
   top_pct: number;
+  show_spots: boolean;
 }
 
 export interface Band { alt_m: number; max_tas_kmh: number | null; best_climb_ms: number | null }
@@ -90,6 +105,10 @@ export interface Snapshot {
   session: "unknown" | "battle" | "test_drive";
   /** The last finished battle, while in the hangar. */
   last_battle: LastBattle | null;
+  /** ThunderSpots view of this battle's map, when recognised. */
+  spots: SpotsView | null;
+  /** Totals since the app started. */
+  session_totals: SessionTotals;
 }
 
 /** Subscribe to live snapshots (Server-Sent Events, auto-reconnects). */

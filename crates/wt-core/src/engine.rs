@@ -20,7 +20,8 @@ use crate::killfeed::{self, FeedEvent};
 use crate::recorder::{Recorder, Sample};
 use crate::teams::{Team, TeamGraph};
 use crate::testflight::{Perf, TestFlight};
-use crate::tier::{self, TierEstimate};
+use crate::thunderspots::{MapFacts, SpotsView, ThunderSpots};
+use crate::tier::{self, TierEstimate, TierStatus};
 
 const TICK: Duration = Duration::from_millis(200);
 const END_GRACE: Duration = Duration::from_secs(4);
@@ -62,6 +63,23 @@ pub struct LastBattle {
     pub my_kills: u32,
     pub my_deaths: u32,
     pub killed_by: Vec<String>,
+    /// ThunderSpots view of the map, when it was recognised.
+    pub spots: Option<SpotsView>,
+}
+
+/// Running totals since the app started (test drives excluded).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SessionTotals {
+    pub battles: u32,
+    pub kills: u32,
+    pub deaths: u32,
+    /// Battles with a proven uptier (partial or full).
+    pub uptiers: u32,
+    pub full_uptiers: u32,
+    /// Battles where you were likely top tier or downtiered.
+    pub top_or_down: u32,
+    /// Unix seconds of the first battle counted.
+    pub since: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,6 +178,9 @@ pub struct Snapshot {
     pub session: SessionKind,
     /// The last finished battle, while in the hangar.
     pub last_battle: Option<LastBattle>,
+    /// ThunderSpots view of this battle's map (Ground RB Domination maps it covers).
+    pub spots: Option<SpotsView>,
+    pub session_totals: SessionTotals,
 }
 
 #[derive(Default)]
@@ -199,6 +220,10 @@ struct Battle {
     /// and the vehicle that sets it. The matchmaker uses the lineup's highest BR,
     /// which you may not have spawned yet.
     lineup_guess: Option<(f32, String)>,
+    /// Filled in by a background lookup once the map is recognised. Per battle, so
+    /// a late answer can never land in the next battle.
+    spots: Arc<Mutex<Option<SpotsView>>>,
+    spots_asked: bool,
 }
 
 pub struct Shared {
@@ -215,6 +240,7 @@ pub struct Shared {
     capture: Arc<RawCapture>,
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
+    pub thunderspots: ThunderSpots,
 }
 
 pub type Engine = Arc<Shared>;
@@ -241,6 +267,7 @@ impl Shared {
             chat_translations: Mutex::new(HashMap::new()),
             capture,
             show_dashboard: tokio::sync::Notify::new(),
+            thunderspots: ThunderSpots::new(crate::config::app_dir().join("thunderspots")),
         })
     }
 
@@ -352,6 +379,7 @@ struct Runner {
     /// We have seen the game outside a battle (hangar or loading) this session.
     seen_hangar: bool,
     last: Option<LastBattle>,
+    totals: SessionTotals,
 }
 
 impl Runner {
@@ -374,6 +402,7 @@ impl Runner {
             cursor: MsgCursor::default(),
             seen_hangar: false,
             last: None,
+            totals: SessionTotals::default(),
         }
     }
 
@@ -438,6 +467,7 @@ impl Runner {
         if self.in_battle {
             self.classify_session();
             self.track_vehicle(&cfg);
+            self.ask_thunderspots(&cfg);
             if self.tick_n.is_multiple_of(5) {
                 self.poll_hud(&client, &cfg).await;
                 self.poll_chat(&client, &cfg).await;
@@ -522,7 +552,22 @@ impl Runner {
             tracing::info!("test drive ended (not recorded)");
             return;
         }
+        let spots = b.spots.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if !empty {
+            let t = &mut self.totals;
+            t.battles += 1;
+            t.kills += b.my_kills;
+            t.deaths += b.my_deaths;
+            match b.tier.status {
+                TierStatus::Uptier => t.uptiers += 1,
+                TierStatus::FullUptier => {
+                    t.uptiers += 1;
+                    t.full_uptiers += 1;
+                }
+                TierStatus::LikelyTopTier => t.top_or_down += 1,
+                _ => {}
+            }
+            t.since.get_or_insert(chrono::Utc::now().timestamp());
             self.last = Some(LastBattle {
                 match_id: b.match_id,
                 army: b.army.clone(),
@@ -539,6 +584,7 @@ impl Runner {
                 my_kills: b.my_kills,
                 my_deaths: b.my_deaths,
                 killed_by: b.killed_by.clone(),
+                spots,
             });
         }
         if !b.my_vehicles.is_empty() {
@@ -589,6 +635,26 @@ impl Runner {
         self.battle.my_vehicles.push((raw, name, br));
         self.guess_lineup(cfg);
         self.battle.flight.reset();
+    }
+
+    /// Once a ground battle shows its capture zones, look the map up on
+    /// ThunderSpots in the background (at most once per battle).
+    fn ask_thunderspots(&mut self, cfg: &Config) {
+        if !cfg.thunderspots || self.battle.spots_asked || self.battle.kind != SessionKind::Battle {
+            return;
+        }
+        let ground = self.domain().or_else(|| self.ind.army().and_then(Domain::from_army)) == Some(Domain::Ground);
+        if !ground || !self.map_info.valid {
+            return;
+        }
+        let Some(facts) = MapFacts::read(&self.map_info, &self.map_objs) else { return };
+        self.battle.spots_asked = true;
+        let (e, slot) = (self.e.clone(), self.battle.spots.clone());
+        tokio::spawn(async move {
+            if let Some(v) = e.thunderspots.lookup(&facts).await {
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(v);
+            }
+        });
     }
 
     /// Learn the lineup BR from your last battles with the vehicles you have
@@ -1107,6 +1173,12 @@ impl Runner {
             capture_dir: self.e.capture.active_dir().map(|p| p.display().to_string()),
             session: self.battle.kind,
             last_battle: if self.in_battle { None } else { self.last.clone() },
+            spots: if self.in_battle && self.battle.kind == SessionKind::Battle {
+                self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).clone()
+            } else {
+                None
+            },
+            session_totals: self.totals.clone(),
         };
         let json = Arc::new(serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()));
         *self.e.snapshot.write().unwrap_or_else(PoisonError::into_inner) = json.clone();

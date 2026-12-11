@@ -2,7 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, esc, gameText, live, mmss, num, tierShort, tierState, tierStateOfLabel,
-  type FeedLine, type Lineup, type LineupEntry, type Perf, type Snapshot, type Tier,
+  type FeedLine, type Lineup, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier,
 } from "./common";
 
 const app = document.getElementById("app")!;
@@ -40,6 +40,12 @@ document.querySelector("#tabs .active")?.setAttribute("aria-current", "page");
 app.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest<HTMLElement>("[data-goto]");
   if (g) { e.preventDefault(); setTab(g.dataset.goto!); }
+  // In the desktop app, outside links open in your normal browser.
+  const x = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-external]");
+  if (x && info?.is_local) {
+    e.preventDefault();
+    api("/api/open-url", { method: "POST", body: JSON.stringify({ url: x.href }) }).catch(() => window.open(x.href, "_blank"));
+  }
 });
 
 function toast(msg: string) {
@@ -119,6 +125,7 @@ function buildLive() {
     </div>
     <div class="stack">
       <section class="plate"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div id="lv-battle"></div></section>
+      <section class="plate spots" id="lv-spots" hidden></section>
       <section class="plate" id="lv-flight" hidden></section>
       <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
       <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
@@ -147,7 +154,7 @@ type LiveView = {
   kind: "battle" | "test" | "last" | "idle";
   tier: Tier; lineup: Lineup; killfeed: FeedLine[];
   kills: number; deaths: number; time: number; vehicle: string | null;
-  matchId: number | null; endedAt: number | null; killedBy: string[];
+  matchId: number | null; endedAt: number | null; killedBy: string[]; spots: SpotsView | null;
 };
 
 function viewOf(s: Snapshot): LiveView {
@@ -155,7 +162,7 @@ function viewOf(s: Snapshot): LiveView {
     return {
       kind: s.session === "test_drive" ? "test" : "battle", tier: s.tier, lineup: s.lineup, killfeed: s.killfeed,
       kills: s.my_kills, deaths: s.my_deaths, time: s.battle_time_s, vehicle: s.vehicle?.name ?? null,
-      matchId: s.match_id, endedAt: null, killedBy: [],
+      matchId: s.match_id, endedAt: null, killedBy: [], spots: s.spots,
     };
   }
   const lb = s.last_battle;
@@ -163,12 +170,12 @@ function viewOf(s: Snapshot): LiveView {
     return {
       kind: "last", tier: lb.tier, lineup: lb.lineup, killfeed: lb.killfeed, kills: lb.my_kills, deaths: lb.my_deaths,
       time: lb.duration_s, vehicle: lb.vehicles.at(-1)?.name ?? null, matchId: lb.match_id, endedAt: lb.ended_at,
-      killedBy: lb.killed_by,
+      killedBy: lb.killed_by, spots: lb.spots,
     };
   }
   return {
     kind: "idle", tier: s.tier, lineup: { friendly: [], enemy: [], unknown: [] }, killfeed: [], kills: 0, deaths: 0,
-    time: 0, vehicle: null, matchId: null, endedAt: null, killedBy: [],
+    time: 0, vehicle: null, matchId: null, endedAt: null, killedBy: [], spots: null,
   };
 }
 
@@ -345,11 +352,16 @@ function renderSide(s: Snapshot, v: LiveView) {
     : v.kind === "battle" || v.kind === "test"
       ? `<p class="empty" style="padding:16px 0 0">No alerts. Engine heat, WEP time and fuel warnings show here.</p>`
       : "";
+  const t = s.session_totals;
+  const totals = !s.in_battle && t.battles
+    ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
+    : "";
   patch("lv-battle", `<div class="figs big">
       ${cell("Kills", has ? String(v.kills) : "—")}
       ${cell("Deaths", has ? String(v.deaths) : "—")}
       ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
-    </div>${killedBy}${alerts}`);
+    </div>${killedBy}${totals}${alerts}`);
+  renderSpots(v);
   const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
     ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
@@ -363,6 +375,23 @@ function renderSide(s: Snapshot, v: LiveView) {
       ? `Phone map <a href="${esc(lan)}map" target="_blank">${esc(lan)}map</a><br>Gauges <a href="${esc(lan)}gauges" target="_blank">${esc(lan)}gauges</a>`
       : `Turn on phone access in <a href="#" data-goto="settings">Settings</a> to open the map on a phone or tablet.`}
     <br>${lights} · BR data ${esc(s.db_generated || "bundled")}, ${s.db_vehicles} vehicles`);
+}
+
+/** ThunderSpots: the map, your side's best square and the enemy side's. */
+function renderSpots(v: LiveView) {
+  const el = document.getElementById("lv-spots")!;
+  const sp = v.kind === "battle" || v.kind === "last" ? v.spots : null;
+  el.hidden = !sp;
+  if (!sp) { patch("lv-spots", ""); return; }
+  const spot = (label: string, x: SpotView | null, cls: string) => x
+    ? `<div class="${cls}"><span class="lab">${label}</span><span class="fig">${esc(x.sq)}<small>+${x.gain_pct}%</small></span></div>`
+    : "";
+  patch("lv-spots", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">ThunderSpots ↗</a></div>
+    <p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p>
+    ${sp.best || sp.enemy_best
+      ? `<div class="figs">${spot("Your best spot", sp.best, "you")}${spot(`${sp.enemy_label ?? "Enemy"} best spot`, sp.enemy_best, "foe")}</div>`
+      : `<p class="dim">Your spawn wasn't recognised; open the map on ThunderSpots for both sides.</p>`}
+    <p class="credit">Squares where first lives scored the most points${sp.replays ? `, from ${sp.replays} Ground RB replays` : ""}. Data: ThunderSpots by Narzgel WT. Routes, kill heatmaps and sniping spots by BR are on the site.</p>`);
 }
 
 function renderLive() {
@@ -567,6 +596,8 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
   ]],
   ["App", [
     field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
+    field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
+    field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
   ]],
   ["Connection", [
     field("game_url", "Game API URL", "text", "Normally http://127.0.0.1:8111"),
@@ -605,6 +636,7 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("overlay.show_fuel", "Fuel and time to base", "check"),
     field("overlay.show_lineup", "Enemy lineup", "check"),
     field("overlay.show_chat", "Translated chat", "check"),
+    field("overlay.show_spots", "Best spots (first 90 seconds)", "check"),
     field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge. To place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
     field("overlay.top_pct", "Column starts at (% from top)", "number", "38 keeps it clear of the corners and the top-centre score."),
     field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger."),
