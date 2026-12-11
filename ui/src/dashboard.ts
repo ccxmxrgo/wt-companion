@@ -2,8 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
-  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier,
-} from "./common";
+  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier, climbText } from "./common";
 import { TacMap } from "./tacmap";
 
 const app = document.getElementById("app")!;
@@ -341,6 +340,7 @@ function renderFlight(s: Snapshot) {
       ${cell("Fuel left", num(f.fuel_minutes, 1), "min")}
     </div><div class="figs sm">
       ${cell("Climb", num(f.vy_ms, 1), "m/s")}
+      ${f.climb ? ((c) => cell(c.label, num(f.climb!.ias_kmh), c.unit, c.off ? "warn" : ""))(climbText(f.climb)) : cell("Climb at", "—", "learning")}
       ${cell("Energy rate", num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "bad" : "")}
       ${cell("Turn", num(f.turn_rate_dps, 1), "°/s")}
       ${cell("G load", num(f.ny, 1))}
@@ -782,13 +782,26 @@ async function showMatch(id: number) {
 }
 
 // ------------------------------------------------------------------ perf
+/** Best climb speed per 1000 m, from every flight in this aircraft. */
+function climbTable(p: Perf) {
+  const rows = Object.entries(p.climb ?? {}).map(([band, row]) => {
+    const pts = Object.entries(row).map(([ias, c]) => [+ias, c] as const).sort((a, b) => a[0] - b[0]);
+    const [best, rate] = pts.reduce((m, x) => (x[1] > m[1] ? x : m));
+    const sure = pts.length >= 3 && pts.some(([i]) => i < best - 5 && i >= best - 50) && pts.some(([i]) => i > best + 5 && i <= best + 50);
+    return { km: +band, best, rate, sure, span: `${pts[0][0]}–${pts[pts.length - 1][0]}` };
+  }).sort((a, b) => a.km - b.km);
+  if (!rows.length) return "";
+  return `<table style="margin-bottom:18px"><thead><tr><th>Altitude</th><th class="num">Best climb speed (IAS km/h)</th><th class="num">Climb (m/s)</th><th class="num">Speeds tried</th></tr></thead>
+  <tbody>${rows.map((r) => `<tr><td class="fig">${r.km}–${r.km + 1} km</td><td class="fig num">${r.best}${r.sure ? "" : ` <span class="lab">learning</span>`}</td><td class="fig num">${num(r.rate, 1)}</td><td class="fig num">${r.span}</td></tr>`).join("")}</tbody></table>`;
+}
+
 function perfTable(p: Perf) {
   const bands = Object.values(p.bands).sort((a, b) => a.alt_m - b.alt_m);
-  const heat = (p.water_overheat_c != null ? cell("Water overheats at", num(p.water_overheat_c), "°C") : "")
-    + (p.oil_overheat_c != null ? cell("Oil overheats at", num(p.oil_overheat_c), "°C") : "");
+  const heat = (p.water_overheat_c != null ? cell("Water limit", num(p.water_overheat_c), "°C") : "")
+    + (p.oil_overheat_c != null ? cell("Oil limit", num(p.oil_overheat_c), "°C") : "");
   // Learned in a battle only: no test flight yet, so just the limits.
-  if (!bands.length) return `<div class="figs">${heat}</div>
-    <p class="empty">No test flight in this aircraft yet. The overheat limits come from the game's own warnings in battle.</p>`;
+  if (!bands.length) return `<div class="figs" style="margin-bottom:18px">${heat}</div>${climbTable(p)}
+    <p class="empty">No test flight in this aircraft yet. These come from your battles: overheat limits from the game's own warnings, climb speeds from your steady full-power climbs.</p>`;
   return `<div class="figs" style="margin-bottom:18px">
     ${cell(`Top speed · ${num(p.top_speed_alt_m)} m`, num(p.top_speed_kmh), "km/h")}
     ${cell("Best turn", num(p.best_turn_time_s, 1), "s")}
@@ -796,6 +809,7 @@ function perfTable(p: Perf) {
     ${Object.entries(p.time_to_alt_s).slice(0, 6).map(([a, t]) => cell(`To ${(+a / 1000).toFixed(0)} km`, mmss(t))).join("")}
     ${heat}
   </div>
+  ${climbTable(p)}
   <table><thead><tr><th>Altitude band</th><th class="num">Max TAS (km/h)</th><th class="num">Sustained climb (m/s)</th></tr></thead>
   <tbody>${bands.map((b) => `<tr><td class="fig">${b.alt_m.toFixed(0)}–${(b.alt_m + 500).toFixed(0)} m</td><td class="fig num">${num(b.max_tas_kmh)}</td><td class="fig num">${num(b.best_climb_ms, 1)}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -823,7 +837,7 @@ async function renderPerf() {
   app.innerHTML = `<div class="stack">
     <section class="plate"><div class="head"><h2 class="h">Test-flight analyzer</h2><span class="grow"></span>
       ${info?.is_local ? `<button class="btn" id="testBtn">Start test mode</button>` : ""}</div>
-      <p class="intro">For aircraft. While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are kept per aircraft, and the WEP time feeds the in-battle WEP warning.</p>
+      <p class="intro">For aircraft. While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are kept per aircraft, and the WEP time feeds the in-battle WEP warning. In every flight, test or battle, steady full-power climbs teach the best climb speed for each 1000 m, shown live as "Climb at", and the game's overheat warnings set the engine alerts.</p>
       <div id="perfLive"></div>
     </section>
     ${all.length

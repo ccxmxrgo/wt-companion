@@ -13,6 +13,7 @@ use wt_api::{Client, Indicators, MapInfo, MapObj, State};
 
 use crate::capture::{captures_dir, RawCapture};
 use crate::brdb::{BrDb, Domain, GameMode};
+use crate::climb::ClimbLearner;
 use crate::config::{strip_tag, Config, OverlayConfig};
 use crate::flight::{Alert, FlightInfo, FlightTracker, Level, VehicleLimits};
 use crate::integrations::{looks_foreign, post_discord, LightState, Lights, MatchSummary, Translator};
@@ -401,6 +402,16 @@ struct Runner {
     /// knew the map).
     map_saved: bool,
     map_named: bool,
+    /// Climbs learned in the aircraft flown now; outlives battles, saved into
+    /// the aircraft's perf every few seconds when it finds something.
+    climb: Option<ClimbRun>,
+}
+
+struct ClimbRun {
+    vid: String,
+    learner: ClimbLearner,
+    unsaved: bool,
+    saved_at: f64,
 }
 
 impl Runner {
@@ -428,6 +439,7 @@ impl Runner {
             map_key: None,
             map_saved: false,
             map_named: false,
+            climb: None,
         }
     }
 
@@ -928,12 +940,11 @@ impl Runner {
             .unwrap_or_default()
     }
 
-    fn limits(&self, cfg: &Config) -> VehicleLimits {
+    /// `perf` is this aircraft's: the longest WEP from test flights and the
+    /// temperatures at which the game said it overheated.
+    fn limits(&self, cfg: &Config, perf: &Perf) -> VehicleLimits {
         let id = self.vehicle_id();
         let pv = id.as_ref().and_then(|i| cfg.alerts.per_vehicle.get(i));
-        // Measured in this aircraft: the longest WEP from test flights and the
-        // temperatures at which the game said it overheated.
-        let perf = id.as_deref().map(|i| self.load_perf(i)).unwrap_or_default();
         VehicleLimits {
             water_warn_c: pv
                 .and_then(|p| p.water_temp_warn_c)
@@ -979,11 +990,47 @@ impl Runner {
         if !(self.is_air() && self.state.valid()) {
             return;
         }
-        // Cache limits per tick cheaply: load_perf is a tiny indexed query.
-        let limits = self.limits(cfg);
+        // load_perf is a tiny indexed query, cheap enough every tick.
+        let vid = self.vehicle_id();
+        let perf = vid.as_deref().map(|i| self.load_perf(i)).unwrap_or_default();
+        let limits = self.limits(cfg, &perf);
         let t = self.now_s();
         let map = if self.map_info.valid { Some((&self.map_info, self.map_objs.as_slice())) } else { None };
         self.battle.flight.update(t, &self.state, &self.ind, map, &limits);
+
+        // Best climb speed: learn from this flight, advise from all of them.
+        let Some(vid) = vid else { return };
+        if self.climb.as_ref().is_some_and(|c| c.vid != vid) {
+            self.save_climb();
+            self.climb = None;
+        }
+        let run = self.climb.get_or_insert_with(|| ClimbRun { vid, learner: ClimbLearner::default(), unsaved: false, saved_at: t });
+        run.unsaved |= run.learner.update(t, &self.battle.flight.info);
+        let mut map = perf.climb;
+        crate::climb::merge(&mut map, &run.learner.found);
+        self.battle.flight.info.climb = crate::climb::advice(&map, &self.battle.flight.info);
+        if run.unsaved && t - run.saved_at >= 5.0 {
+            self.save_climb();
+        }
+    }
+
+    /// Merge what this flight learned about climbing into the aircraft's perf.
+    fn save_climb(&mut self) {
+        let t = self.now_s();
+        let Some(run) = self.climb.as_ref().filter(|c| c.unsaved) else { return };
+        let vid = run.vid.clone();
+        let found = run.learner.found.clone();
+        let mut perf = self.load_perf(&vid);
+        crate::climb::merge(&mut perf.climb, &found);
+        let name = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner).by_id(&vid).map(|v| v.display_name());
+        if let Ok(v) = serde_json::to_value(&perf) {
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = rec.save_perf(&vid, name.as_deref().unwrap_or(&vid), &v);
+        }
+        if let Some(run) = self.climb.as_mut() {
+            run.unsaved = false;
+            run.saved_at = t;
+        }
     }
 
     /// Work out which map is on screen (see [`crate::maps`]) and, in a real

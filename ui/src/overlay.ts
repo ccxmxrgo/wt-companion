@@ -7,7 +7,7 @@
 // bottom-centre weapons. A widget dragged in layout mode keeps its own place.
 
 import "./fonts.css";
-import { br, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot } from "./common";
+import { br, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
 
 const css = `
 body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans-serif; color: #e4e6df; -webkit-font-smoothing: antialiased; --bg: .8; }
@@ -190,6 +190,7 @@ function render(s: Snapshot) {
     ? `<div class="grid2">
         <span class="lab">Energy</span>${v(num(f.energy_height_m), "m")}
         <span class="lab">Energy rate</span>${v(num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "neg" : "")}
+        ${f.climb ? ((c) => `<span class="lab">${c.label}</span>${v(num(f.climb!.ias_kmh), c.unit, c.off ? "wep" : "")}`)(climbText(f.climb)) : ""}
         <span class="lab">Turn</span>${v(num(f.turn_rate_dps, 1), "°/s")}${f.turn_time_s ? `<span class="lab">Full turn</span>${v(num(f.turn_time_s, 0), "s")}` : ""}
         ${f.wep_active ? `<span class="lab">WEP</span>${v(mmss(f.wep_elapsed_s) + (f.wep_limit_s ? ` / ${mmss(f.wep_limit_s)}` : ""), "", "wep")}` : ""}
       </div>`

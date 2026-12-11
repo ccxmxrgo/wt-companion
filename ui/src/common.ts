@@ -16,6 +16,18 @@ export interface FlightInfo {
   water_c: number | null; oil_c: number | null; water_warn_c: number; oil_warn_c: number;
   fuel_kg: number | null; fuel_max_kg: number | null; fuel_burn_kg_min: number | null;
   fuel_minutes: number | null; base_distance_km: number | null; time_to_base_min: number | null;
+  /** Best climb speed here, learned from your own flights in this aircraft. */
+  climb: ClimbAdvice | null;
+}
+
+/** `sure`: slower and faster speeds were tried too and climbed worse.
+ *  `hint` only while climbing at full power. */
+export interface ClimbAdvice { ias_kmh: number; climb_ms: number; sure: boolean; hint: "faster" | "slower" | "hold" | null }
+
+/** "Climb at" figure parts shared by the dashboard and overlay. */
+export function climbText(c: ClimbAdvice): { label: string; unit: string; off: boolean } {
+  const hint = c.hint === "faster" ? " · speed up" : c.hint === "slower" ? " · slow down" : "";
+  return { label: c.sure ? "Climb at" : "Climb at (learning)", unit: `km/h IAS${hint}`, off: c.hint === "faster" || c.hint === "slower" };
 }
 
 export interface TankInfo { speed_kmh: number | null; rpm: number | null; crew_total: number | null; crew_current: number | null }
@@ -105,6 +117,8 @@ export interface Perf {
   best_turn_time_s: number | null; wep_longest_s: number | null; time_to_alt_s: Record<string, number>;
   /** Where the game itself said "Water/Oil overheated" in this aircraft (lowest seen). */
   water_overheat_c?: number | null; oil_overheat_c?: number | null;
+  /** Altitude band (km) → IAS bucket (km/h) → best steady climb (m/s). */
+  climb?: Record<string, Record<string, number>>;
 }
 
 export interface Snapshot {

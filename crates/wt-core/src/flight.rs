@@ -38,6 +38,8 @@ pub struct FlightInfo {
     pub fuel_minutes: Option<f64>,
     pub base_distance_km: Option<f64>,
     pub time_to_base_min: Option<f64>,
+    /// Best climb speed here, learned from your own flights in this aircraft.
+    pub climb: Option<crate::climb::ClimbAdvice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]

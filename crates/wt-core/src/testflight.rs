@@ -33,6 +33,10 @@ pub struct Perf {
     pub water_overheat_c: Option<f64>,
     #[serde(default)]
     pub oil_overheat_c: Option<f64>,
+    /// Best steady climb per altitude band and IAS, from every flight
+    /// (see [`crate::climb`]).
+    #[serde(default)]
+    pub climb: crate::climb::ClimbMap,
 }
 
 fn max_opt(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -66,6 +70,7 @@ impl Perf {
         self.wep_longest_s = max_opt(self.wep_longest_s, o.wep_longest_s);
         self.water_overheat_c = min_opt(self.water_overheat_c, o.water_overheat_c);
         self.oil_overheat_c = min_opt(self.oil_overheat_c, o.oil_overheat_c);
+        crate::climb::merge(&mut self.climb, &o.climb);
         for (k, v) in &o.time_to_alt_s {
             let e = self.time_to_alt_s.entry(*k).or_insert(*v);
             *e = e.min(*v);

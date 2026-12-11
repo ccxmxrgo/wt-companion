@@ -163,6 +163,13 @@ Done on Windows since then (2026-12-11):
   feed and stored per aircraft as `Perf.water_overheat_c` / `oil_overheat_c` (lowest seen),
   which then set that aircraft's alert limits.
 
+- Best climb speed (`wt-core/src/climb.rs`): in every air flight, a steady full-power climb
+  (throttle ≥ 95 %, IAS within 15 km/h, < 4 °/s turn, 8 s) is timed by energy-height rate and kept
+  per aircraft in `Perf.climb` (1000 m band → 10 km/h IAS bucket → best m/s, saved every 5 s).
+  `FlightInfo.climb` advises the peak bucket for the current band (± one band), `sure` once
+  slower and faster speeds were both flown, and a faster/slower/hold hint while climbing.
+  No datamine: it only knows speeds you have flown.
+
 Still unverified against the real game:
 - Jets and multi-engine aircraft in battle; the fuel RTB alert firing for real.
 - Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
