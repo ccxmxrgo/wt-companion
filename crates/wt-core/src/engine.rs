@@ -107,6 +107,9 @@ pub struct LineupEntry {
     pub kills: u32,
     pub deaths: u32,
     pub is_me: bool,
+    /// Whether this vehicle counts towards the verdict: only vehicles of your
+    /// battle's own type do (an aircraft in a ground battle doesn't).
+    pub counted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -142,6 +145,7 @@ pub struct MapView {
     pub map_max: Option<[f64; 2]>,
     pub grid_steps: Option<[f64; 2]>,
     pub grid_zero: Option<[f64; 2]>,
+    pub grid_size: Option<[f64; 2]>,
     pub objects: Vec<MapObj>,
 }
 
@@ -380,6 +384,8 @@ struct Runner {
     seen_hangar: bool,
     last: Option<LastBattle>,
     totals: SessionTotals,
+    /// The open raw capture already asked the game for its map image.
+    map_image_asked: bool,
 }
 
 impl Runner {
@@ -403,6 +409,7 @@ impl Runner {
             seen_hangar: false,
             last: None,
             totals: SessionTotals::default(),
+            map_image_asked: false,
         }
     }
 
@@ -513,6 +520,18 @@ impl Runner {
             }
         } else if !want && active {
             self.e.capture.end();
+        }
+        if want && self.map_info.valid && self.e.capture.wants_map_image() && !self.map_image_asked {
+            self.map_image_asked = true;
+            let (e, generation) = (self.e.clone(), self.map_info.map_generation);
+            tokio::spawn(async move {
+                if let Err(err) = e.map_image(generation).await {
+                    tracing::warn!("raw capture: map image: {err}");
+                }
+            });
+        }
+        if !want {
+            self.map_image_asked = false;
         }
     }
 
@@ -1068,6 +1087,7 @@ impl Runner {
                 vehicle,
                 br: r.as_ref().map(|r| r.br),
                 br_ambiguous: r.as_ref().map(|r| r.ambiguous).unwrap_or(false),
+                counted: r.as_ref().is_some_and(|r| domain.is_none_or(|d| d == r.domain)),
                 vehicles_used: info.vehicles.clone(),
                 kills: info.kills,
                 deaths: info.deaths,
@@ -1162,6 +1182,7 @@ impl Runner {
                     map_max: self.map_info.map_max,
                     grid_steps: self.map_info.grid_steps,
                     grid_zero: self.map_info.grid_zero,
+                    grid_size: self.map_info.grid_size,
                     objects: self.map_objs.clone(),
                 })
             } else {

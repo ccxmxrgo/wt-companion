@@ -81,6 +81,11 @@ pub struct MapInfo {
     pub grid_steps: Option<[f64; 2]>,
     #[serde(default)]
     pub grid_zero: Option<[f64; 2]>,
+    /// Width and height of the battle grid in metres, from `grid_zero`. The
+    /// map image is usually larger than the grid (Cargo Port: 4096 m image,
+    /// 1800 m grid), so drawing stops here.
+    #[serde(default)]
+    pub grid_size: Option<[f64; 2]>,
     #[serde(default)]
     pub map_generation: Option<i64>,
 }
@@ -329,6 +334,18 @@ mod tests {
         assert!(s.valid());
         assert_eq!(s.altitude_m(), Some(1500.0));
         assert_eq!(s.throttle_pct(), Some(110.0));
+    }
+
+    #[test]
+    fn reads_grid_size_smaller_than_the_map() {
+        // Real Cargo Port: a 4096 m map image with an 1800 m battle grid.
+        let m: MapInfo = serde_json::from_str(
+            r#"{"grid_size":[1800.000122070312,1800.000122070312],"grid_steps":[250.0,250.0],"grid_zero":[-592.95,894.55],"hud_type":1,"map_generation":3,"map_max":[2048.0,2048.0],"map_min":[-2048.0,-2048.0],"valid":true}"#,
+        )
+        .unwrap();
+        let g = m.grid_size.unwrap();
+        assert!((g[0] - 1800.0).abs() < 0.01);
+        assert!(g[0] < m.map_max.unwrap()[0] - m.map_min.unwrap()[0]);
     }
 
     #[test]

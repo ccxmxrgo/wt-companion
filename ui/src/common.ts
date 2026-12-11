@@ -36,6 +36,9 @@ export type VehicleView = { id: string; name: string; br: number | null };
 export interface SpotView { sq: string; points: number; gain_pct: number; uv: [number, number] }
 /** ThunderSpots view of the battle's map. side is "north"/"south" in the site's terms. */
 export interface SpotsView {
+  /** The game grid the squares are named in (world metres). */
+  grid_zero: [number, number];
+  grid_step: number;
   key: string; name: string; mode: string; url: string;
   side: string | null; side_label: string | null; enemy_label: string | null;
   best: SpotView | null; enemy_best: SpotView | null; replays: number | null;
@@ -57,6 +60,8 @@ export interface LastBattle {
 export interface LineupEntry {
   player: string; vehicle: string; br: number | null; br_ambiguous: boolean;
   vehicles_used: string[]; kills: number; deaths: number; is_me: boolean;
+  /** False for a vehicle of another type (an aircraft in a ground battle): it doesn't count towards the verdict. */
+  counted: boolean;
 }
 
 export interface MapObj {
@@ -67,7 +72,9 @@ export interface MapObj {
 
 export interface MapView {
   generation: number | null; map_min: [number, number] | null; map_max: [number, number] | null;
-  grid_steps: [number, number] | null; grid_zero: [number, number] | null; objects: MapObj[];
+  grid_steps: [number, number] | null; grid_zero: [number, number] | null;
+  /** Battle grid size in metres from grid_zero; the map image is often bigger. */
+  grid_size: [number, number] | null; objects: MapObj[];
 }
 
 export interface OverlayCfg {
@@ -143,8 +150,16 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
 export const esc = (s: unknown): string =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-/** Game text with its inline markup (<color=#...>, </color>) removed, then escaped. */
-export const gameText = (s: unknown): string => esc(String(s ?? "").replace(/<\/?[a-z]+(=[^>]*)?>/gi, ""));
+/** The game prefixes some vehicle names with icon glyphs from its own font
+ *  (◊ ▄ ◌ ␗ ⋇ and private-use characters). Elsewhere they render as stray boxes. */
+const GLYPHS = /[←-⯿-]|[\u{1f000}-\u{1faff}]/gu;
+export const clean = (s: unknown): string => String(s ?? "").replace(GLYPHS, "").replace(/\s{2,}/g, " ").trim();
+
+/** A vehicle or player name, cleaned and escaped. */
+export const vname = (s: unknown): string => esc(clean(s));
+
+/** Game text with its inline markup (<color=#...>, </color>) and icon glyphs removed, then escaped. */
+export const gameText = (s: unknown): string => esc(clean(String(s ?? "").replace(/<\/?[a-z]+(=[^>]*)?>/gi, "")));
 
 export const num = (v: number | null | undefined, d = 0, unit = ""): string =>
   v == null || !isFinite(v) ? "—" : `${v.toFixed(d)}${unit}`;
@@ -157,29 +172,54 @@ export const mmss = (s: number): string => {
   return `${m}:${r.toString().padStart(2, "0")}`;
 };
 
-export type TierState = "up" | "full" | "down" | "wait";
+/** Colour state of a verdict. The alarm is graded: a partial uptier up to +0.4
+ *  ("part") is outlined in yellow, +0.5 and more fills with yellow, a full uptier
+ *  is red, a likely downtier or top tier green, anything unproven neutral. */
+export type TierState = "part" | "up" | "full" | "down" | "wait";
 
-/** Colour state of the verdict plate: yellow uptier, red full uptier, green downtier, neutral otherwise. */
-export const tierState = (t: Tier): TierState =>
-  ({ full_uptier: "full", uptier: "up", likely_top_tier: "down", too_early: "wait", unknown: "wait" } as const)[t.status];
+/** Partial uptiers at or below this are outlined rather than filled. */
+const PART_MAX = 0.45;
+
+export const tierState = (t: Tier): TierState => {
+  switch (t.status) {
+    case "full_uptier": return "full";
+    case "uptier": return t.uptier < PART_MAX ? "part" : "up";
+    case "likely_top_tier": return "down";
+    default: return "wait";
+  }
+};
 
 /** Same colour state, read back from a stored tier label (match history). */
 export const tierStateOfLabel = (label: string | null | undefined): TierState => {
   const l = (label ?? "").toUpperCase();
   if (l.includes("FULL")) return "full";
-  if (l.includes("UPTIER")) return "up";
+  if (l.includes("UPTIER")) {
+    const by = Number(l.match(/\+(\d+(\.\d+)?)/)?.[1] ?? 1);
+    return by < PART_MAX ? "part" : "up";
+  }
   if (l.includes("DOWN") || l.includes("TOP TIER")) return "down";
   return "wait";
 };
 
+/** The one wording of each verdict, used by every page (dashboard, overlay, map, gauges). */
 export const tierShort = (t: Tier): string => {
   switch (t.status) {
     case "full_uptier": return "FULL UPTIER +1.0";
     case "uptier": return `UPTIER +${t.uptier.toFixed(1)}`;
     case "likely_top_tier": return t.seen_far_below > 0 ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
-    case "too_early": return "WAITING FOR PROOF";
-    default: return "NO VERDICT YET";
+    case "too_early": return "NO PROOF YET";
+    default: return "BR UNKNOWN";
   }
+};
+
+/** The same wording read back from a stored label (match history), hedges kept. */
+export const tierChip = (label: string | null | undefined): string => {
+  const l = label ?? "";
+  const st = tierStateOfLabel(l);
+  if (st === "full") return "FULL UPTIER +1.0";
+  if (st === "up" || st === "part") return `UPTIER ${l.match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
+  if (st === "down") return /downtier/i.test(l) ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
+  return "NO VERDICT";
 };
 
 /** Convert a map marker colour to a side. Mirrors the Rust logic. */

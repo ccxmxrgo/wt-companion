@@ -1,12 +1,21 @@
 import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
-  api, br, esc, gameText, live, mmss, num, tierShort, tierState, tierStateOfLabel,
+  api, br, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
   type FeedLine, type Lineup, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier,
 } from "./common";
+import { TacMap } from "./tacmap";
 
 const app = document.getElementById("app")!;
-let tab = "live";
+const TABS = ["live", "stats", "matches", "perf", "settings"];
+/** The URL hash names the tab (#stats) and an open battle (#matches/123), so a
+ *  reload keeps your place and a phone can be sent a link to it. */
+function fromHash(): { tab: string; match: number | null } {
+  const [t, id] = location.hash.slice(1).split("/");
+  return { tab: TABS.includes(t) ? t : "live", match: t === "matches" && id ? Number(id) || null : null };
+}
+let tab = fromHash().tab;
+let pendingMatch = fromHash().match;
 let snap: Snapshot | null = null;
 let info: { lan_url: string | null; is_local: boolean; data_dir: string } | null = null;
 
@@ -22,21 +31,44 @@ function patch(id: string, html: string) {
 }
 
 // ------------------------------------------------------------------ tabs
+/** Unsaved edits on the Settings tab; leaving it asks first. */
+let settingsDirty = false;
+
 function setTab(t: string) {
+  if (t === tab) return;
+  if (tab === "settings" && settingsDirty && !confirm("You have unsaved settings. Leave without saving them?")) return;
+  settingsDirty = false;
   tab = t;
-  document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((x) => {
-    const on = x.dataset.tab === t;
-    x.classList.toggle("active", on);
-    if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
-  });
+  markTab();
+  const h = t === "live" ? "" : `#${t}${t === "matches" && pendingMatch ? `/${pendingMatch}` : ""}`;
+  if (location.hash !== h) history.replaceState(null, "", h || location.pathname);
   cache.clear();
   render();
 }
+function markTab() {
+  document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((x) => {
+    const on = x.dataset.tab === tab;
+    x.classList.toggle("active", on);
+    if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  });
+}
+markTab();
+window.addEventListener("hashchange", () => {
+  // In-page anchors (the skip link) are not routes.
+  const t = location.hash.slice(1).split("/")[0];
+  if (t && !TABS.includes(t)) return;
+  const h = fromHash();
+  pendingMatch = h.match;
+  if (h.tab !== tab) { setTab(h.tab); return; }
+  if (tab === "matches" && h.match) openMatch(h.match);
+});
+// Closing or reloading the window with unsaved settings asks first too.
+window.addEventListener("beforeunload", (e) => { if (settingsDirty) e.preventDefault(); });
 document.getElementById("tabs")!.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest("button");
   if (b?.dataset.tab) setTab(b.dataset.tab);
 });
-document.querySelector("#tabs .active")?.setAttribute("aria-current", "page");
+
 app.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest<HTMLElement>("[data-goto]");
   if (g) { e.preventDefault(); setTab(g.dataset.goto!); }
@@ -48,29 +80,36 @@ app.addEventListener("click", (e) => {
   }
 });
 
-function toast(msg: string) {
+// One live region that exists from the start, so screen readers announce every toast.
+const toasts = document.createElement("div");
+toasts.className = "toasts";
+toasts.setAttribute("role", "status");
+document.body.append(toasts);
+function toast(msg: string, ms = 3500) {
   const t = document.createElement("div");
   t.className = "toast";
-  t.setAttribute("role", "status");
   t.textContent = msg;
-  document.body.append(t);
-  setTimeout(() => t.remove(), 3500);
+  toasts.append(t);
+  setTimeout(() => t.remove(), ms);
 }
 
 const loading = (n = 2) => `<div class="stack">${`<div class="skel"></div>`.repeat(n)}</div>`;
 const failed = (what: string, err: unknown) =>
-  `<div class="notice"><p>Couldn't load ${what}: ${esc(err)}. Check that WT Companion is still running, then open this tab again.</p></div>`;
+  `<div class="notice"><p>Couldn't load ${what}. Check that WT Companion is still running, then open this tab again.</p><details><summary>Details</summary><code>${esc(err)}</code></details></div>`;
 
 api<typeof info>("/api/info").then((i) => { info = i; if (tab === "live") renderLive(); }).catch(() => {});
 
 function renderStatus(s: Snapshot) {
   const dot = document.getElementById("conn")!;
   dot.className = "sq " + (s.in_battle ? "battle" : s.connected ? "on" : "");
-  const txt = s.in_battle
-    ? `${s.session === "test_drive" ? "Test drive" : "In battle"} · ${mmss(s.battle_time_s)}`
-    : s.connected ? "In hangar" : "Game not running";
+  // The state is a live region; the clock beside it is not, so a screen reader
+  // hears "In battle" once instead of every second.
+  const txt = s.in_battle ? (s.session === "test_drive" ? "Test drive" : "In battle") : s.connected ? "In hangar" : "Game not running";
   const el = document.getElementById("connText")!;
   if (el.textContent !== txt) el.textContent = txt;
+  const time = s.in_battle ? ` · ${mmss(s.battle_time_s)}` : "";
+  const tl = document.getElementById("connTime")!;
+  if (tl.textContent !== time) tl.textContent = time;
   const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>REC</span>` : "";
   const r = document.getElementById("rec")!;
   if (r.innerHTML !== rec) r.innerHTML = rec;
@@ -87,6 +126,7 @@ live(
     if (up) return;
     document.getElementById("conn")!.className = "sq";
     document.getElementById("connText")!.textContent = "Companion offline";
+    document.getElementById("connTime")!.textContent = "";
   },
 );
 
@@ -108,12 +148,17 @@ let towerMatch: number | null = null;
 function buildLive() {
   liveBuilt = true;
   towerPrimed = false;
+  // One order number per region serves both layouts: on a wide screen the two
+  // columns keep their relative order; on a narrow one the columns dissolve and
+  // the regions interleave (verdict, alerts, this battle, players, feed...).
   app.innerHTML = `
   <div id="lv-notice"></div>
-  <div class="live">
+  <p class="sr" id="lv-say" aria-live="polite"></p>
+  <div class="live" id="lv">
     <div class="stack">
-      <section class="verdict" id="lv-verdict" data-state="wait" aria-live="polite"></section>
-      <section class="plate">
+      <section class="verdict o1" id="lv-verdict" data-state="wait" aria-labelledby="lv-say"></section>
+      <section class="alertbar o2" id="lv-alerts" role="alert" hidden></section>
+      <section class="plate o5">
         <div class="head"><h2 class="h">Players</h2><span class="count" id="lv-count"></span>
           <div class="seg" id="lv-seg" role="group" aria-label="Filter by team">
             <button data-f="all">All</button><button data-f="friendly">Your team</button><button data-f="enemy">Enemy</button>
@@ -124,12 +169,16 @@ function buildLive() {
       </section>
     </div>
     <div class="stack">
-      <section class="plate"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div id="lv-battle"></div></section>
-      <section class="plate spots" id="lv-spots" hidden></section>
-      <section class="plate" id="lv-flight" hidden></section>
-      <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
-      <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
-      <section class="plate devices" id="lv-devices"></section>
+      <section class="plate o3"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div id="lv-battle"></div></section>
+      <section class="plate spots" id="lv-spots" hidden>
+        <div id="lv-spots-top"></div>
+        <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
+        <div id="lv-spots-credit"></div>
+      </section>
+      <section class="plate o6"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
+      <section class="plate o8" id="lv-flight" hidden></section>
+      <section class="plate o9"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
+      <section class="plate devices o10" id="lv-devices"></section>
     </div>
   </div>`;
   const seg = document.getElementById("lv-seg")!;
@@ -192,7 +241,7 @@ function proofLine(t: Tier): string {
   switch (t.status) {
     case "full_uptier":
     case "uptier":
-      return `${t.status === "uptier" ? `At least +${t.uptier.toFixed(1)}: proven` : "Proven"} by ${esc(h?.vehicle ?? "a vehicle")} at ${br(h?.br)} in the kill feed.${note}`;
+      return `${t.status === "uptier" ? `At least +${t.uptier.toFixed(1)}: proven` : "Proven"} by ${h ? vname(h.vehicle) : "a vehicle"} at ${br(h?.br)} in the kill feed.${note}`;
     case "likely_top_tier":
       return `${t.seen} vehicles seen, none above ${br(t.my_br)}${t.seen_far_below ? `, ${t.seen_far_below} far below you` : ""}. ${Math.round(t.confidence * 100)}% sure.${note}`;
     case "too_early": {
@@ -210,6 +259,9 @@ function renderVerdict(s: Snapshot, v: LiveView) {
   const shows = v.kind === "battle" || v.kind === "last";
   const state = shows ? tierState(t) : "wait";
   if (el.dataset.state !== state) el.dataset.state = state;
+  // A finished battle keeps its verdict in its colour, but as a record on the
+  // plate, not as a live alarm.
+  el.classList.toggle("ended", v.kind === "last");
   let head: string, proof: string;
   if (v.kind === "test") {
     head = "Test drive";
@@ -218,7 +270,7 @@ function renderVerdict(s: Snapshot, v: LiveView) {
     head = tierShort(t);
     proof = proofLine(t);
   } else if (v.kind === "last") {
-    head = tierShort(t);
+    head = t.status === "too_early" ? "NO VERDICT" : tierShort(t);
     proof = `Last battle, ended ${ago(v.endedAt ?? 0)} after ${mmss(v.time)}. ${t.status === "too_early" ? "Not enough vehicles were seen to call it." : proofLine(t)}`;
   } else if (!s.connected) {
     head = "Game not running";
@@ -228,17 +280,28 @@ function renderVerdict(s: Snapshot, v: LiveView) {
     proof = "The verdict appears when the next battle starts and the kill feed shows vehicles.";
   }
   const top = t.top_min == null || !shows ? "—" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
-  const src = t.my_br_note ? (t.my_br_note.startsWith("your lineup") ? " · LINEUP" : " · SET") : "";
+  const src = t.my_br_note ? (t.my_br_note.startsWith("your lineup") ? " · from lineup" : " · set by you") : "";
   const brTitle = t.my_br_note ? `From ${t.my_br_note}: the matchmaker uses your lineup's highest BR` : "Your highest BR spawned this battle";
+  const say = document.getElementById("lv-say")!;
+  if (say.textContent !== head) say.textContent = head;
   patch("lv-verdict", `
-    <div class="v">${esc(head)}</div>
+    <div class="v" aria-hidden="true">${esc(head)}</div>
     <p class="proof">${proof}</p>
     <div class="block">
-      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig">${esc(shows ? v.vehicle ?? "—" : "—")}</span></div>
+      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig">${shows && v.vehicle ? vname(v.vehicle) : "—"}</span></div>
       <div title="${esc(brTitle)}"><span class="lab">Your BR</span><span class="fig">${shows ? br(t.my_br) : "—"} <small>${esc((MODE_SHORT[s.mode] ?? s.mode) + src)}</small></span></div>
       <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
-      <div><span class="lab">Vehicles seen</span><span class="fig">${shows ? t.seen : "—"}</span></div>
+      <div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Counted</span><span class="fig">${shows ? t.seen : "—"}</span></div>
     </div>`);
+}
+
+/** Alerts get their own strip under the verdict: in a battle they are the second
+ *  thing to read, and they must not depend on the side column fitting the screen. */
+function renderAlerts(s: Snapshot) {
+  const el = document.getElementById("lv-alerts")!;
+  const on = s.in_battle && s.alerts.length > 0;
+  el.hidden = !on;
+  patch("lv-alerts", on ? s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("") : "");
 }
 
 const cell = (label: string, v: string, unit = "", cls = "") =>
@@ -251,17 +314,19 @@ function renderFlight(s: Snapshot) {
   el.hidden = !show;
   if (!show) { patch("lv-flight", ""); return; }
   if (f) {
+    // Four figures that decide a fight, then the supporting ones smaller.
     patch("lv-flight", `<div class="head"><h2 class="h">Flight</h2></div><div class="figs">
-      ${cell("TAS", num(f.tas_kmh), "km/h")}
+      ${cell("Speed (TAS)", num(f.tas_kmh), "km/h")}
       ${cell("Altitude", num(f.alt_m), "m")}
+      ${cell("Energy", num(f.energy_height_m), "m")}
+      ${cell("Fuel left", num(f.fuel_minutes, 1), "min")}
+    </div><div class="figs sm">
       ${cell("Climb", num(f.vy_ms, 1), "m/s")}
-      ${cell("Energy height", num(f.energy_height_m), "m")}
       ${cell("Energy rate", num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "bad" : "")}
       ${cell("Turn", num(f.turn_rate_dps, 1), "°/s")}
       ${cell("G load", num(f.ny, 1))}
       ${cell("WEP", f.wep_active ? mmss(f.wep_elapsed_s) : "Off", f.wep_active && f.wep_limit_s ? `/ ${mmss(f.wep_limit_s)}` : "", f.wep_active ? "warn" : "")}
       ${cell("Water / oil", `${num(f.water_c)} / ${num(f.oil_c)}`, "°C")}
-      ${cell("Fuel left", num(f.fuel_minutes, 1), "min")}
       ${cell(`To base · ${num(f.base_distance_km, 1)} km`, num(f.time_to_base_min, 1), "min")}
     </div>`);
   } else if (k) {
@@ -292,8 +357,10 @@ function renderTower(v: LiveView) {
     ...L.unknown.map((r) => ({ ...meFix(r), side: "u" as Side })),
   ];
   patch("lv-count", shown && all.length ? String(all.length) : "");
+  // Counts of players seen so far, never a team size: the API doesn't say how
+  // big the teams are.
   patch("lv-sides", shown && all.length
-    ? `<div class="half f"><span>Your team</span><b>${L.friendly.length}</b></div><div class="half e"><b>${L.enemy.length}</b><span>Enemy</span></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet</p>` : ""}`
+    ? `<div class="half f"><span>Your team <small>seen</small></span><b>${L.friendly.length}</b></div><div class="half e"><b>${L.enemy.length}</b><span>Enemy <small>seen</small></span></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet: sides are worked out from who killed whom.</p>` : ""}`
     : "");
   const rows = all
     .filter((r) => filter === "all" || (filter === "friendly" ? r.side === "f" : r.side === "e"))
@@ -321,56 +388,70 @@ function renderTower(v: LiveView) {
     const d = Math.round((b - mine) * 10) / 10;
     return d === 0 ? "=" : d > 0 ? `+${d.toFixed(1)}` : `−${Math.abs(d).toFixed(1)}`;
   };
+  const sideName = (s: Side) => (s === "f" ? "Your team" : s === "e" ? "Enemy" : "Side unknown");
   const html = `<table>
-    <thead><tr><th class="num">#</th><th aria-label="Side"></th><th>Vehicle</th><th class="pl">Player</th><th class="num">BR</th><th class="num">Gap</th><th class="num kd">K</th><th class="num kd">D</th></tr></thead>
+    <caption class="sr">Players seen in the kill feed, ranked by battle rating</caption>
+    <thead><tr><th class="num">#</th><th><span class="sr">Side</span></th><th>Vehicle</th><th class="pl">Player</th><th class="num">BR</th><th class="num">Gap</th><th class="num kd">K</th><th class="num kd">D</th></tr></thead>
     <tbody>${rows.map((r, i) => {
+      const nc = !r.is_me && !r.counted;
       const below = !r.is_me && r.br != null && mine != null && r.br < mine - 0.05;
-      const cls = [r.is_me ? "me" : "", below ? "below" : "", fresh.has(keyOf(r)) ? "new" : ""].filter(Boolean).join(" ");
+      const cls = [r.is_me ? "me" : "", below || nc ? "below" : "", fresh.has(keyOf(r)) ? "new" : ""].filter(Boolean).join(" ");
       const others = r.vehicles_used.filter((v) => v !== r.vehicle).length;
       const more = others ? ` <span class="muted">+${others}</span>` : "";
+      const tag = nc ? ` <span class="tag" title="A different type of vehicle from yours, so it doesn't count towards the verdict">not counted</span>` : "";
       return `<tr class="${cls}">
         <td class="fig num pos">${i + 1}</td>
-        <td class="tk"><i class="tick ${r.side === "u" ? "" : r.side}" title="${r.side === "f" ? "Your team" : r.side === "e" ? "Enemy" : "Side unknown"}"></i></td>
-        <td class="veh" title="${esc(r.vehicles_used.join(", "))}">${esc(r.vehicle)}${more}</td>
-        <td class="pl">${esc(r.player)}${r.is_me ? " · you" : ""}</td>
-        <td class="fig num">${br(r.br)}${r.br_ambiguous ? `<span title="Several vehicles share this name; showing the highest BR">*</span>` : ""}</td>
-        <td class="fig num">${r.is_me ? "—" : gap(r.br)}</td>
+        <td class="tk"><i class="tick ${r.side === "u" ? "" : r.side}" title="${sideName(r.side)}"></i><span class="sr">${sideName(r.side)}</span></td>
+        <td class="veh" title="${esc(r.vehicles_used.map(clean).join(", "))}">${vname(r.vehicle)}${more}${tag}</td>
+        <td class="pl">${vname(r.player)}${r.is_me ? " · you" : ""}</td>
+        <td class="fig num">${br(r.br)}${r.br_ambiguous ? `<span title="Several vehicles share this name; showing the lowest BR">*</span>` : ""}</td>
+        <td class="fig num">${r.is_me || nc ? "—" : gap(r.br)}</td>
         <td class="fig num kd">${r.kills}</td><td class="fig num kd">${r.deaths}</td>
       </tr>`;
-    }).join("")}</tbody></table>`;
+    }).join("")}</tbody></table>
+    <p class="legend">Ranked by BR. Gap is their BR minus yours. Anything above your yellow row proves an uptier.</p>`;
   patch("lv-tower", html);
 }
+
+/** "A (T-72), A (T-72), B" → "A (T-72) ×2, B". */
+function collapse(names: string[]): string {
+  const counts = new Map<string, number>();
+  for (const n of names) counts.set(clean(n), (counts.get(clean(n)) ?? 0) + 1);
+  return [...counts].map(([n, c]) => `${esc(n)}${c > 1 ? ` <span class="muted">×${c}</span>` : ""}`).join(", ");
+}
+
+/** AI kills and disconnects are noise next to player kills. */
+const minorLine = (text: string) => /\[ai\]|has disconnected|has left the game/i.test(text);
 
 function renderSide(s: Snapshot, v: LiveView) {
   const has = v.kind !== "idle";
   patch("lv-battle-h", v.kind === "last" ? "Last battle" : v.kind === "test" ? "Test drive" : "This battle");
   const killedBy = v.killedBy.length
-    ? `<p class="killed"><span class="lab">Killed by</span> ${v.killedBy.map((k) => gameText(k)).join(", ")}</p>`
+    ? `<p class="killed"><span class="lab">Killed by</span> ${collapse(v.killedBy)}</p>`
     : "";
-  const alerts = s.alerts.length
-    ? `<div class="alerts">${s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("")}</div>`
-    : v.kind === "battle" || v.kind === "test"
-      ? `<p class="empty" style="padding:16px 0 0">No alerts. Engine heat, WEP time and fuel warnings show here.</p>`
-      : "";
   const t = s.session_totals;
+  const kd = t.deaths ? (t.kills / t.deaths).toFixed(2) : t.kills ? String(t.kills) : "—";
   const totals = !s.in_battle && t.battles
-    ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
+    ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D (K/D ${kd})${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
     : "";
   patch("lv-battle", `<div class="figs big">
       ${cell("Kills", has ? String(v.kills) : "—")}
       ${cell("Deaths", has ? String(v.deaths) : "—")}
       ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
-    </div>${killedBy}${totals}${alerts}`);
-  renderSpots(v);
+    </div>${killedBy}${totals}`);
+  renderSpots(s, v);
   const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
-    ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
+    ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : minorLine(k.text) ? "minor" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
     : `<li class="muted">Kills and losses show here as the game reports them.</li>`);
   patch("lv-chat", s.chat.length
-    ? s.chat.slice().reverse().map((c) => `<li><span class="who ${c.enemy ? "e" : ""}">${esc(c.sender)}</span> <span class="lab">${esc(c.mode)}</span> ${gameText(c.text)}${c.translated ? `<span class="tr">${gameText(c.translated)}</span>` : ""}</li>`).join("")
+    ? s.chat.slice().reverse().map((c) => `<li><span class="who ${c.enemy ? "e" : ""}">${vname(c.sender)}</span> <span class="lab">${esc(c.mode)}</span> ${gameText(c.text)}${c.translated ? `<span class="tr">${gameText(c.translated)}</span>` : ""}</li>`).join("")
     : `<li class="muted">Battle chat shows here, translated when a translator is set up in Settings.</li>`);
+  // Housekeeping stays out of the way during a battle.
+  const devices = document.getElementById("lv-devices")!;
+  devices.hidden = s.in_battle;
   const lan = info?.lan_url;
-  const lights = s.lights.wooting_connected ? "Wooting connected" : s.lights.wooting_error ? `Wooting: ${esc(s.lights.wooting_error)}` : "Lights off";
+  const lights = s.lights.wooting_connected ? "Wooting connected" : s.lights.wooting_error ? "Wooting not connected (see Settings)" : "Lights off";
   patch("lv-devices", `${lan
       ? `Phone map <a href="${esc(lan)}map" target="_blank">${esc(lan)}map</a><br>Gauges <a href="${esc(lan)}gauges" target="_blank">${esc(lan)}gauges</a>`
       : `Turn on phone access in <a href="#" data-goto="settings">Settings</a> to open the map on a phone or tablet.`}
@@ -378,20 +459,39 @@ function renderSide(s: Snapshot, v: LiveView) {
 }
 
 /** ThunderSpots: the map, your side's best square and the enemy side's. */
-function renderSpots(v: LiveView) {
+/** Planning data matters before the first contact: for the first two minutes
+ *  the map sits above the kill feed, then below it. */
+const SPOTS_EARLY_S = 120;
+
+let spotMap: TacMap | null = null;
+function renderSpots(s: Snapshot, v: LiveView) {
   const el = document.getElementById("lv-spots")!;
   const sp = v.kind === "battle" || v.kind === "last" ? v.spots : null;
   el.hidden = !sp;
-  if (!sp) { patch("lv-spots", ""); return; }
+  const early = v.kind === "battle" && s.battle_time_s < SPOTS_EARLY_S;
+  el.classList.toggle("o4", early);
+  el.classList.toggle("o7", !early);
+  // The map picture needs the game's live map, so only in battle.
+  const link = document.getElementById("lv-spotmap-link")!;
+  const showMap = !!sp && v.kind === "battle" && !!s.map;
+  link.hidden = !showMap;
+  if (showMap) {
+    const cv = document.getElementById("lv-spotmap") as HTMLCanvasElement;
+    if (spotMap?.canvas !== cv) spotMap = new TacMap(cv, { compact: true, lockFit: true });
+    spotMap.update(s);
+    const d = spotMap.describe();
+    if (cv.getAttribute("aria-label") !== d) cv.setAttribute("aria-label", d);
+  }
+  if (!sp) { patch("lv-spots-top", ""); patch("lv-spots-credit", ""); return; }
   const spot = (label: string, x: SpotView | null, cls: string) => x
     ? `<div class="${cls}"><span class="lab">${label}</span><span class="fig">${esc(x.sq)}<small>+${x.gain_pct}%</small></span></div>`
     : "";
-  patch("lv-spots", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">ThunderSpots ↗</a></div>
+  patch("lv-spots-top", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">Open on ThunderSpots <span aria-hidden="true">↗</span></a></div>
     <p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p>
     ${sp.best || sp.enemy_best
-      ? `<div class="figs">${spot("Your best spot", sp.best, "you")}${spot(`${sp.enemy_label ?? "Enemy"} best spot`, sp.enemy_best, "foe")}</div>`
-      : `<p class="dim">Your spawn wasn't recognised; open the map on ThunderSpots for both sides.</p>`}
-    <p class="credit">Squares where first lives scored the most points${sp.replays ? `, from ${sp.replays} Ground RB replays` : ""}. Data: ThunderSpots by Narzgel WT. Routes, kill heatmaps and sniping spots by BR are on the site.</p>`);
+      ? `<div class="figs">${spot("Your best spot", sp.best, "you")}${spot("Enemy best spot", sp.enemy_best, "foe")}</div>`
+      : `<p class="dim">Your spawn wasn't recognised; open the map on ThunderSpots for both sides.</p>`}`);
+  patch("lv-spots-credit", `<p class="credit">Where first lives score most${sp.replays ? `, from ${sp.replays} replays` : ""}. Data: ThunderSpots by Narzgel WT.</p>`);
 }
 
 function renderLive() {
@@ -401,6 +501,7 @@ function renderLive() {
   patch("lv-notice", s.player_name_set ? "" : `<div class="notice"><p>Set your in-game nickname so the kill feed knows which kills are yours and which team is which.</p><button class="btn primary" data-goto="settings">Open Settings</button></div>`);
   const v = viewOf(s);
   renderVerdict(s, v);
+  renderAlerts(s);
   renderFlight(s);
   renderTower(v);
   renderSide(s, v);
@@ -415,26 +516,63 @@ async function renderStats() {
     per_vehicle: { vehicle: string; matches: number; kills: number; deaths: number; kd: number }[];
     top_killers: K[]; top_killer_vehicles: K[]; victims_vehicles: K[];
   };
-  try { s = await api("/api/stats"); } catch (e) { app.innerHTML = failed("your stats", e); return; }
+  let ms: MatchRow[] = [];
+  try {
+    [s, ms] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>("/api/matches?limit=200").catch(() => [])]);
+  } catch (e) { app.innerHTML = failed("your stats", e); return; }
   if (tab !== "stats") return;
-  const ranked = (title: string, rows: K[], withVehicle = false) => `<section class="plate">
+  const junk = (n: string) => /dummy|^\w+_\w+$/i.test(n);
+  const kdOf = (k: number, d: number) => (d ? (k / d).toFixed(2) : k ? String(k) : "—");
+  const ranked = (title: string, rows: K[], withVehicle = false) => {
+    const r2 = rows.filter((r) => !junk(r.name));
+    return `<section class="plate">
     <div class="head"><h2 class="h">${title}</h2></div>
-    ${rows.length
-      ? `<table><tbody>${rows.map((r, i) => `<tr><td class="fig num pos">${i + 1}</td><td class="veh">${esc(r.name)}${withVehicle && r.vehicle ? ` <span class="muted">${esc(r.vehicle)}</span>` : ""}</td><td class="fig num">${r.count}</td></tr>`).join("")}</tbody></table>`
+    ${r2.length
+      ? `<table><tbody>${r2.slice(0, 10).map((r, i) => `<tr><td class="fig num pos">${i + 1}</td><td class="veh">${vname(r.name)}${withVehicle && r.vehicle ? ` <span class="muted">${vname(r.vehicle)}</span>` : ""}</td><td class="fig num">${r.count}</td></tr>`).join("")}</tbody></table>`
       : `<p class="empty">Nothing yet. This fills in as you play.</p>`}
   </section>`;
+  };
+  // Matchmaking: the question the app exists for. Counted from the verdict
+  // stored with each battle; battles without one are left out of the rate.
+  const states = ms.map((m) => tierStateOfLabel(m.tier_label));
+  const n = (st: string) => states.filter((x) => x === st).length;
+  const called = states.filter((x) => x !== "wait").length;
+  const pct = (k: number) => (called ? `${Math.round((k / called) * 100)}` : "—");
+  const upAll = n("part") + n("up") + n("full");
+  const perVeh = new Map<string, { b: number; up: number }>();
+  ms.forEach((m, i) => {
+    if (states[i] === "wait") return;
+    for (const raw of (m.vehicles || "").split(",")) {
+      const v = clean(raw);
+      if (!v) continue;
+      const e = perVeh.get(v) ?? { b: 0, up: 0 };
+      e.b++;
+      if (states[i] === "part" || states[i] === "up" || states[i] === "full") e.up++;
+      perVeh.set(v, e);
+    }
+  });
+  const vehicles = s.per_vehicle.filter((v) => v.matches > 0 && !junk(v.vehicle));
   app.innerHTML = `<div class="stack">
-    <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="figs big">
-      ${cell("Battles", String(s.matches))}
-      ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
-      ${cell("Kills", String(s.kills))}
-      ${cell("Deaths", String(s.deaths))}
-      ${cell("K/D", (s.deaths ? s.kills / s.deaths : s.kills).toFixed(2))}
-    </div></section>
-    <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${s.per_vehicle.length || ""}</span></div>
-      ${s.per_vehicle.length
-        ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th></tr></thead>
-          <tbody>${s.per_vehicle.map((v) => `<tr><td class="veh">${esc(v.vehicle)}</td><td class="fig num">${v.matches}</td><td class="fig num">${v.kills}</td><td class="fig num">${v.deaths}</td><td class="fig num">${v.kd.toFixed(2)}</td></tr>`).join("")}</tbody></table>`
+    <div class="cols two">
+      <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="figs big">
+        ${cell("Battles", String(s.matches))}
+        ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
+        ${cell("K/D", kdOf(s.kills, s.deaths))}
+      </div><p class="session">${s.kills} kills, ${s.deaths} deaths.</p></section>
+      <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2><span class="count">${called || ""}</span></div>
+        ${called
+          ? `<div class="figs big">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Top or down", pct(n("down")), "%", n("down") ? "good" : "")}</div>
+             <p class="session">Out of ${called} battle${called === 1 ? "" : "s"} with a verdict${states.length > called ? ` (${states.length - called} had too little proof)` : ""}.</p>`
+          : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
+      </section>
+    </div>
+    <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${vehicles.length || ""}</span></div>
+      ${vehicles.length
+        ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th><th class="num">Uptiered</th></tr></thead>
+          <tbody>${vehicles.map((v) => {
+            const u = perVeh.get(clean(v.vehicle));
+            return `<tr><td class="veh">${vname(v.vehicle)}</td><td class="fig num">${v.matches}</td><td class="fig num">${v.kills}</td><td class="fig num">${v.deaths}</td><td class="fig num">${kdOf(v.kills, v.deaths)}</td><td class="fig num">${u?.b ? `${Math.round((u.up / u.b) * 100)}%<small class="muted"> of ${u.b}</small>` : "—"}</td></tr>`;
+          }).join("")}</tbody></table>`
         : `<p class="empty"><b>No battles recorded yet.</b> Play one with the companion running and your vehicles show up here.</p>`}
     </section>
     <div class="cols">
@@ -448,14 +586,11 @@ async function renderStats() {
 // ------------------------------------------------------------------ matches
 type MatchRow = { id: number; started_at: string; duration_s: number | null; army: string | null; vehicles: string; kills: number; deaths: number; tier_label: string | null };
 
-const chipText = (label: string | null): string => {
-  const st = tierStateOfLabel(label);
-  if (st === "full") return "Full uptier +1.0";
-  if (st === "up") return `Uptier ${(label ?? "").match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
-  if (st === "down") return /downtier/i.test(label ?? "") ? "Downtier" : "Top tier";
-  return "No verdict";
-};
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const liveMatch = (id: number) => !!snap?.in_battle && snap.match_id === id;
+const chipOf = (m: MatchRow) => liveMatch(m.id)
+  ? `<span class="chip" data-state="wait">IN PROGRESS</span>`
+  : `<span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(tierChip(m.tier_label))}</span>`;
 
 async function renderMatches() {
   app.innerHTML = loading(2);
@@ -466,22 +601,32 @@ async function renderMatches() {
     <section class="plate scrollx"><div class="head"><h2 class="h">Recorded battles</h2><span class="count">${rows.length || ""}</span></div>
     ${rows.length
       ? `<table><thead><tr><th>When</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr></thead>
-        <tbody>${rows.map((m) => `<tr class="click" data-id="${m.id}" tabindex="0">
-          <td class="dim">${when(m.started_at)}</td><td class="dim">${esc((m.army ?? "?").replace(/^./, (c) => c.toUpperCase()))}</td>
-          <td class="veh">${esc(m.vehicles || "—")}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
-          <td class="fig num">${m.duration_s ? mmss(m.duration_s) : "—"}</td>
-          <td><span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(chipText(m.tier_label))}</span></td></tr>`).join("")}</tbody></table>`
+        <tbody>${rows.map((m) => `<tr class="click" data-id="${m.id}">
+          <td class="dim"><a class="rowlink" href="#matches/${m.id}" aria-controls="detail">${when(m.started_at)}</a></td><td class="dim">${esc((m.army ?? "?").replace(/^./, (c) => c.toUpperCase()))}</td>
+          <td class="veh">${m.vehicles ? vname(m.vehicles) : "—"}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
+          <td class="fig num">${m.duration_s ? mmss(m.duration_s) : liveMatch(m.id) ? "now" : "—"}</td>
+          <td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>`
       : `<p class="empty"><b>No battles recorded yet.</b> Every battle you play with the companion running is saved here with its track, speed and kill feed.</p>`}
     </section><div id="detail"></div></div>`;
+  // The date is a real link (keyboard and screen readers); the rest of the row
+  // is a bigger mouse target for the same link.
   app.querySelectorAll<HTMLElement>("tr.click").forEach((tr) => {
-    const open = () => {
-      app.querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
-      tr.classList.add("sel");
-      showMatch(+tr.dataset.id!);
-    };
-    tr.addEventListener("click", open);
-    tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    tr.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest("a")) return;
+      location.hash = `matches/${tr.dataset.id}`;
+    });
   });
+  if (pendingMatch) openMatch(pendingMatch);
+}
+
+function openMatch(id: number) {
+  app.querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
+  app.querySelectorAll("a.rowlink[aria-current]").forEach((x) => x.removeAttribute("aria-current"));
+  const tr = app.querySelector<HTMLElement>(`tr.click[data-id="${id}"]`);
+  if (!tr) return;
+  tr.classList.add("sel");
+  tr.querySelector("a.rowlink")?.setAttribute("aria-current", "true");
+  showMatch(id);
 }
 
 async function showMatch(id: number) {
@@ -492,13 +637,15 @@ async function showMatch(id: number) {
   let d: { match: MatchRow; samples: S[]; events: E[] };
   try { d = await api(`/api/matches/${id}`); } catch (e) { el.innerHTML = failed("this battle", e); return; }
   const air = d.match.army === "air";
+  const m = d.match;
   el.innerHTML = `<section class="plate">
-    <div class="head"><h2 class="h">Battle ${id}</h2><span class="dim">${esc(d.match.vehicles)} · ${when(d.match.started_at)}</span>
+    <div class="head"><h2 class="h">${when(m.started_at)}</h2>${chipOf(m)}<span class="dim">${m.vehicles ? vname(m.vehicles) : ""} · ${m.kills} K / ${m.deaths} D${m.duration_s ? ` · ${mmss(m.duration_s)}` : ""}</span>
       <span class="grow"></span>${info?.is_local ? `<button class="btn danger small" id="del">Delete battle</button>` : ""}</div>
-    <canvas class="chart" id="ch"></canvas>
+    ${m.tier_label ? `<p class="session">${esc(clean(m.tier_label))}</p>` : ""}
+    <canvas class="chart" id="ch" role="img" aria-label="${air ? "Altitude, speed and energy" : "Speed"} over the battle, with your kills and deaths marked"></canvas>
     <div class="detail">
-      <canvas class="track" id="track"></canvas>
-      <ul class="feed" style="max-height:none">${d.events.filter((e) => e.action !== "achievement").map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : ""}"><span class="t">${mmss(e.t)}</span>${esc(e.raw)}</li>`).join("") || `<li class="muted">No kill-feed events in this battle.</li>`}</ul>
+      <canvas class="track" id="track" role="img" aria-label="The path you drove or flew on the map"></canvas>
+      <ul class="feed" style="max-height:none">${d.events.filter((e) => e.action !== "achievement").map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : minorLine(e.raw) ? "minor" : ""}"><span class="t">${mmss(e.t)}</span>${gameText(e.raw)}</li>`).join("") || `<li class="muted">No kill-feed events in this battle.</li>`}</ul>
     </div></section>`;
   const xs = d.samples.map((s) => s.t);
   const markers = d.events
@@ -506,7 +653,7 @@ async function showMatch(id: number) {
     .map((e) => ({
       x: e.t,
       color: e.by_me ? "#f2c230" : "#e5533f",
-      label: e.by_me ? `Kill: ${e.target_vehicle ?? e.target}` : `Killed by ${e.actor_vehicle}`,
+      label: e.by_me ? `Kill: ${clean(e.target_vehicle ?? e.target)}` : `Killed by ${clean(e.actor_vehicle)}`,
     }));
   lineChart(
     document.getElementById("ch") as HTMLCanvasElement,
@@ -525,11 +672,14 @@ async function showMatch(id: number) {
     if (!confirm("Delete this battle from your history? This can't be undone.")) return;
     try {
       await api(`/api/matches/${id}/delete`, { method: "POST" });
-      toast(`Battle ${id} deleted.`);
+      toast("Battle deleted.");
+      pendingMatch = null;
+      history.replaceState(null, "", "#matches");
       renderMatches();
-    } catch (e) { toast(`Couldn't delete: ${e}`); }
+    } catch (e) { toast(`Couldn't delete it (${e}). Check that WT Companion is still running, then try again.`, 6000); }
   });
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
 }
 
 // ------------------------------------------------------------------ perf
@@ -551,7 +701,8 @@ function renderPerfLive() {
   const btn = document.getElementById("testBtn") as HTMLButtonElement | null;
   if (btn) {
     btn.textContent = snap.test_mode ? "Stop test mode" : "Start test mode";
-    btn.classList.toggle("primary", !snap.test_mode);
+    // Yellow only when it's the obvious next step: in the hangar, not mid-battle.
+    btn.classList.toggle("primary", !snap.test_mode && !snap.in_battle);
   }
   const html = snap.test_mode
     ? snap.test_perf ? perfTable(snap.test_perf) : `<p class="empty"><b>Test mode is on.</b> Spawn in an aircraft (a test flight is ideal) and fly: climb on WEP, run level at a few altitudes, then hold one full sustained turn.</p>`
@@ -566,8 +717,8 @@ async function renderPerf() {
   if (tab !== "perf") return;
   app.innerHTML = `<div class="stack">
     <section class="plate"><div class="head"><h2 class="h">Test-flight analyzer</h2><span class="grow"></span>
-      ${info?.is_local ? `<button class="btn primary" id="testBtn">Start test mode</button>` : ""}</div>
-      <p class="intro">While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are merged per aircraft, and the WEP time feeds the in-battle WEP warning.</p>
+      ${info?.is_local ? `<button class="btn" id="testBtn">Start test mode</button>` : ""}</div>
+      <p class="intro">For aircraft. While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are kept per aircraft, and the WEP time feeds the in-battle WEP warning.</p>
       <div id="perfLive"></div>
     </section>
     ${all.length
@@ -586,48 +737,16 @@ async function renderPerf() {
 
 // ------------------------------------------------------------------ settings
 type Cfg = Record<string, any>;
-const field = (path: string, label: string, type: "text" | "number" | "check" | "select" | "password" = "text", hint = "", opts: [string, string][] = []) => ({ path, label, type, hint, opts });
-const FIELDS: [string, ReturnType<typeof field>[]][] = [
+type Num = { min?: number; max?: number; step?: number };
+const field = (path: string, label: string, type: "text" | "url" | "number" | "check" | "select" | "password" = "text", hint = "", opts: [string, string][] = [], num: Num = {}) => ({ path, label, type, hint, opts, num });
+/** Groups in reading order. "fold" groups sit behind a disclosure: most players
+ *  never touch them, and they shouldn't stand between a first-timer and Save. */
+const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][] = [
   ["You", [
-    field("player_name", "In-game nickname", "text", "Exactly as in the kill feed, without squadron tag."),
+    field("player_name", "In-game nickname", "text", "Required. Exactly as in the kill feed, without squadron tag."),
+    field("mode", "Game mode", "select", "The mode you play. The verdict uses this mode's BRs, so a wrong mode gives wrong verdicts.", [["arcade", "Arcade"], ["realistic", "Realistic"], ["simulator", "Simulator"]]),
     field("friends", "Friends and squadmates", "text", "Comma-separated. Always counted as your team."),
-    field("mode", "Game mode", "select", "Which BR column to use.", [["arcade", "Arcade"], ["realistic", "Realistic"], ["simulator", "Simulator"]]),
-    field("lineup_br_override", "Lineup BR override", "number", "Leave empty: the companion uses the highest of what you spawn and what your recent battles with the same vehicles say your lineup is. Set it only if that is wrong."),
-  ]],
-  ["App", [
-    field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
-    field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
-    field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
-  ]],
-  ["Connection", [
-    field("game_url", "Game API URL", "text", "Normally http://127.0.0.1:8111"),
-    field("server_port", "Companion port", "number", "Restart the app after changing."),
-    field("lan_access", "Allow phone and tablet on Wi-Fi", "check", "Restart the app after changing. Settings stay editable only on this PC."),
-    field("raw_capture", "Raw capture (debug)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 2 MB per minute of battle."),
-  ]],
-  ["Alerts", [
-    field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number"),
-    field("alerts.oil_temp_warn_c", "Oil temp limit (°C)", "number"),
-    field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Used when no test-flight measurement exists for the aircraft."),
-    field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time is less than time to base times this."),
-    field("alerts.sound", "Sound on critical alerts (overlay)", "check"),
-  ]],
-  ["Discord", [
-    field("discord.enabled", "Post match summaries", "check"),
-    field("discord.webhook_url", "Webhook URL", "password", "Server Settings → Integrations → Webhooks → New Webhook → Copy URL."),
-    field("discord.bot_name", "Bot name", "text"),
-  ]],
-  ["Lights", [
-    field("lights.wooting", "Wooting keyboard RGB", "check", "Needs wooting-rgb-sdk.dll next to the app, or a full path below."),
-    field("lights.wooting_dll", "Wooting SDK DLL", "text"),
-    field("lights.webhook", "Smart-light webhook", "check", 'POSTs {"state": "hit|overheat|low_fuel|wep|idle"}, for example to a Home Assistant webhook.'),
-    field("lights.webhook_url", "Webhook URL", "text"),
-  ]],
-  ["Chat translator", [
-    field("translator.provider", "Provider", "select", "", [["none", "Off"], ["libretranslate", "LibreTranslate"], ["deepl", "DeepL"]]),
-    field("translator.url", "LibreTranslate URL", "text"),
-    field("translator.api_key", "API key", "password"),
-    field("translator.target", "Translate into", "text", "Language code, for example en or pt."),
+    field("lineup_br_override", "Lineup BR override", "number", "Leave empty: the companion uses the highest of what you spawn and what your recent battles with the same vehicles say your lineup is. Set it only if that is wrong.", [], { min: 1, max: 15, step: 0.1 }),
   ]],
   ["Overlay", [
     field("overlay.show_tier", "Matchmaking verdict", "check"),
@@ -637,11 +756,46 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("overlay.show_lineup", "Enemy lineup", "check"),
     field("overlay.show_chat", "Translated chat", "check"),
     field("overlay.show_spots", "Best spots (first 90 seconds)", "check"),
-    field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge. To place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
-    field("overlay.top_pct", "Column starts at (% from top)", "number", "38 keeps it clear of the corners and the top-centre score."),
-    field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger."),
-    field("overlay.opacity", "Background opacity", "number", "0.3 (see-through) to 1 (solid). Text stays fully readable."),
+    field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge. Ctrl+Shift+O hides or shows the overlay; to place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
+    field("overlay.top_pct", "Column starts at (% from top)", "number", "38 keeps it clear of the corners and the top-centre score.", [], { min: 0, max: 85, step: 1 }),
+    field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger.", [], { min: 0.5, max: 2, step: 0.05 }),
+    field("overlay.opacity", "Background opacity", "number", "0.6 to 1. Lower lets more of the game show through; below 0.6 text gets hard to read over bright sky.", [], { min: 0.6, max: 1, step: 0.05 }),
   ]],
+  ["App", [
+    field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
+    field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
+    field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
+  ]],
+  ["Alerts", [
+    field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "", [], { min: 50, max: 150, step: 1 }),
+    field("alerts.oil_temp_warn_c", "Oil temp limit (°C)", "number", "", [], { min: 50, max: 150, step: 1 }),
+    field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Used when no test-flight measurement exists for the aircraft.", [], { min: 10, max: 1800, step: 5 }),
+    field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time is less than time to base times this.", [], { min: 1, max: 3, step: 0.1 }),
+    field("alerts.sound", "Sound on critical alerts (overlay)", "check"),
+  ]],
+  ["Discord", [
+    field("discord.enabled", "Post match summaries", "check"),
+    field("discord.webhook_url", "Webhook URL", "password", "Server Settings → Integrations → Webhooks → New Webhook → Copy URL."),
+    field("discord.bot_name", "Bot name", "text"),
+  ], "fold-int"],
+  ["Lights", [
+    field("lights.wooting", "Wooting keyboard RGB", "check", "Needs wooting-rgb-sdk.dll next to the app, or a full path below."),
+    field("lights.wooting_dll", "Wooting SDK DLL", "text"),
+    field("lights.webhook", "Smart-light webhook", "check", 'POSTs {"state": "hit|overheat|low_fuel|wep|idle"}, for example to a Home Assistant webhook.'),
+    field("lights.webhook_url", "Webhook URL", "url"),
+  ], "fold-int"],
+  ["Chat translator", [
+    field("translator.provider", "Provider", "select", "", [["none", "Off"], ["libretranslate", "LibreTranslate"], ["deepl", "DeepL"]]),
+    field("translator.url", "LibreTranslate URL", "url"),
+    field("translator.api_key", "API key", "password"),
+    field("translator.target", "Translate into", "text", "Language code, for example en or pt."),
+  ], "fold-int"],
+  ["Connection", [
+    field("game_url", "Game API URL", "url", "Normally http://127.0.0.1:8111"),
+    field("server_port", "Companion port", "number", "Restart the app after changing.", [], { min: 1024, max: 65535, step: 1 }),
+    field("lan_access", "Allow phone and tablet on Wi-Fi", "check", "Restart the app after changing. Settings stay editable only on this PC."),
+    field("raw_capture", "Raw capture (for bug reports)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 2 MB per minute of battle."),
+  ], "fold-adv"],
 ];
 
 const getPath = (o: Cfg, p: string): any => p.split(".").reduce<any>((a, k) => a?.[k], o);
@@ -660,24 +814,40 @@ async function renderSettings() {
   let cfg: Cfg;
   try { cfg = await api<Cfg>("/api/config"); } catch (e) { app.innerHTML = failed("settings", e); return; }
   if (tab !== "settings") return;
-  app.innerHTML = `<form class="settings" id="f">
-    ${FIELDS.map(([legend, fs]) => `<fieldset><legend><h2 class="h">${legend}</h2></legend>${fs.map((f) => {
+  const fieldset = ([legend, fs]: (typeof FIELDS)[number]) => `<fieldset><legend><h2 class="h">${legend}</h2></legend>${fs.map((f) => {
       const v = getPath(cfg, f.path);
       const id = `f_${f.path.replace(/\./g, "_")}`;
+      const hintId = f.hint ? ` aria-describedby="${id}_h"` : "";
+      const req = f.path === "player_name";
       let input = "";
-      if (f.type === "check") input = `<input type="checkbox" id="${id}" ${v ? "checked" : ""}>`;
-      else if (f.type === "select") input = `<select id="${id}">${f.opts.map(([k, l]) => `<option value="${k}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
-      else input = `<input id="${id}" type="${f.type === "number" ? "number" : f.type}" step="any" value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}">`;
-      return `<div class="fld ${f.type === "check" ? "check" : ""}"><label for="${id}">${f.label}</label><div>${input}</div>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}</div>`;
-    }).join("")}</fieldset>`).join("")}
+      if (f.type === "check") input = `<input type="checkbox" id="${id}" name="${f.path}"${hintId} ${v ? "checked" : ""}>`;
+      else if (f.type === "select") input = `<select id="${id}" name="${f.path}"${hintId}>${f.opts.map(([k, l]) => `<option value="${k}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+      else {
+        const lim = f.type === "number" ? ` step="${f.num.step ?? "any"}"${f.num.min != null ? ` min="${f.num.min}"` : ""}${f.num.max != null ? ` max="${f.num.max}"` : ""}` : "";
+        // Nothing here is a login: keep the browser's password manager and spellchecker out of it.
+        const plain = f.type === "number" ? "" : ` autocomplete="off" spellcheck="false" autocapitalize="off"`;
+        input = `<input id="${id}" name="${f.path}"${hintId} type="${f.type}"${lim}${plain}${req ? " required" : ""} value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}">`;
+      }
+      return `<div class="fld ${f.type === "check" ? "check" : ""}"><label for="${id}">${f.label}${req ? ` <span class="req">Required</span>` : ""}</label><div>${input}</div>${f.hint ? `<div class="hint" id="${id}_h">${esc(f.hint)}</div>` : ""}</div>`;
+    }).join("")}</fieldset>`;
+  const group = (k?: string) => FIELDS.filter((g) => g[2] === k).map(fieldset).join("");
+  app.innerHTML = `<form class="settings" id="f" novalidate>
+    ${group(undefined)}
+    <details class="fold"><summary><h2 class="h">Discord, lights and chat translation</h2><span class="dim">Optional extras</span></summary><div class="stack">${group("fold-int")}</div></details>
+    <details class="fold"><summary><h2 class="h">Connection and troubleshooting</h2><span class="dim">Only if something doesn't connect</span></summary><div class="stack">${group("fold-adv")}</div></details>
     <div class="savebar">
       <button class="btn primary" type="submit">Save settings</button>
-      <button class="btn" type="button" id="dtest">Send Discord test</button>
+      <span class="dirty" id="dirty" hidden>Unsaved changes</span>
+      <button class="btn" type="button" id="dtest">Save and send Discord test</button>
       <button class="btn" type="button" id="brref">Update BR data</button>
-      <span class="path">Data folder ${esc(info?.data_dir ?? "")}</span>
+      <span class="path" title="${esc(info?.data_dir ?? "")}">Data folder ${esc(info?.data_dir ?? "")}</span>
     </div>
   </form>`;
   const form = document.getElementById("f") as HTMLFormElement;
+  const dirtyEl = document.getElementById("dirty")!;
+  const setDirty = (d: boolean) => { settingsDirty = d; dirtyEl.hidden = !d; };
+  form.addEventListener("input", () => setDirty(true));
+  form.addEventListener("change", () => setDirty(true));
   const collect = () => {
     for (const [, fs] of FIELDS) for (const f of fs) {
       const el = document.getElementById(`f_${f.path.replace(/\./g, "_")}`) as HTMLInputElement;
@@ -698,19 +868,33 @@ async function renderSettings() {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     busy(form.querySelector<HTMLButtonElement>("button[type=submit]")!, async () => {
+      const nick = document.getElementById("f_player_name") as HTMLInputElement;
+      const nickHint = document.getElementById("f_player_name_h")!;
+      if (!nick.value.trim()) {
+        nick.setAttribute("aria-invalid", "true");
+        nickHint.classList.add("err");
+        nickHint.textContent = "Enter your nickname exactly as the kill feed shows it, without squadron tag. The companion needs it to tell your team from the enemy.";
+        nick.focus();
+        return;
+      }
+      nick.removeAttribute("aria-invalid");
+      nickHint.classList.remove("err");
+      nickHint.textContent = "Required. Exactly as in the kill feed, without squadron tag.";
       try {
         await api("/api/config", { method: "PUT", body: JSON.stringify(collect()) });
+        setDirty(false);
         toast("Settings saved.");
-      } catch (err) { toast(`Couldn't save: ${err}`); }
+      } catch (err) { toast(`Couldn't save (${err}). Check the highlighted values, then save again.`, 6000); }
     });
   });
   const dtest = document.getElementById("dtest") as HTMLButtonElement;
   dtest.addEventListener("click", () => busy(dtest, async () => {
     try {
       await api("/api/config", { method: "PUT", body: JSON.stringify(collect()) });
+      setDirty(false);
       await api("/api/discord/test", { method: "POST" });
       toast("Test message sent to Discord.");
-    } catch (err) { toast(`Discord didn't accept it: ${err}`); }
+    } catch (err) { toast(`Discord didn't accept it (${err}). Copy the webhook URL again from Discord, then retry.`, 6000); }
   }));
   const brref = document.getElementById("brref") as HTMLButtonElement;
   brref.addEventListener("click", () => busy(brref, async () => {
@@ -718,7 +902,7 @@ async function renderSettings() {
     try {
       const r = await api<{ vehicles: number }>("/api/brdb/refresh", { method: "POST" });
       toast(`BR data updated: ${r.vehicles} vehicles.`);
-    } catch (err) { toast(`Couldn't update BR data: ${err}`); }
+    } catch (err) { toast(`Couldn't update BR data (${err}). Check your internet connection, then try again; the bundled data stays in use.`, 6000); }
   }));
 }
 

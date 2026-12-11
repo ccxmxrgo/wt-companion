@@ -49,6 +49,29 @@ pub enum Domain {
 }
 
 impl Domain {
+    /// The domain a vehicle class belongs to (`unitClass` in the game files).
+    /// The class is authoritative: the move type is missing for many vehicles,
+    /// and guessing from words in it once put every heavy tank in the air and
+    /// "tank_destroyer" at sea.
+    pub fn from_class(class: &str) -> Option<Domain> {
+        match class {
+            "exp_helicopter" => Some(Domain::Heli),
+            "exp_tank" | "exp_light_tank" | "exp_medium_tank" | "exp_heavy_tank" | "exp_tank_destroyer"
+            | "exp_SPAA" => Some(Domain::Ground),
+            "exp_fighter" | "exp_bomber" | "exp_assault" => Some(Domain::Air),
+            c if c.contains("boat")
+                || c.contains("ship")
+                || c.contains("cruiser")
+                || c.contains("chaser")
+                || c.contains("barge")
+                || c == "exp_destroyer" =>
+            {
+                Some(Domain::Naval)
+            }
+            _ => None,
+        }
+    }
+
     /// Map the `army` field from `/indicators`.
     pub fn from_army(army: &str) -> Option<Domain> {
         match army {
@@ -157,6 +180,14 @@ impl BrDb {
                 e.push(i);
             }
         };
+        // Files generated before the class-based fix carry wrong domains; the
+        // class always wins.
+        let mut file = file;
+        for v in &mut file.vehicles {
+            if let Some(d) = Domain::from_class(&v.class) {
+                v.domain = d;
+            }
+        }
         for (i, v) in file.vehicles.iter().enumerate() {
             by_id.insert(v.id.to_lowercase(), i);
             for n in &v.names {
@@ -279,17 +310,11 @@ impl BrDb {
             };
             let class = o.get("unitClass").and_then(Value::as_str).unwrap_or("").to_string();
             let mv = o.get("unitMoveType").and_then(Value::as_str).unwrap_or("");
-            let domain = if class == "exp_helicopter" {
-                Domain::Heli
-            } else {
-                match mv {
-                    "tank" => Domain::Ground,
-                    "air" => Domain::Air,
-                    "ship" => Domain::Naval,
-                    _ if class.contains("boat") || class.contains("ship") || class.contains("destroyer") || class.contains("cruiser") => Domain::Naval,
-                    _ => Domain::Air,
-                }
-            };
+            let domain = Domain::from_class(&class).unwrap_or(match mv {
+                "tank" => Domain::Ground,
+                "ship" => Domain::Naval,
+                _ => Domain::Air,
+            });
             let country = o
                 .get("country")
                 .and_then(Value::as_str)
@@ -397,5 +422,25 @@ mod tests {
         assert!((f.br - 4.3).abs() < 0.01, "{f:?}");
         let y = db.resolve("Yak-3", GameMode::Realistic, Some(Domain::Air)).unwrap();
         assert!((y.br - 4.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn every_ground_class_is_ground() {
+        // Seen in a real battle: the CT-CV 105HP (10.0) proved a bigger uptier
+        // than the verdict said, because it was filed as an aircraft.
+        let db = BrDb::bundled();
+        let r = db.resolve("CT-CV 105HP", GameMode::Realistic, Some(Domain::Ground)).unwrap();
+        assert_eq!(r.domain, Domain::Ground);
+        assert!((r.br - 10.0).abs() < 0.01);
+        for v in &db.vehicles {
+            let want = match v.class.as_str() {
+                "exp_tank" | "exp_heavy_tank" | "exp_tank_destroyer" | "exp_SPAA" => Some(Domain::Ground),
+                "exp_submarine_chaser" | "exp_naval_ferry_barge" | "exp_destroyer" => Some(Domain::Naval),
+                _ => None,
+            };
+            if let Some(w) = want {
+                assert_eq!(v.domain, w, "{} ({})", v.display_name(), v.class);
+            }
+        }
     }
 }

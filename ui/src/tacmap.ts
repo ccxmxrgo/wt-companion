@@ -1,0 +1,349 @@
+// The tactical map drawing, shared by the phone map page and the Map plate on
+// the dashboard's Live tab. It draws exactly what the in-game minimap shows
+// (the game's own map image and markers from 8111), plus the grid labels and,
+// on maps ThunderSpots covers, the best grid square for each spawn.
+
+import { SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
+
+const YELLOW = "#f2c230", RED = "#e5533f", INK = "#e4e6df", GROUND = "#111315";
+
+export interface TacMapOptions {
+  /** Smaller marks and no credit line, for the dashboard plate. */
+  compact?: boolean;
+  /** Keep the view fitted to the battle grid (the dashboard plate). */
+  lockFit?: boolean;
+  /** Text shown on an empty map. */
+  emptyText?: (s: Snapshot | null) => string;
+}
+
+/** The battle grid in normalised map coordinates (0..1 over the map image):
+ *  where it starts, one cell, and where it ends. The game's map image is often
+ *  much bigger than the grid, so everything grid-related stops at x1/y1. */
+export function gridOf(m: NonNullable<Snapshot["map"]>) {
+  if (!m.grid_steps || !m.map_min || !m.map_max) return null;
+  const w = m.map_max[0] - m.map_min[0], h = m.map_max[1] - m.map_min[1];
+  if (w <= 0 || h <= 0) return null;
+  const x0 = m.grid_zero ? (m.grid_zero[0] - m.map_min[0]) / w : 0;
+  const y0 = m.grid_zero ? (m.map_max[1] - m.grid_zero[1]) / h : 0;
+  const step = m.grid_steps[0] / w;
+  const x1 = Math.min(1, m.grid_size ? x0 + m.grid_size[0] / w : 1);
+  const y1 = Math.min(1, m.grid_size ? y0 + m.grid_size[1] / h : 1);
+  return { x0: Math.max(0, x0), y0: Math.max(0, y0), zx: x0, zy: y0, step, x1, y1 };
+}
+
+export class TacMap {
+  readonly canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private img = new Image();
+  private imgGen: number | null | undefined = undefined;
+  private snap: Snapshot | null = null;
+  private opts: TacMapOptions;
+  zoom = 1;
+  /** Normalised offset of the view's top-left. */
+  pan = { x: 0, y: 0 };
+  /** Normalised point the range tool measures to. */
+  measure: { x: number; y: number } | null = null;
+
+  constructor(canvas: HTMLCanvasElement, opts: TacMapOptions = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d")!;
+    this.opts = opts;
+    this.img.onload = () => this.draw();
+  }
+
+  /** Feed a new snapshot; loads the map image when the battle's map changes. */
+  update(s: Snapshot) {
+    this.snap = s;
+    if (s.map) {
+      if (s.map.generation !== this.imgGen) {
+        // A new map: start fitted to its battle area.
+        if (this.imgGen === undefined || this.opts.lockFit) this.fitGrid();
+        this.imgGen = s.map.generation;
+        this.img.src = `/map.img?gen=${s.map.generation ?? ""}&t=${Date.now()}`;
+      }
+    } else {
+      this.imgGen = undefined;
+      this.measure = null;
+    }
+    if (this.opts.lockFit) this.fitGrid();
+    this.draw();
+  }
+
+  /** Zoom to the battle area: the game's map image often has a wide margin
+   *  around the grid (Cargo Port's grid covers under half of it). A small
+   *  border is kept so the grid labels sit outside the grid. */
+  fitGrid() {
+    const g = this.snap?.map ? gridOf(this.snap.map) : null;
+    if (!g) { this.zoom = 1; this.pan = { x: 0, y: 0 }; return; }
+    const side = Math.max(g.x1 - g.x0, g.y1 - g.y0);
+    const pad = side * 0.06;
+    this.zoom = Math.min(6, Math.max(1, 1 / (side + 2 * pad)));
+    // Centre the grid in the view, with room for the labels on its top and left edges.
+    const view = 1 / this.zoom;
+    this.pan = { x: (g.x0 + g.x1) / 2 - view / 2, y: (g.y0 + g.y1) / 2 - view / 2 };
+    this.clampPan();
+  }
+
+  view() {
+    const c = this.canvas;
+    const W = c.clientWidth, H = c.clientHeight;
+    const S = Math.min(W, H) * this.zoom;
+    const ox = (W - Math.min(W, H)) / 2 - this.pan.x * S;
+    // Portrait (a phone): the map sits at the top, where thumbs reach it.
+    const top = H > W ? 8 : (H - Math.min(W, H)) / 2;
+    const oy = top - this.pan.y * S;
+    return { S, ox, oy, W, H };
+  }
+
+  setZoom(z: number) {
+    this.zoom = Math.min(6, Math.max(1, z));
+    this.clampPan();
+    this.draw();
+  }
+
+  panBy(dx: number, dy: number) {
+    this.pan.x += dx; this.pan.y += dy;
+    this.clampPan();
+    this.draw();
+  }
+
+  private clampPan() {
+    const lim = 1 - 1 / this.zoom;
+    this.pan.x = Math.min(lim, Math.max(0, this.pan.x));
+    this.pan.y = Math.min(lim, Math.max(0, this.pan.y));
+  }
+
+  private icon(o: MapObj, X: number, Y: number) {
+    const ctx = this.ctx;
+    const k = this.opts.compact ? 0.75 : 1;
+    const col = SIDE_COLORS[sideOf(o)];
+    ctx.fillStyle = col;
+    ctx.strokeStyle = GROUND;
+    ctx.lineWidth = 1.5;
+    const ang = o.dx != null && o.dy != null ? Math.atan2(o.dy, o.dx) : null;
+    const r = (o.icon === "Player" ? 9 : 6) * k;
+    ctx.save();
+    ctx.translate(X, Y);
+    if (o.type === "aircraft" || o.icon === "Player") {
+      ctx.rotate((ang ?? -Math.PI / 2) + Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.4); ctx.lineTo(r, r); ctx.lineTo(0, r * 0.4); ctx.lineTo(-r, r); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (o.type === "capture_zone") {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, 14 * k, 0, 7); ctx.stroke();
+    } else if (o.type.startsWith("respawn")) {
+      ctx.globalAlpha = 0.6;
+      ctx.fillRect(-7 * k, -7 * k, 14 * k, 14 * k);
+    } else {
+      ctx.beginPath(); ctx.rect(-r, -r * 0.7, r * 2, r * 1.4); ctx.fill(); ctx.stroke();
+      if (ang != null) {
+        ctx.rotate(ang);
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 2, 0); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  draw() {
+    const ctx = this.ctx, c = this.canvas, snap = this.snap;
+    const compact = !!this.opts.compact;
+    const dpr = window.devicePixelRatio || 1;
+    if (!c.clientWidth || !c.clientHeight) return; // hidden
+    c.width = c.clientWidth * dpr;
+    c.height = c.clientHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { S, ox, oy, W, H } = this.view();
+    ctx.fillStyle = GROUND;
+    ctx.fillRect(0, 0, W, H);
+    const m = snap?.map;
+    if (!m) {
+      ctx.fillStyle = "#b4b9b1";
+      ctx.font = "500 16px Barlow, system-ui";
+      const t = this.opts.emptyText?.(snap) ?? (snap?.connected ? "The map appears when a battle starts." : "Game not running. Start War Thunder on your PC.");
+      ctx.fillText(t, 20, 40);
+      return;
+    }
+    // Everything stays inside the map image; nothing is drawn across the
+    // empty canvas around it.
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ox, oy, S, S); ctx.clip();
+    if (this.img.complete && this.img.naturalWidth) ctx.drawImage(this.img, ox, oy, S, S);
+    const P = (x: number, y: number) => [ox + x * S, oy + y * S] as const;
+    const labels: [string, number, number][] = [];
+    type Box = { x: number; y: number; w: number; t: string; color: string };
+    const tabs: Box[] = [];
+    const labelPx = compact ? 13 : 14;
+
+    // Grid with letters (rows) and numbers (columns), like the in-game map.
+    const g = gridOf(m);
+    if (g) {
+      const { zx: zeroX, zy: zeroY, step } = g;
+      const [gx, gy] = P(g.x0, g.y0);
+      const [gx1, gy1] = P(g.x1, g.y1);
+      // The grid's own frame, then its inner lines, only inside the battle area.
+      ctx.strokeStyle = "rgba(228,230,223,.22)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gx + 0.5, gy + 0.5, gx1 - gx - 1, gy1 - gy - 1);
+      ctx.strokeStyle = "rgba(228,230,223,.14)";
+      // Numbers above the grid and letters left of it when there is room, else
+      // just inside it, clear of the A1 corner.
+      const numY = gy - oy >= labelPx + 4 ? gy - 5 : gy + labelPx;
+      const letX = gx - Math.max(ox, 0) >= 18 ? gx - 13 : gx + 5;
+      // A cell is labelled when at least half of it is inside the grid, as in game.
+      for (let i = 0, x = zeroX; x < g.x1 - step * 0.5; x += step, i++) {
+        if (x > g.x0 + 1e-6) { const [X] = P(x, 0); ctx.beginPath(); ctx.moveTo(X, gy); ctx.lineTo(X, gy1); ctx.stroke(); }
+        if (x >= g.x0 - step * 0.5) labels.push([String(i + 1), P(x + step / 2, 0)[0] - 3, numY]);
+      }
+      for (let i = 0, y = zeroY; y < g.y1 - step * 0.5; y += step, i++) {
+        if (y > g.y0 + 1e-6) { const [, Y] = P(0, y); ctx.beginPath(); ctx.moveTo(gx, Y); ctx.lineTo(gx1, Y); ctx.stroke(); }
+        if (y >= g.y0 - step * 0.5) labels.push([String.fromCharCode(65 + i), letX, P(0, y + step / 2)[1] + 5]);
+      }
+      // The last partial cell's inner line.
+      { const n = Math.floor((g.x1 - zeroX) / step + 1e-6); const x = zeroX + n * step;
+        if (x > g.x0 && x < g.x1 - 1e-6) { const [X] = P(x, 0); ctx.beginPath(); ctx.moveTo(X, gy); ctx.lineTo(X, gy1); ctx.stroke(); } }
+      { const n = Math.floor((g.y1 - zeroY) / step + 1e-6); const y = zeroY + n * step;
+        if (y > g.y0 && y < g.y1 - 1e-6) { const [, Y] = P(0, y); ctx.beginPath(); ctx.moveTo(gx, Y); ctx.lineTo(gx1, Y); ctx.stroke(); } }
+
+      // ThunderSpots: outline your side's best square (yellow) and the enemy side's (red).
+      // Only on the map whose grid ThunderSpots matched: in a plane the game
+      // swaps to the air map, where the same square names are other places.
+      const sameGrid = (s: NonNullable<Snapshot["spots"]>) => !!m.grid_zero && !!m.grid_steps
+        && Math.abs(m.grid_zero[0] - s.grid_zero[0]) < 1 && Math.abs(m.grid_zero[1] - s.grid_zero[1]) < 1
+        && Math.abs(m.grid_steps[0] - s.grid_step) < 0.5;
+      const sp = snap?.spots && sameGrid(snap.spots) ? snap.spots : null;
+      const cellOf = (sq: string) => {
+        const row = sq.charCodeAt(0) - 65, col = Number(sq.slice(1)) - 1;
+        return row >= 0 && col >= 0 ? [zeroX + col * step, zeroY + row * step] as const : null;
+      };
+      // Each square gets a dashed outline and a label tab outside it. Yours goes
+      // above your square; the enemy's goes below theirs, or above when that
+      // would land on yours (the two best squares are often neighbours).
+      const tabFor = (sq: string | undefined, color: string, label: string): [number, number, number, string] | null => {
+        const cell = sq ? cellOf(sq) : null;
+        if (!cell) return null;
+        const [X, Y] = P(cell[0], cell[1]);
+        ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]);
+        ctx.strokeRect(X + 2, Y + 2, step * S - 4, step * S - 4);
+        ctx.setLineDash([]);
+        return [X, Y, step * S, `${label} ${sq}`];
+      };
+      ctx.save();
+      ctx.font = "700 13px \"Barlow Condensed\", system-ui";
+      if (sp) {
+        const mine = tabFor(sp.best?.sq, YELLOW, compact ? "YOURS" : "YOUR BEST");
+        const foe = tabFor(sp.enemy_best?.sq, RED, compact ? "ENEMY" : "ENEMY BEST");
+        if (mine) tabs.push({ x: mine[0] + 2, y: mine[1] - 15, w: ctx.measureText(mine[3]).width + 10, t: mine[3], color: YELLOW });
+        if (foe) {
+          const w = ctx.measureText(foe[3]).width + 10;
+          const below = { x: foe[0] + 2, y: foe[1] + foe[2] - 2, w, t: foe[3], color: RED };
+          const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + 17 && o.y < q.y + 17);
+          tabs.push(hit(below) ? { ...below, y: foe[1] - 15 } : below);
+        }
+      }
+      ctx.restore();
+      if (snap?.spots && !sp) {
+        // Say why the squares are gone instead of silently dropping them.
+        ctx.font = "600 13px Barlow, system-ui";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(17,19,21,.9)";
+        ctx.fillStyle = INK;
+        const note = "Air map: the best squares are on the ground map";
+        const nx = Math.max(gx, 8) + 4, ny = Math.min(gy1, H) - 12;
+        ctx.strokeText(note, nx, ny);
+        ctx.fillText(note, nx, ny);
+      }
+      if (sp && !compact) {
+        // Credit pinned to the visible bottom-left, wherever the map is panned.
+        ctx.font = "600 13px Barlow, system-ui";
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(17,19,21,.85)";
+        ctx.fillStyle = INK;
+        const credit = `${sp.name} · best spots from ThunderSpots`;
+        // Credit under the grid's bottom-left corner, kept on screen when panned.
+        const cx = Math.max(gx, 8), cy = Math.min(gy1 + 20, H - 10);
+        ctx.strokeText(credit, cx, cy);
+        ctx.fillText(credit, cx, cy);
+      }
+    }
+
+    for (const o of m.objects) {
+      if (o.type === "airfield" && o.sx != null && o.sy != null && o.ex != null && o.ey != null) {
+        const [a, b] = P(o.sx, o.sy);
+        const [cc, d] = P(o.ex, o.ey);
+        ctx.strokeStyle = SIDE_COLORS[sideOf(o)];
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
+      }
+    }
+    const me = m.objects.find((o) => o.icon === "Player");
+    for (const o of m.objects) {
+      if (o.x == null || o.y == null || o.icon === "Player") continue;
+      const [X, Y] = P(o.x, o.y);
+      this.icon(o, X, Y);
+    }
+    // Grid labels go on top of the markers, on the grid's own edge, with a dark
+    // edge so they read over terrain.
+    ctx.font = `700 ${labelPx}px "Barlow Condensed", system-ui`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(17,19,21,.9)";
+    ctx.fillStyle = INK;
+    for (const [t, x, y] of labels) { ctx.strokeText(t, x, y); ctx.fillText(t, x, y); }
+    // Best-spot tabs over the markers, so a tank or a zone never hides them.
+    ctx.font = "700 13px \"Barlow Condensed\", system-ui";
+    for (const tb of tabs) {
+      ctx.fillStyle = tb.color; ctx.fillRect(tb.x, tb.y, tb.w, 17);
+      ctx.fillStyle = tb.color === YELLOW ? "#15130b" : "#160604";
+      ctx.fillText(tb.t, tb.x + 5, tb.y + 13);
+    }
+    ctx.lineWidth = 1;
+    if (me?.x != null && me.y != null) {
+      const [X, Y] = P(me.x, me.y);
+      this.icon(me, X, Y);
+    }
+
+    ctx.restore(); // end of the map clip
+
+    // Range tool.
+    const ms = this.measure;
+    if (ms && me?.x != null && me.y != null && m.map_min && m.map_max) {
+      const [a, b] = P(me.x, me.y);
+      const [cc, d] = P(ms.x, ms.y);
+      const dx = (ms.x - me.x) * (m.map_max[0] - m.map_min[0]);
+      const dy = (ms.y - me.y) * (m.map_max[1] - m.map_min[1]);
+      const dist = Math.hypot(dx, dy);
+      ctx.strokeStyle = YELLOW;
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = YELLOW;
+      ctx.beginPath(); ctx.arc(cc, d, 4, 0, 7); ctx.fill();
+      ctx.font = "700 16px \"Barlow Condensed\", system-ui";
+      const label = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(0)} m`;
+      ctx.fillStyle = YELLOW;
+      ctx.fillRect(cc + 8, d - 18, ctx.measureText(label).width + 12, 22);
+      ctx.fillStyle = "#15130b";
+      ctx.fillText(label, cc + 13, d - 2);
+    }
+  }
+
+  /** Map a pointer event to a normalised map point, or null outside the map. */
+  pointAt(clientX: number, clientY: number) {
+    const { S, ox, oy } = this.view();
+    const r = this.canvas.getBoundingClientRect();
+    const x = (clientX - r.left - ox) / S, y = (clientY - r.top - oy) / S;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+  }
+
+  /** One line for screen readers: where you are and the best squares. */
+  describe(): string {
+    const s = this.snap, m = s?.map;
+    if (!m) return "Map: no battle running.";
+    const sp = s?.spots;
+    const best = sp?.best ? ` Your side's best square ${sp.best.sq}.` : "";
+    const foe = sp?.enemy_best ? ` Enemy side's best square ${sp.enemy_best.sq}.` : "";
+    return `Map${sp ? ` of ${sp.name}` : ""} with your position and the capture zones.${best}${foe}`;
+  }
+}

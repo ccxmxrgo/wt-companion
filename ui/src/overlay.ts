@@ -7,7 +7,7 @@
 // bottom-centre weapons. A widget dragged in layout mode keeps its own place.
 
 import "./fonts.css";
-import { br, esc, gameText, live, mmss, num, tierShort, tierState, type Snapshot } from "./common";
+import { br, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot } from "./common";
 
 const css = `
 body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans-serif; color: #e4e6df; -webkit-font-smoothing: antialiased; --bg: .8; }
@@ -20,13 +20,15 @@ body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans
   position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #f2c230; color: #15130b; text-shadow: none;
   padding: 8px 14px; border-radius: 2px; font: 700 14px/1.2 "Barlow Condensed", sans-serif; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 .fig { font-family: "Barlow Condensed", Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
-.lab { font: 600 10.5px/1.2 Barlow, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #9aa099; }
+.lab { font: 600 12px/1.2 Barlow, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #b4b9b1; }
 .w.tier { background: rgba(34,38,43,var(--bg)); transition: background-color 180ms steps(2); }
 .w.tier[data-state="up"] { background: #f2c230; color: #15130b; text-shadow: none; }
 .w.tier[data-state="full"] { background: #e5533f; color: #160604; text-shadow: none; }
 .w.tier[data-state="down"] { background: #4cc77f; color: #06140c; text-shadow: none; }
+.w.tier[data-state="part"] { outline: 2px solid #f2c230; outline-offset: -2px; }
+.w.tier[data-state="part"] .v { color: #f2c230; }
 .tier .v { font: 700 24px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; text-transform: uppercase; }
-.tier .sub { margin-top: 4px; font: 600 12.5px/1 "Barlow Condensed", sans-serif; letter-spacing: .06em; text-transform: uppercase; opacity: .82; }
+.tier .sub { margin-top: 4px; font: 600 14px/1 "Barlow Condensed", sans-serif; letter-spacing: .05em; text-transform: uppercase; }
 .w.tier.mini { padding: 4px 8px; }
 .tier.mini .v { font-size: 16px; }
 .tier.mini .sub { display: none; }
@@ -37,14 +39,14 @@ body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans
 @keyframes blink { 50% { opacity: .45; } }
 .grid2 { display: grid; grid-template-columns: auto auto; gap: 3px 12px; align-items: baseline; }
 .grid2 .fig { font-size: 18px; line-height: 1; text-align: right; }
-.grid2 .fig small { font-size: 11.5px; color: #9aa099; margin-left: 2px; }
+.grid2 .fig small { font-size: 12px; color: #b4b9b1; margin-left: 2px; }
 .grid2 .wep { color: #f2c230; }
 .grid2 .neg { color: #e5533f; }
 .lineup .hd { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
 .lineup .r { display: grid; grid-template-columns: 3px 32px auto; gap: 7px; align-items: center; padding: 1px 0; font-size: 13px; }
 .lineup .r i { width: 3px; height: 14px; background: #e5533f; }
 .lineup .r .fig { font-size: 15px; text-align: right; }
-.lineup .r.below { color: #9aa099; }
+.lineup .r.below { color: #b4b9b1; }
 .lineup .r.below i { background: #6d3a33; }
 .w.chat { max-width: 460px; white-space: normal; display: grid; gap: 3px; }
 .spots .r { display: flex; gap: 14px; margin-top: 4px; align-items: baseline; }
@@ -64,7 +66,10 @@ const col = document.createElement("div");
 col.className = "col";
 root.append(col);
 
-const ORDER = ["tier", "spots", "alerts", "flight", "fuel", "lineup", "chat"] as const;
+// Alerts first: a new engine or fuel warning outranks a verdict you have already read.
+const ORDER = ["alerts", "tier", "spots", "flight", "fuel", "lineup", "chat"] as const;
+/** Below this the plates let bright sky through the labels. */
+const MIN_OPACITY = 0.6;
 /** The best-spot widget is for planning your first drive, then it goes away. */
 const SPOTS_FOR_S = 90;
 
@@ -148,7 +153,7 @@ function render(s: Snapshot) {
   const edit = s.overlay_edit;
   document.body.classList.toggle("edit", edit);
   document.body.style.zoom = String(o.scale || 1);
-  document.body.style.setProperty("--bg", String(Math.min(1, Math.max(0.3, o.opacity ?? 0.8))));
+  document.body.style.setProperty("--bg", String(Math.min(1, Math.max(MIN_OPACITY, o.opacity ?? 0.8))));
   const right = o.anchor === "right";
   col.classList.toggle("right", right);
   col.style.left = right ? "" : "20px";
@@ -166,8 +171,8 @@ function render(s: Snapshot) {
   let mini = false;
   if (o.show_tier && !testDrive && t.status !== "unknown") {
     const top = t.top_min == null ? "?" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
-    const head = t.status === "too_early" ? `Top ${top}` : tierShort(t);
-    const sub = t.status === "too_early" ? `You ${br(t.my_br)} · ${t.seen} seen · no proof yet` : `You ${br(t.my_br)} · top ${t.status === "uptier" ? `≥ ${br(t.top_min)}` : top} · ${t.seen} seen`;
+    const head = tierShort(t);
+    const sub = t.status === "too_early" ? `You ${br(t.my_br)} · top ${top} · ${t.seen} counted` : `You ${br(t.my_br)} · top ${t.status === "uptier" ? `≥ ${br(t.top_min)}` : top} · ${t.seen} counted`;
     tierHtml = `<div class="v">${esc(head)}</div><div class="sub">${esc(sub)}</div>`;
     const key = `${s.match_id}|${state}|${head}`;
     if (key !== tierKey) { tierKey = key; tierSince = Date.now(); }
@@ -183,9 +188,9 @@ function render(s: Snapshot) {
   const v = (x: string, unit = "", cls = "") => `<span class="fig ${cls}">${x}${unit ? `<small>${unit}</small>` : ""}</span>`;
   const flight = o.show_flight && f
     ? `<div class="grid2">
-        <span class="lab">E-height</span>${v(num(f.energy_height_m), "m")}
-        <span class="lab">E-rate</span>${v(num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "neg" : "")}
-        <span class="lab">Turn</span>${v(num(f.turn_rate_dps, 1) + (f.turn_time_s ? ` · ${num(f.turn_time_s, 0)}s` : ""), "°/s")}
+        <span class="lab">Energy</span>${v(num(f.energy_height_m), "m")}
+        <span class="lab">Energy rate</span>${v(num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "neg" : "")}
+        <span class="lab">Turn</span>${v(num(f.turn_rate_dps, 1), "°/s")}${f.turn_time_s ? `<span class="lab">Full turn</span>${v(num(f.turn_time_s, 0), "s")}` : ""}
         ${f.wep_active ? `<span class="lab">WEP</span>${v(mmss(f.wep_elapsed_s) + (f.wep_limit_s ? ` / ${mmss(f.wep_limit_s)}` : ""), "", "wep")}` : ""}
       </div>`
     : "";
@@ -195,10 +200,10 @@ function render(s: Snapshot) {
   const mine = t.my_br;
   const enemies = s.lineup.enemy.slice().sort((a, b) => (b.br ?? -1) - (a.br ?? -1)).slice(0, 8);
   const lineup = o.show_lineup && !testDrive && enemies.length
-    ? `<div class="hd"><span class="lab">Enemy</span><span class="lab">${s.lineup.enemy.length} seen</span></div>${enemies.map((e) => `<div class="r ${mine != null && e.br != null && e.br < mine - 0.05 ? "below" : ""}"><i></i><span class="fig">${br(e.br)}</span><span>${esc(e.vehicle)}</span></div>`).join("")}`
+    ? `<div class="hd"><span class="lab">Enemy</span><span class="lab">${s.lineup.enemy.length} seen</span></div>${enemies.map((e) => `<div class="r ${mine != null && e.br != null && e.br < mine - 0.05 ? "below" : ""}"><i></i><span class="fig">${br(e.br)}</span><span>${vname(e.vehicle)}</span></div>`).join("")}`
     : "";
   const chat = o.show_chat
-    ? s.chat.filter((c) => c.translated).slice(-3).map((c) => `<div class="l"><span class="s">${esc(c.sender)}</span> ${gameText(c.translated)}</div>`).join("")
+    ? s.chat.filter((c) => c.translated).slice(-3).map((c) => `<div class="l"><span class="s">${vname(c.sender)}</span> ${gameText(c.translated)}</div>`).join("")
     : "";
 
   const sp = s.spots;
@@ -208,9 +213,9 @@ function render(s: Snapshot) {
         sp.enemy_best ? `<span><span class="fig foe">${esc(sp.enemy_best.sq)}</span><span class="lab">enemy best</span></span>` : ""}</div>`
     : "";
 
+  widget("alerts", alerts, edit && o.show_alerts);
   widget("tier", tierHtml, edit && o.show_tier, state, mini ? "mini" : "");
   widget("spots", spots, edit && o.show_spots);
-  widget("alerts", alerts, edit && o.show_alerts);
   widget("flight", flight, edit && o.show_flight);
   widget("fuel", fuel, edit && o.show_fuel);
   widget("lineup", lineup, edit && o.show_lineup);

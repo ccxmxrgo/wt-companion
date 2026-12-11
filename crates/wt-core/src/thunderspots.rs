@@ -112,6 +112,12 @@ pub struct SpotsView {
     /// The enemy side's best spot: where the stats say they like to be.
     pub enemy_best: Option<SpotView>,
     pub replays: Option<u32>,
+    /// The game grid the squares are named in (world metres): its origin and
+    /// cell size. A plane in a ground battle gets a bigger air map with another
+    /// grid, where "C2" is somewhere else, so the UI only marks squares on a
+    /// map with this grid.
+    pub grid_zero: [f64; 2],
+    pub grid_step: f64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -271,6 +277,8 @@ pub fn view(m: &IndexMap, d: &Detail, facts: &MapFacts) -> SpotsView {
         best: side.and_then(spot),
         enemy_best: enemy.and_then(spot),
         replays: m.replays,
+        grid_zero: facts.frame.zero,
+        grid_step: facts.frame.step,
     }
 }
 

@@ -111,6 +111,24 @@ Done on Windows since then (2026-12-11):
   battles with the vehicle you spawn, and `my_br` uses the highest of them
   (`tier.my_br_note`).
 
+- Vehicle domains come from the class, not `unitMoveType` (`brdb::Domain::from_class`):
+  the old generator fell back to Air when the move type was missing and matched
+  "destroyer" as a ship, so 307 heavy tanks, SPAA, light tanks and tank destroyers
+  never counted toward the ground verdict. `from_file` re-derives the domain on load, so
+  an older downloaded `vehicles.json` is corrected too. `LineupEntry.counted` tells the
+  UI which rows the verdict used (other domain or unknown BR = "not counted").
+- UI pass (2026-12-11): graded uptier (+0.1..+0.4 outlined, +0.5 filled, full red),
+  alert strip under the verdict, battle-mode order classes, 12px text floor, overlay
+  opacity ≥ 0.6, settings folds. All in DESIGN.md.
+
+- Map grid: `/map_info.json` `grid_size` (metres from `grid_zero`) is the battle grid; the
+  map image (`map_min..map_max`) is usually much bigger (Cargo Port: 4096 m image, 1800 m
+  grid = A–G, 1–7). Everything grid-related stops there (`gridOf` in `ui/src/tacmap.ts`).
+  A plane in a ground battle switches the game to the air map with another grid, so
+  ThunderSpots squares carry their grid (`SpotsView.grid_zero/grid_step`) and are only
+  drawn on a map with that grid. Raw captures now fetch `/map.img` themselves, so
+  replays show the terrain (older captures have none).
+
 Still unverified against the real game:
 - Air battles (only ground battles have been captured so far): `/state` key names for
   jets and multi-engine aircraft, airfield markers, the fuel/time-to-base logic.

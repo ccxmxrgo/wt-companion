@@ -76,6 +76,13 @@ impl RawCapture {
         }
     }
 
+    /// True while a capture is open that has no map image yet. The image is
+    /// otherwise only fetched when a page asks for it, so the engine fetches
+    /// it once itself and replays show the terrain.
+    pub fn wants_map_image(&self) -> bool {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|s| !s.map_saved)
+    }
+
     /// Folder of the capture in progress, if any.
     pub fn active_dir(&self) -> Option<PathBuf> {
         self.session.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|s| s.dir.clone())

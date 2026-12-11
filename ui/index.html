@@ -10,6 +10,7 @@
   <body>
     <header class="top">
       <div class="brand">
+        <a class="skip" href="#app">Skip to content</a>
         <svg viewBox="0 0 28 28" aria-hidden="true">
           <rect width="28" height="28" rx="2" fill="#f2c230" />
           <circle cx="4.5" cy="4.5" r="1.4" fill="#15130b" /><circle cx="23.5" cy="4.5" r="1.4" fill="#15130b" />
@@ -18,7 +19,7 @@
           <rect x="8" y="12.7" width="9" height="2.6" fill="#15130b" />
           <rect x="8" y="16.9" width="6" height="2.6" fill="#15130b" />
         </svg>
-        <b>WT COMPANION</b>
+        <h1>WT COMPANION</h1>
       </div>
       <nav class="tabs" id="tabs" aria-label="Sections">
         <button data-tab="live" class="active">Live</button>
@@ -27,16 +28,16 @@
         <button data-tab="perf">Test flights</button>
         <button data-tab="settings">Settings</button>
       </nav>
-      <div class="status" aria-live="polite">
-        <span id="conn" class="sq"></span><span id="connText" class="txt">Connecting</span><span id="rec"></span>
+      <div class="status">
+        <span id="conn" class="sq"></span><span class="txt"><span id="connText" aria-live="polite">Connecting…</span><span id="connTime"></span></span><span id="rec"></span>
       </div>
       <div class="pops">
-        <a href="/overlay" target="_blank">Overlay <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
-        <a href="/map" target="_blank">Map <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
-        <a href="/gauges" target="_blank">Gauges <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+        <a href="/overlay" target="_blank">Overlay <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+        <a href="/map" target="_blank">Map <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+        <a href="/gauges" target="_blank">Gauges <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
       </div>
     </header>
-    <main id="app"></main>
+    <main id="app" tabindex="-1"></main>
     <script type="module" src="/src/dashboard.ts"></script>
   </body>
 </html>
