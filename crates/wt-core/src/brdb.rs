@@ -106,8 +106,10 @@ impl Vehicle {
     pub fn br(&self, mode: GameMode) -> f32 {
         self.br[mode.idx()]
     }
-    pub fn display_name(&self) -> &str {
-        self.names.first().map(String::as_str).unwrap_or(&self.id)
+    /// The name to show: the localised name without WT's icon glyphs
+    /// ("▃Bf 109 F-4" for the captured US copy reads "Bf 109 F-4").
+    pub fn display_name(&self) -> String {
+        clean_name(self.names.first().map(String::as_str).unwrap_or(&self.id), false)
     }
 }
 
@@ -134,6 +136,11 @@ const MAX_NAME_SPREAD: f32 = 1.0;
 /// Normalise a display name so that kill-feed text matches the localisation file:
 /// lower-case, drop WT's private-use icon glyphs, unify spaces.
 pub fn normalize_name(s: &str) -> String {
+    clean_name(s, true)
+}
+
+/// Drop WT's private-use icon glyphs and unify spaces; lower-case when `lower`.
+fn clean_name(s: &str, lower: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_space = true;
     for ch in s.chars() {
@@ -148,7 +155,11 @@ pub fn normalize_name(s: &str) -> String {
             }
             last_space = true;
         } else {
-            out.extend(c.to_lowercase());
+            if lower {
+                out.extend(c.to_lowercase());
+            } else {
+                out.push(c);
+            }
             last_space = false;
         }
     }
@@ -403,6 +414,7 @@ mod tests {
     fn normalizes_glyphs() {
         assert_eq!(normalize_name("▄Tiger II (H)\u{a0}"), "tiger ii (h)");
         assert_eq!(normalize_name("  Pz.IV   H "), "pz.iv h");
+        assert_eq!(clean_name("▃Bf 109 F-4", false), "Bf 109 F-4");
     }
 
     #[test]

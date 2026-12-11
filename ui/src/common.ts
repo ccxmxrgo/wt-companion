@@ -103,6 +103,8 @@ export interface Band { alt_m: number; max_tas_kmh: number | null; best_climb_ms
 export interface Perf {
   bands: Record<string, Band>; top_speed_kmh: number | null; top_speed_alt_m: number | null;
   best_turn_time_s: number | null; wep_longest_s: number | null; time_to_alt_s: Record<string, number>;
+  /** Where the game itself said "Water/Oil overheated" in this aircraft (lowest seen). */
+  water_overheat_c?: number | null; oil_overheat_c?: number | null;
 }
 
 export interface Snapshot {

@@ -189,7 +189,7 @@ function buildLive() {
     </div>
     <div class="stack">
       <section class="plate o3"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div id="lv-battle"></div></section>
-      <section class="plate spots" id="lv-spots" hidden>
+      <section class="plate spots o4" id="lv-spots" hidden>
         <div id="lv-spots-top"></div>
         <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
         <div id="lv-spots-credit"></div>
@@ -303,15 +303,15 @@ function renderVerdict(s: Snapshot, v: LiveView) {
   const brTitle = t.my_br_note ? `From ${t.my_br_note}: the matchmaker uses your lineup's highest BR` : "Your highest BR spawned this battle";
   const say = document.getElementById("lv-say")!;
   if (say.textContent !== head) say.textContent = head;
-  patch("lv-verdict", `
-    <div class="v" aria-hidden="true">${esc(head)}</div>
-    <p class="proof">${proof}</p>
+  patch("lv-verdict", `<div class="vin">
+    <div class="vhead"><div class="v" aria-hidden="true">${esc(head)}</div>
+    <p class="proof">${proof}</p></div>
     <div class="block">
       <div class="vcell"><span class="lab">Your vehicle</span><span class="fig">${shows && v.vehicle ? vname(v.vehicle) : "—"}</span></div>
       <div title="${esc(brTitle)}"><span class="lab">Your BR</span><span class="fig">${shows ? br(t.my_br) : "—"} <small>${esc((MODE_SHORT[s.mode] ?? s.mode) + src)}</small></span></div>
       <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
       <div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Counted</span><span class="fig">${shows ? t.seen : "—"}</span></div>
-    </div>`);
+    </div></div>`);
 }
 
 /** Alerts get their own strip under the verdict: in a battle they are the second
@@ -453,7 +453,7 @@ function renderSide(s: Snapshot, v: LiveView) {
   const totals = !s.in_battle && t.battles
     ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D (K/D ${kd})${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
     : "";
-  patch("lv-battle", `<div class="figs big">
+  patch("lv-battle", `<div class="figs big three">
       ${cell("Kills", has ? String(v.kills) : "—")}
       ${cell("Deaths", has ? String(v.deaths) : "—")}
       ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
@@ -477,10 +477,8 @@ function renderSide(s: Snapshot, v: LiveView) {
     <br>${lights} · BR data ${esc(s.db_generated || "bundled")}, ${s.db_vehicles} vehicles`);
 }
 
-/** ThunderSpots: the map, your side's best square and the enemy side's. */
-/** Planning data matters before the first contact: for the first two minutes
- *  the map sits above the kill feed, then below it. */
-const SPOTS_EARLY_S = 120;
+/** The live map, plus ThunderSpots' best squares for both sides when it knows
+ *  the map. It sits right under "This battle" for the whole battle. */
 
 let spotMap: TacMap | null = null;
 function renderSpots(s: Snapshot, v: LiveView) {
@@ -490,9 +488,6 @@ function renderSpots(s: Snapshot, v: LiveView) {
   // on every map; ThunderSpots adds the best squares when it knows the map.
   const showMap = v.kind === "battle" && !!s.map;
   el.hidden = !sp && !showMap;
-  const early = v.kind === "battle" && s.battle_time_s < SPOTS_EARLY_S;
-  el.classList.toggle("o4", early);
-  el.classList.toggle("o7", !early);
   const link = document.getElementById("lv-spotmap-link")!;
   link.hidden = !showMap;
   if (showMap) {
@@ -789,11 +784,17 @@ async function showMatch(id: number) {
 // ------------------------------------------------------------------ perf
 function perfTable(p: Perf) {
   const bands = Object.values(p.bands).sort((a, b) => a.alt_m - b.alt_m);
+  const heat = (p.water_overheat_c != null ? cell("Water overheats at", num(p.water_overheat_c), "°C") : "")
+    + (p.oil_overheat_c != null ? cell("Oil overheats at", num(p.oil_overheat_c), "°C") : "");
+  // Learned in a battle only: no test flight yet, so just the limits.
+  if (!bands.length) return `<div class="figs">${heat}</div>
+    <p class="empty">No test flight in this aircraft yet. The overheat limits come from the game's own warnings in battle.</p>`;
   return `<div class="figs" style="margin-bottom:18px">
     ${cell(`Top speed · ${num(p.top_speed_alt_m)} m`, num(p.top_speed_kmh), "km/h")}
     ${cell("Best turn", num(p.best_turn_time_s, 1), "s")}
     ${cell("Longest WEP", p.wep_longest_s != null ? mmss(p.wep_longest_s) : "—")}
     ${Object.entries(p.time_to_alt_s).slice(0, 6).map(([a, t]) => cell(`To ${(+a / 1000).toFixed(0)} km`, mmss(t))).join("")}
+    ${heat}
   </div>
   <table><thead><tr><th>Altitude band</th><th class="num">Max TAS (km/h)</th><th class="num">Sustained climb (m/s)</th></tr></thead>
   <tbody>${bands.map((b) => `<tr><td class="fig">${b.alt_m.toFixed(0)}–${(b.alt_m + 500).toFixed(0)} m</td><td class="fig num">${num(b.max_tas_kmh)}</td><td class="fig num">${num(b.best_climb_ms, 1)}</td></tr>`).join("")}</tbody></table>`;

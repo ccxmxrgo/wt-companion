@@ -184,7 +184,8 @@ main { max-width: 1680px; margin: 0 auto; padding: 24px 32px 48px; }
 }
 
 .verdict {
-  padding: 20px 26px 22px;
+  container-type: inline-size;
+  padding: 14px 22px 16px;
   background: var(--plate-2); color: var(--ink);
   transition: background-color 180ms steps(2), color 180ms steps(2);
 }
@@ -194,7 +195,7 @@ main { max-width: 1680px; margin: 0 auto; padding: 24px 32px 48px; }
 /* Graded alarm: a partial uptier up to +0.4 is framed, not filled. */
 .verdict[data-state="part"] { outline: 3px solid var(--yellow); outline-offset: -3px; }
 .verdict[data-state="part"] .v { color: var(--yellow); }
-.verdict[data-state="part"] .block { border-top-color: var(--rule); }
+.verdict[data-state="part"] .block { border-color: var(--rule); }
 .verdict[data-state="part"] .block .lab { color: var(--ink-3); }
 /* A finished battle: the verdict keeps its colour as text on the plain plate,
    a record rather than an alarm. */
@@ -202,26 +203,34 @@ main { max-width: 1680px; margin: 0 auto; padding: 24px 32px 48px; }
 .verdict.ended[data-state="up"] .v, .verdict.ended[data-state="part"] .v { color: var(--yellow); }
 .verdict.ended[data-state="full"] .v { color: var(--red); }
 .verdict.ended[data-state="down"] .v { color: var(--green); }
-.verdict.ended .block { border-top-color: var(--rule); }
+.verdict.ended .block { border-color: var(--rule); }
 .verdict.ended .block .lab { color: var(--ink-3); }
-/* Sized for a second monitor beside the game: one glance, not a billboard. */
-.verdict .v { font: 700 60px/0.92 var(--fig); letter-spacing: 0; text-transform: uppercase; }
-.verdict .proof { margin: 10px 0 0; font: 500 16px/1.4 var(--ui); max-width: 70ch; }
+/* Sized for a second monitor beside the game: one glance, not a billboard.
+   Wide: the verdict and its proof on the left, the four figures on the right,
+   one band. Narrow: the figures drop under the verdict. */
+.verdict .v { font: 700 44px/0.92 var(--fig); letter-spacing: 0; text-transform: uppercase; }
+.verdict .proof { margin: 6px 0 0; font: 500 14px/1.35 var(--ui); max-width: 70ch; }
 .verdict .block {
-  display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 0 24px;
-  margin-top: 16px; padding-top: 12px; border-top: 2px solid currentColor;
+  display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 0 20px;
+  margin-top: 12px; padding-top: 10px; border: 0 solid currentColor; border-top-width: 2px;
+}
+@container (min-width: 760px) {
+  .verdict .vin { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 0 24px; align-items: center; }
+  .verdict .block { margin-top: 0; padding: 2px 0 2px 22px; border-top-width: 0; border-left-width: 2px; }
 }
 .verdict .block .lab { color: inherit; }
-.verdict .block .fig { display: block; margin-top: 4px; font-size: 30px; line-height: 1; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.verdict .block .fig { display: block; margin-top: 4px; font-size: 24px; line-height: 1; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .verdict .block small { font: 600 13px/1 var(--fig); letter-spacing: 0.04em; }
-.verdict .block .vcell .fig { white-space: normal; font-size: 24px; line-height: 1.05; overflow: visible; }
+.verdict .block .vcell .fig { white-space: normal; font-size: 20px; line-height: 1.05; overflow: visible; }
 .verdict[data-state="wait"] .block .lab { color: var(--ink-3); }
-.verdict[data-state="wait"] .block { border-top-color: var(--rule); }
+.verdict[data-state="wait"] .block { border-color: var(--rule); }
 
 .figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 18px 20px; }
 .figs .fig { display: block; margin-top: 5px; font-size: 30px; line-height: 1; }
 .figs .fig small { font-size: 14px; color: var(--ink-3); margin-left: 2px; letter-spacing: 0.04em; }
 .figs.big .fig { font-size: 44px; }
+/* This battle: kills, deaths and time always share one row, so the map below stays high. */
+.figs.three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 12px; }
 .figs.sm { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 14px 18px; }
 .figs.sm .fig { font-size: 22px; }
 
@@ -422,8 +431,8 @@ input[type="checkbox"] { width: 20px; height: 20px; padding: 0; accent-color: va
   nav.tabs button { font-size: 14px; }
   .verdict .block .vcell { grid-column: 1 / -1; }
   main { padding: 16px; }
-  .verdict .v { font-size: 44px; }
-  .verdict .block { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
+  .verdict .v { font-size: 36px; }
+  .verdict .block { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }

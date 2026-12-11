@@ -663,7 +663,7 @@ impl Runner {
         let (name, br) = {
             let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
             match db.by_id(&raw) {
-                Some(v) => (v.display_name().to_string(), Some(v.br(cfg.mode))),
+                Some(v) => (v.display_name(), Some(v.br(cfg.mode))),
                 None => (raw.rsplit('/').next().unwrap_or(&raw).to_string(), None),
             }
         };
@@ -716,7 +716,7 @@ impl Runner {
             .iter()
             .filter_map(|id| db.by_id(id))
             .filter(|v| domain.is_none_or(|d| v.domain == d))
-            .map(|v| (v.br(cfg.mode), v.display_name().to_string()))
+            .map(|v| (v.br(cfg.mode), v.display_name()))
             .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     }
 
@@ -724,7 +724,7 @@ impl Runner {
         let raw = self.ind.vehicle_type()?;
         let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
         Some(match db.by_id(raw) {
-            Some(v) => VehicleView { id: v.id.clone(), name: v.display_name().into(), br: Some(v.br(cfg.mode)) },
+            Some(v) => VehicleView { id: v.id.clone(), name: v.display_name(), br: Some(v.br(cfg.mode)) },
             None => VehicleView { id: raw.into(), name: raw.rsplit('/').next().unwrap_or(raw).into(), br: None },
         })
     }
@@ -794,6 +794,11 @@ impl Runner {
         let me = me_key(cfg);
         for d in damage {
             if !self.battle.seen_msgs.insert(d.id) || killfeed::is_untranslated(&d.msg) {
+                continue;
+            }
+            if let Some(o) = killfeed::overheat(&d.msg) {
+                // Not a kill: it becomes the engine alert's limit instead.
+                self.learn_overheat(o);
                 continue;
             }
             let ev = killfeed::parse(&d.msg);
@@ -907,24 +912,66 @@ impl Runner {
         }
     }
 
+    fn vehicle_id(&self) -> Option<String> {
+        self.ind.vehicle_type().map(|v| v.rsplit('/').next().unwrap_or(v).to_lowercase())
+    }
+
+    fn load_perf(&self, vid: &str) -> Perf {
+        self.e
+            .recorder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .load_perf(vid)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+
     fn limits(&self, cfg: &Config) -> VehicleLimits {
-        let id = self.ind.vehicle_type().map(|v| v.rsplit('/').next().unwrap_or(v).to_lowercase());
+        let id = self.vehicle_id();
         let pv = id.as_ref().and_then(|i| cfg.alerts.per_vehicle.get(i));
-        // Fall back to the WEP duration measured in test flights.
-        let measured = id.as_ref().and_then(|i| {
-            self.e
-                .recorder
-                .lock()
-                .unwrap()
-                .load_perf(i)
-                .ok()
-                .flatten()
-                .and_then(|p| p.get("wep_longest_s").and_then(|x| x.as_f64()))
-        });
+        // Measured in this aircraft: the longest WEP from test flights and the
+        // temperatures at which the game said it overheated.
+        let perf = id.as_deref().map(|i| self.load_perf(i)).unwrap_or_default();
         VehicleLimits {
-            water_warn_c: pv.and_then(|p| p.water_temp_warn_c).unwrap_or(cfg.alerts.water_temp_warn_c),
-            oil_warn_c: pv.and_then(|p| p.oil_temp_warn_c).unwrap_or(cfg.alerts.oil_temp_warn_c),
-            wep_limit_s: pv.and_then(|p| p.wep_limit_s).or(measured),
+            water_warn_c: pv
+                .and_then(|p| p.water_temp_warn_c)
+                .or(perf.water_overheat_c)
+                .unwrap_or(cfg.alerts.water_temp_warn_c),
+            oil_warn_c: pv.and_then(|p| p.oil_temp_warn_c).or(perf.oil_overheat_c).unwrap_or(cfg.alerts.oil_temp_warn_c),
+            wep_limit_s: pv.and_then(|p| p.wep_limit_s).or(perf.wep_longest_s),
+        }
+    }
+
+    /// The game said this engine overheated: remember the temperature as this
+    /// aircraft's limit (lowest seen), so the alert fires there from now on.
+    fn learn_overheat(&mut self, o: killfeed::Overheat) {
+        if !self.is_air() {
+            return;
+        }
+        let temp = match o {
+            killfeed::Overheat::Water => self.state.water_temp_c(),
+            killfeed::Overheat::Oil => self.state.oil_temp_c(),
+        };
+        let (Some(vid), Some(temp)) = (self.vehicle_id(), temp) else { return };
+        // A warning in a cold engine would be a stale line, not a limit.
+        if temp < 60.0 {
+            return;
+        }
+        let mut perf = self.load_perf(&vid);
+        let slot = match o {
+            killfeed::Overheat::Water => &mut perf.water_overheat_c,
+            killfeed::Overheat::Oil => &mut perf.oil_overheat_c,
+        };
+        if slot.is_some_and(|s| s <= temp) {
+            return;
+        }
+        *slot = Some(temp.round());
+        let name = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner).by_id(&vid).map(|v| v.display_name());
+        if let Ok(v) = serde_json::to_value(&perf) {
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = rec.save_perf(&vid, name.as_deref().unwrap_or(&vid), &v);
         }
     }
 
@@ -1043,7 +1090,7 @@ impl Runner {
                 .read()
                 .unwrap()
                 .by_id(&vid)
-                .map(|v| v.display_name().to_string())
+                .map(|v| v.display_name())
                 .unwrap_or_else(|| vid.clone());
             self.test = Some((vid, name, TestFlight::default()));
         }

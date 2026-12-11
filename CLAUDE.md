@@ -152,9 +152,19 @@ Done on Windows since then (2026-12-11):
 - Engine temperatures and throttle read the highest of every engine (`per_engine_max`), so a
   twin's overheating engine 2 alerts; jets report no coolant.
 
+- First real air battle captured (2026-12-11, Bf 109 F-4, 7 min): `/state` keys match the
+  parser (`throttle 1, %`, `water temp 1, C`, `Mfuel, kg`…), friendly/enemy `airfield` markers
+  and `respawn_base_fighter/bomber` exist, time-to-base works. Found and fixed: the cockpit
+  heading is `compass1` (turn time was always empty); a shot-down plane dumps ~10 kg fuel per
+  0.2 s and respawns full (burn rate now capped at one tank a minute and reset on a refill);
+  `/indicators` `type` is `bf-109f-4_usa` and names carry icon glyphs (`▃Bf 109 F-4`,
+  stripped by `Vehicle::display_name`). The game's own "Water overheated" / "Oil overheated"
+  lines (98 °C / 88 °C in the 109, far below our 110 / 95 defaults) are taken out of the kill
+  feed and stored per aircraft as `Perf.water_overheat_c` / `oil_overheat_c` (lowest seen),
+  which then set that aircraft's alert limits.
+
 Still unverified against the real game:
-- Air battles (only ground battles have been captured so far): `/state` key names for
-  jets and multi-engine aircraft, airfield markers, the fuel/time-to-base logic.
+- Jets and multi-engine aircraft in battle; the fuel RTB alert firing for real.
 - Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
 - Wooting SDK on a real keyboard (names and signatures match the SDK header).
 

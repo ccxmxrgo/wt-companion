@@ -29,7 +29,7 @@ colors:
 typography:
   display:
     fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
-    fontSize: "60px"
+    fontSize: "44px"
     fontWeight: 700
     lineHeight: 0.92
     letterSpacing: "0em"
@@ -248,12 +248,12 @@ A neutral gunmetal scale carrying four job colours, each used at full saturation
 **Character:** A narrow, industrial grotesque for every figure and heading, like stencilled plate lettering, paired with its wider sibling for readable running text. Both are SIL OFL and served from the app, so they render the same offline.
 
 ### Hierarchy
-- **Display** (700, 60px, 0.92, uppercase; 44px at 900px and below): The verdict headline only ("UPTIER +1.0", "IN HANGAR"). Sized for a 1080p second monitor beside the game: one glance, not a billboard.
-- **Headline** (700, 30px, 1, tabular): Figures in the verdict's data block (your BR, match top, counted); the vehicle-name cell drops to 24px/1.05 and wraps.
+- **Display** (700, 44px, 0.92, uppercase; 36px at 900px and below): The verdict headline only ("UPTIER +1.0", "IN HANGAR"). Sized for a 1080p second monitor beside the game: one glance, not a billboard.
+- **Headline** (700, 24px, 1, tabular): Figures in the verdict's data block (your BR, match top, counted); the vehicle-name cell drops to 20px/1.05 and wraps.
 - **Figure** (600, 30px, 1, tabular; 44px in the large variant; 18px in table cells): Every live number. Units sit after it in a 14px small set in Stencil Grey.
 - **Title** (600, 19px, 1.1, 0.05em, uppercase, Barlow Condensed): Plate headings ("Players", "Kill feed"), with an optional count beside it in Stencil Grey.
 - **Tab** (600, 17px, 1, 0.06em, uppercase, Barlow Condensed): Header tabs; 14px in the segmented filter; 15px for the header status text.
-- **Proof** (500, 16px, 1.4, max 70ch): The one sentence under the verdict that says what proved it.
+- **Proof** (500, 14px, 1.35, max 70ch): The one sentence under the verdict that says what proved it.
 - **Body** (400, 15px, 1.45): Running text, notices, feed items (14px), hints (13px).
 - **Label** (600, 12px, 0.12em, uppercase, Barlow): Data labels and table column heads only, in Stencil Grey. 12px is the floor for any text in the app, overlay and canvases included.
 
@@ -266,14 +266,14 @@ A neutral gunmetal scale carrying four job colours, each used at full saturation
 
 A single centred field (max 1680px; padding 24px 32px 48px) under a sticky 60px header. Plates are separated by 24px of ground and nothing else. Spacing runs on 8 / 12 / 16 / 24 / 32px; plate padding is 22px 24px, plate heads sit 16px above their content.
 
-The Live view is a two-column grid: the left two thirds (`2fr`) stacks the verdict plate, the alert strip and the timing tower; the right third (`minmax(340px, 1fr)`) stacks This battle, Kill feed, Map, Flight or Vehicle figures and Chat. Devices show only in the hangar.
+The Live view is a two-column grid: the left two thirds (`2fr`) stacks the verdict plate, the alert strip and the timing tower; the right third (`minmax(340px, 1fr)`) stacks This battle, Map, Kill feed, Flight or Vehicle figures and Chat. Devices show only in the hangar.
 
-**Battle order.** Every Live region carries an order class (`o1`–`o10`) so a one-column layout reads in priority order, not source order: verdict, alerts, This battle, best spots (first 120 s only, then they drop below the feed), players, kill feed, map, flight or vehicle, chat, devices. At 1100px and below `.stack` becomes `display: contents` so the two columns interleave by those orders. Figures sit in an auto-fill grid of 118px minimum cells. Stats use three equal columns (or two), match detail a 1:2 split, settings a 260px label column beside its field, capped at 980px.
+**Battle order.** Every Live region carries an order class (`o1`–`o10`) so a one-column layout reads in priority order, not source order: verdict, alerts, This battle, map (for the whole battle), players, kill feed, flight or vehicle, chat, devices. At 1100px and below `.stack` becomes `display: contents` so the two columns interleave by those orders. Figures sit in an auto-fill grid of 118px minimum cells; This battle's three (kills, deaths, time) always share one row so the map stays high. Stats use three equal columns (or two), match detail a 1:2 split, settings a 260px label column beside its field, capped at 980px.
 
 Responsive rules, from the shipped breakpoints:
 - **1100px and below:** Live and stats columns collapse to one.
 - **1240px and below:** the header wraps into a brand + status row and a full-width tab row (pinned-row offset 97px), so a half-screen window never overflows sideways.
-- **900px and below:** the header wraps into a 48px brand + status row with the tabs on their own scrollable 48px row below a rule; pop-out links hide; the verdict drops to 44px and its data block becomes two columns with the vehicle cell spanning both; main padding becomes 16px; match detail stacks; the pinned-row offset grows to 97px.
+- **900px and below:** the header wraps into a 48px brand + status row with the tabs on their own scrollable 48px row below a rule; pop-out links hide; the verdict drops to 44px and its data block becomes three columns with the vehicle cell spanning the row; main padding becomes 16px; match detail stacks; the pinned-row offset grows to 97px.
 - **760px and below:** settings labels stack above their fields.
 - **700px and below:** the tower drops the Player and K/D columns, the wordmark hides (mark only), plates pad 18px 16px and table cells 10px 8px.
 
@@ -308,7 +308,7 @@ Tactile and few: one pair plus a danger variant.
 - **Background:** Plate; the verdict uses its state colour or Raised Plate while waiting.
 - **Shadow Strategy:** none (see Elevation & Depth).
 - **Border:** none; inner content divided by 1px rules.
-- **Internal Padding:** 22px 24px (verdict 20px 26px 22px).
+- **Internal Padding:** 22px 24px (verdict 14px 22px 16px).
 
 ### Inputs / Fields
 - **Style:** Gunmetal Ground fill, 1px Rule border, 2px corners, 38px tall, max 520px. Checkboxes are 20px with a yellow accent.
@@ -321,7 +321,7 @@ Tactile and few: one pair plus a danger variant.
 - **Segmented filter (All / Your team / Enemy):** 30px options on a Ground track with 3px inset; the selected option is Control Plate with Bone Ink.
 
 ### The Verdict Plate (signature)
-The plate's stencilled headline. Display verdict, then the proof sentence, then a 2px rule in the current ink and a four-cell data block (your vehicle, your BR with mode, match top, counted: the vehicles of your branch whose BR is known; "· from lineup" after the mode when your BR comes from your remembered lineup rather than what you spawned, "· set by you" for the override). The entire plate takes the tier state: neutral Raised Plate while waiting, in a test drive or with nothing to show, a yellow outline for a partial uptier (+0.1 to +0.4), Rescue Yellow from +0.5, Enemy Red for a full uptier, Downtier Green for a downtier or likely top tier. In the hangar it keeps showing the battle that just ended (with "Last battle, ended N minutes ago") until the next one starts, but quieted: the Plate background with a 1px rule outline and only the headline in the state colour, so a finished result never looks like a live alarm. Directly under it in battle sits the alert strip: full-width 22px Condensed uppercase bars (warn yellow, critical red), hidden when empty. It changes state in two hard 90 ms frames.
+The plate's stencilled headline, kept to one band so it never crowds the rest of the view: where the plate is 760px or wider (a container query), the display verdict and the proof sentence sit on the left and the four-cell data block on the right behind a 2px vertical rule in the current ink; narrower, the data block drops under the verdict behind a 2px horizontal rule. The data block holds four cells (your vehicle, your BR with mode, match top, counted: the vehicles of your branch whose BR is known; "· from lineup" after the mode when your BR comes from your remembered lineup rather than what you spawned, "· set by you" for the override). The entire plate takes the tier state: neutral Raised Plate while waiting, in a test drive or with nothing to show, a yellow outline for a partial uptier (+0.1 to +0.4), Rescue Yellow from +0.5, Enemy Red for a full uptier, Downtier Green for a downtier or likely top tier. In the hangar it keeps showing the battle that just ended (with "Last battle, ended N minutes ago") until the next one starts, but quieted: the Plate background with a 1px rule outline and only the headline in the state colour, so a finished result never looks like a live alarm. Directly under it in battle sits the alert strip: full-width 22px Condensed uppercase bars (warn yellow, critical red), hidden when empty. It changes state in two hard 90 ms frames.
 
 ### The Timing Tower (signature)
 Every vehicle the kill feed proves, ranked by BR, as a dense table: position, side tick, vehicle, player, BR, gap to your BR (+0.3, =, −0.7), K, D. Column heads are Labels over a 1px rule; cells are 7px 12px with 1px rules; figures are 18px.

@@ -26,6 +26,13 @@ pub struct Perf {
     pub wep_longest_s: Option<f64>,
     /// Seconds from start (below 300 m) to reach each 1000 m mark.
     pub time_to_alt_s: BTreeMap<i64, f64>,
+    /// Coolant and oil temperature at which the game itself said "Water
+    /// overheated" / "Oil overheated" in this aircraft (lowest seen). Learned in
+    /// any flight, so the alerts match the real engine instead of a default.
+    #[serde(default)]
+    pub water_overheat_c: Option<f64>,
+    #[serde(default)]
+    pub oil_overheat_c: Option<f64>,
 }
 
 fn max_opt(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -57,6 +64,8 @@ impl Perf {
         }
         self.best_turn_time_s = min_opt(self.best_turn_time_s, o.best_turn_time_s);
         self.wep_longest_s = max_opt(self.wep_longest_s, o.wep_longest_s);
+        self.water_overheat_c = min_opt(self.water_overheat_c, o.water_overheat_c);
+        self.oil_overheat_c = min_opt(self.oil_overheat_c, o.oil_overheat_c);
         for (k, v) in &o.time_to_alt_s {
             let e = self.time_to_alt_s.entry(*k).or_insert(*v);
             *e = e.min(*v);

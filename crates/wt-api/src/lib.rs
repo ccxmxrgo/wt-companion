@@ -69,7 +69,9 @@ impl Indicators {
     pub fn army(&self) -> Option<&str> { self.0.str("army") }
     /// Internal vehicle id, e.g. `"p-51d-5"` or `"tankModels/germ_pzkpfw_IV_ausf_H"`.
     pub fn vehicle_type(&self) -> Option<&str> { self.0.str("type") }
-    pub fn compass_deg(&self) -> Option<f64> { self.0.num("compass") }
+    /// Heading. Real aircraft cockpits number their compass ("compass1" on a
+    /// Bf 109 F-4); the mock and older builds say "compass".
+    pub fn compass_deg(&self) -> Option<f64> { self.0.num("compass").or_else(|| self.0.num("compass1")) }
     pub fn speed(&self) -> Option<f64> { self.0.num("speed") }
     pub fn rpm(&self) -> Option<f64> { self.0.num("rpm") }
     pub fn crew_total(&self) -> Option<f64> { self.0.num("crew_total") }

@@ -184,7 +184,17 @@ impl FlightTracker {
         // Fuel burn (kg/min), only while fuel is decreasing.
         if let (Some(f), Some(lf), true) = (i.fuel_kg, self.last_fuel, dt > 0.0) {
             let used = lf - f;
-            if (0.0..50.0).contains(&used) {
+            // Faster than a whole tank a minute is no engine: a burning or broken
+            // aircraft dumping its fuel (seen in a real air battle: 10 kg every
+            // 0.2 s while going down).
+            let cap = i.fuel_max_kg.filter(|m| *m > 0.0).unwrap_or(f64::INFINITY);
+            if used < -2.0 {
+                // Refuelled at the airfield or respawned: the old rate is
+                // another aircraft's.
+                self.burn = Ema::default();
+                i.fuel_burn_kg_min = None;
+                i.fuel_minutes = None;
+            } else if (0.0..=cap * dt / 60.0).contains(&used) {
                 let r = self.burn.push(used / dt * 60.0, dt, 20.0);
                 i.fuel_burn_kg_min = Some(r);
                 i.fuel_minutes = if r > 0.05 { Some(f / r) } else { None };
@@ -293,6 +303,33 @@ mod tests {
         assert!(a.iter().any(|a| a.code == "wep" && a.level == Level::Critical));
         // energy height: 1000 + 100^2 / 19.6 ≈ 1509.9
         assert!((f.info.energy_height_m.unwrap() - 1509.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn real_cockpit_compass_and_fuel_dump() {
+        // A real Bf 109 F-4: heading in "compass1"; shot down, it lost 10 kg of
+        // fuel every 0.2 s, then respawned with a full load.
+        let mut f = FlightTracker::default();
+        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: None };
+        let mut fuel = 80.0;
+        for k in 0..100 {
+            let t = k as f64 * 0.2;
+            fuel -= 0.016; // ~5 kg/min
+            let s = st(json!({"valid":true,"H, m":2000,"TAS, km/h":400,"Mfuel, kg":fuel,"Mfuel0, kg":296}));
+            f.update(t, &s, &ind(json!({"valid":true,"compass1": (t * 12.0) % 360.0})), None, &lim);
+        }
+        assert!((f.info.turn_rate_dps.unwrap() - 12.0).abs() < 0.5);
+        let cruise = f.info.fuel_burn_kg_min.unwrap();
+        assert!((cruise - 4.8).abs() < 0.5, "{cruise}");
+        for k in 100..110 {
+            fuel = (fuel - 10.0_f64).max(0.0);
+            let s = st(json!({"valid":true,"H, m":20,"TAS, km/h":0,"Mfuel, kg":fuel,"Mfuel0, kg":296}));
+            f.update(k as f64 * 0.2, &s, &ind(json!({"valid":true})), None, &lim);
+        }
+        assert!((f.info.fuel_burn_kg_min.unwrap() - cruise).abs() < 0.5, "a fuel dump is not burn");
+        let s = st(json!({"valid":true,"H, m":20,"TAS, km/h":0,"Mfuel, kg":88,"Mfuel0, kg":296}));
+        f.update(22.2, &s, &ind(json!({"valid":true})), None, &lim);
+        assert_eq!(f.info.fuel_burn_kg_min, None, "a refill starts a new rate");
     }
 
     #[test]
