@@ -46,7 +46,7 @@ LICENSE).
 
 1. Download the installer (`WT Companion_x.y.z_x64-setup.exe`) from the
    [Releases](../../releases) page, or from the latest
-   [build artifacts](../../actions). The installer isn't code-signed yet, so Windows
+   [build artifacts](../../actions). The installer isn't code-signed yet (see [Code signing](#code-signing)), so Windows
    SmartScreen may say "Windows protected your PC": click **More info**, then
    **Run anyway**.
 2. In War Thunder, set **Graphics → Mode** to **Borderless** (or Windowed). A
@@ -98,6 +98,14 @@ With **Allow phone / tablet on Wi-Fi** on (the default), open the address shown 
 dashboard's Live tab, e.g. `http://192.168.1.20:8112/map` or `/gauges`. Windows may ask
 you to allow the app through the firewall; allow it on **Private** networks. Phones can
 only *view*: settings can only be changed on the PC.
+
+## Code signing
+
+Windows builds are made only by GitHub Actions from this repository. Free code signing
+provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org) (applied for; until it is issued the installer
+is unsigned). See the [code signing policy](CODE_SIGNING_POLICY.md), which also says what
+data the app sends (nothing, unless you turn on an integration).
 
 ## How the tier detector works
 
