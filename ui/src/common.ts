@@ -14,6 +14,8 @@ export interface FlightInfo {
   throttle_pct: number | null; wep_active: boolean; wep_elapsed_s: number; wep_total_s: number;
   wep_limit_s: number | null;
   water_c: number | null; oil_c: number | null; water_warn_c: number; oil_warn_c: number;
+  /** The most closed radiator, in percent (one per engine). */
+  radiator_pct: number | null;
   fuel_kg: number | null; fuel_max_kg: number | null; fuel_burn_kg_min: number | null;
   fuel_minutes: number | null; base_distance_km: number | null; time_to_base_min: number | null;
   /** Best climb speed here, learned from your own flights in this aircraft. */

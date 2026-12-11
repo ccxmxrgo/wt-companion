@@ -30,6 +30,8 @@ pub struct FlightInfo {
     pub wep_limit_s: Option<f64>,
     pub water_c: Option<f64>,
     pub oil_c: Option<f64>,
+    /// The most closed radiator, in percent (one per engine).
+    pub radiator_pct: Option<f64>,
     pub water_warn_c: f64,
     pub oil_warn_c: f64,
     pub fuel_kg: Option<f64>,
@@ -62,6 +64,8 @@ pub struct Alert {
 const MAX_TURN_DPS: f64 = 150.0;
 /// Samples further apart than this can't give a meaningful turn rate.
 const MAX_TURN_GAP_S: f64 = 2.0;
+/// Below this the radiator counts as shut for the overheat hint.
+const RADIATOR_OPEN_PCT: f64 = 50.0;
 
 #[derive(Debug, Clone, Default)]
 struct Ema {
@@ -86,6 +90,8 @@ pub struct FlightTracker {
     last_heading: Option<f64>,
     last_energy: Option<f64>,
     last_fuel: Option<f64>,
+    /// The radiator is opening right now (on its own, or by your hand).
+    radiator_opening: bool,
     turn: Ema,
     erate: Ema,
     burn: Ema,
@@ -127,6 +133,9 @@ impl FlightTracker {
         i.throttle_pct = st.throttle_pct();
         i.water_c = st.water_temp_c();
         i.oil_c = st.oil_temp_c();
+        let rad = st.radiator_pct();
+        self.radiator_opening = matches!((rad, i.radiator_pct), (Some(r), Some(l)) if r > l + 0.5);
+        i.radiator_pct = rad;
         i.fuel_kg = st.fuel_kg();
         i.fuel_max_kg = st.fuel_max_kg();
         i.water_warn_c = limits.water_warn_c;
@@ -219,18 +228,27 @@ impl FlightTracker {
     pub fn alerts(&self, cfg: &AlertConfig) -> Vec<Alert> {
         let i = &self.info;
         let mut out = Vec::new();
+        // What to do about the heat. On WEP, drop it: with automatic engine
+        // control the game shuts the radiator on WEP (a real Bf 109 F-4 went
+        // 96% → 28% in a second) and opens it again off WEP. Off WEP, open a
+        // radiator that's mostly shut. Nothing to add otherwise.
+        let fix = match i.radiator_pct {
+            _ if i.wep_active => " · ease off WEP".to_string(),
+            Some(r) if r < RADIATOR_OPEN_PCT && !self.radiator_opening => format!(" · open radiator ({r:.0}%)"),
+            _ => String::new(),
+        };
         if let Some(w) = i.water_c {
             if w >= i.water_warn_c {
-                out.push(Alert { level: Level::Critical, code: "water", text: format!("Water {w:.0}°C — overheating") });
+                out.push(Alert { level: Level::Critical, code: "water", text: format!("Water {w:.0}°C — overheating{fix}") });
             } else if w >= i.water_warn_c - 5.0 {
-                out.push(Alert { level: Level::Warn, code: "water", text: format!("Water {w:.0}°C — near limit") });
+                out.push(Alert { level: Level::Warn, code: "water", text: format!("Water {w:.0}°C — near limit{fix}") });
             }
         }
         if let Some(o) = i.oil_c {
             if o >= i.oil_warn_c {
-                out.push(Alert { level: Level::Critical, code: "oil", text: format!("Oil {o:.0}°C — overheating") });
+                out.push(Alert { level: Level::Critical, code: "oil", text: format!("Oil {o:.0}°C — overheating{fix}") });
             } else if o >= i.oil_warn_c - 5.0 {
-                out.push(Alert { level: Level::Warn, code: "oil", text: format!("Oil {o:.0}°C — near limit") });
+                out.push(Alert { level: Level::Warn, code: "oil", text: format!("Oil {o:.0}°C — near limit{fix}") });
             }
         }
         if i.wep_active {
@@ -305,6 +323,38 @@ mod tests {
         assert!(a.iter().any(|a| a.code == "wep" && a.level == Level::Critical));
         // energy height: 1000 + 100^2 / 19.6 ≈ 1509.9
         assert!((f.info.energy_height_m.unwrap() - 1509.9).abs() < 1.0);
+    }
+
+    #[test]
+    fn overheat_says_what_to_do() {
+        let lim = VehicleLimits { water_warn_c: 98.0, oil_warn_c: 88.0, wep_limit_s: None };
+        let text = |state: serde_json::Value| {
+            let mut f = FlightTracker::default();
+            f.update(0.0, &st(state), &ind(json!({"valid":true})), None, &lim);
+            f.alerts(&AlertConfig::default()).into_iter().map(|a| a.text).collect::<Vec<_>>()
+        };
+        // A real Bf 109 F-4 moment: WEP shut the radiator, water 100 °C.
+        let a = text(json!({"valid":true,"throttle 1, %":110,"radiator 1, %":0,"water temp 1, C":100,"oil temp 1, C":80}));
+        assert_eq!(a, ["Water 100°C — overheating · ease off WEP"]);
+        // Off WEP with the radiator shut (manual engine control): open it,
+        // unless it is already opening (auto control right after WEP).
+        let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":0,"water temp 1, C":100,"oil temp 1, C":80}));
+        assert_eq!(a, ["Water 100°C — overheating · open radiator (0%)"]);
+        let mut f = FlightTracker::default();
+        for (k, r) in [0, 30].into_iter().enumerate() {
+            let s = st(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":r,"water temp 1, C":100}));
+            f.update(k as f64 * 0.2, &s, &ind(json!({"valid":true})), None, &lim);
+        }
+        assert_eq!(f.alerts(&AlertConfig::default())[0].text, "Water 100°C — overheating");
+        // Radiator open but on WEP: the WEP is what to drop.
+        let a = text(json!({"valid":true,"throttle 1, %":110,"radiator 1, %":100,"water temp 1, C":100,"oil temp 1, C":85}));
+        assert_eq!(a, ["Water 100°C — overheating · ease off WEP", "Oil 85°C — near limit · ease off WEP"]);
+        // A twin with one radiator shut: that one counts.
+        let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":100,"radiator 2, %":20,"water temp 2, C":95}));
+        assert_eq!(a, ["Water 95°C — near limit · open radiator (20%)"]);
+        // Radiator open, no WEP: nothing to add.
+        let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":100,"water temp 1, C":99}));
+        assert_eq!(a, ["Water 99°C — overheating"]);
     }
 
     #[test]

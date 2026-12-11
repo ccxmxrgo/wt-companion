@@ -34,6 +34,10 @@ impl Flat {
     pub fn per_engine_max(&self, name: &str, unit: &str) -> Option<f64> {
         (1..=8).filter_map(|n| self.num(&format!("{name} {n}, {unit}"))).reduce(f64::max)
     }
+    /// The lowest value of a per-engine key (see [`Self::per_engine_max`]).
+    pub fn per_engine_min(&self, name: &str, unit: &str) -> Option<f64> {
+        (1..=8).filter_map(|n| self.num(&format!("{name} {n}, {unit}"))).reduce(f64::min)
+    }
 }
 
 /// Aircraft/vehicle state from `/state`.
@@ -57,6 +61,8 @@ impl State {
     pub fn water_temp_c(&self) -> Option<f64> { self.0.per_engine_max("water temp", "C") }
     /// The hottest engine's oil.
     pub fn oil_temp_c(&self) -> Option<f64> { self.0.per_engine_max("oil temp", "C") }
+    /// The most closed radiator ("radiator 1, %", one per engine); jets have none.
+    pub fn radiator_pct(&self) -> Option<f64> { self.0.per_engine_min("radiator", "%") }
 }
 
 /// Cockpit / vehicle indicators from `/indicators`.

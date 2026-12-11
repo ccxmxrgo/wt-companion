@@ -237,6 +237,9 @@ struct Battle {
     /// Why there is no ThunderSpots view, once the lookup has given up.
     spots_note: Arc<Mutex<Option<String>>>,
     spots_asked: bool,
+    /// Battle second of the last lookup; a view without your side is asked
+    /// again a little later.
+    spots_asked_at: f64,
 }
 
 pub struct Shared {
@@ -695,8 +698,17 @@ impl Runner {
     /// Once a ground battle shows its capture zones, look the map up on
     /// ThunderSpots in the background (at most once per battle).
     fn ask_thunderspots(&mut self, cfg: &Config) {
-        if !cfg.thunderspots || self.battle.spots_asked || self.battle.kind != SessionKind::Battle {
+        if !cfg.thunderspots || self.battle.kind != SessionKind::Battle {
             return;
+        }
+        let secs = self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+        if self.battle.spots_asked {
+            // Recognised but your side wasn't: try again every 10 s for the first
+            // two minutes (the site data is cached, so it costs nothing).
+            let sideless = self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_some_and(|v| v.side.is_none());
+            if !(sideless && secs < 120.0 && secs - self.battle.spots_asked_at >= 10.0) {
+                return;
+            }
         }
         let ground = self.domain().or_else(|| self.ind.army().and_then(Domain::from_army)) == Some(Domain::Ground);
         if !ground || !self.map_info.valid {
@@ -705,11 +717,16 @@ impl Runner {
         let Some(facts) = MapFacts::read(&self.map_info, &self.map_objs) else { return };
         // One zone this early may be a map still filling in; Conquest shows its
         // single zone the whole battle, so judge it after the first 20 s.
-        let secs = self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
         if facts.zones.len() < 2 && secs < 20.0 {
             return;
         }
+        // Your side comes from your spawn points (or your tank). They blink out
+        // for a moment when the real map loads, 6–8 s in: wait for them, up to 30 s.
+        if facts.friendly_spawns.is_empty() && facts.me.is_none() && secs < 30.0 {
+            return;
+        }
         self.battle.spots_asked = true;
+        self.battle.spots_asked_at = secs;
         let (e, slot, note) = (self.e.clone(), self.battle.spots.clone(), self.battle.spots_note.clone());
         tokio::spawn(async move {
             match e.thunderspots.lookup(&facts).await {

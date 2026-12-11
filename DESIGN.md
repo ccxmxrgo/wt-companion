@@ -344,7 +344,7 @@ A full-width plate under By vehicle: the list of maps you have played on the lef
 When the desktop app has found a newer release, a quiet `plate-3` button "Update X.Y.Z" sits beside the connection status in the header (13px Condensed uppercase). Never yellow or red: an update must not compete with the verdict. Clicking it downloads and installs; the app restarts by itself.
 
 ### Alerts
-Full-width bars in the strip under the verdict, 14px 18px, 700 22px Barlow Condensed uppercase, readable from the game at a glance. Neutral on Control Plate; warn on Rescue Yellow; critical on Enemy Red, blinking in two steps every 0.9 s. The strip is hidden when there is nothing to say; no "No alerts" placeholder.
+Full-width bars in the strip under the verdict, 14px 18px, 700 22px Barlow Condensed uppercase, readable from the game at a glance. Neutral on Control Plate; warn on Rescue Yellow; critical on Enemy Red, blinking in two steps every 0.9 s. The strip is hidden when there is nothing to say; no "No alerts" placeholder. A water or oil alert ends with what to do when there is something: "· ease off WEP" on WEP, else "· open radiator (N%)" when a radiator is under 50 % and not already opening.
 
 ### Feed
 Kill feed and chat as a list of 14px rows divided by 1px rules, max 360px tall with its own scroll. Timestamps in tabular Condensed Stencil Grey; actor names blue or red by side. Your kills read in Bone Ink behind a 7px yellow square; kills on you read red behind a red square. Translated chat sits under the original in Bone Ink, marked by a small yellow "Translated" label.

@@ -101,7 +101,7 @@ Done on Windows since then (2026-12-11):
   frame, `(world − grid_zero) / metres`, y down. `identify` solves `metres` from the
   capture zones and needs every zone within 0.01; `lookup` then checks size and grid
   step against the map's own file. Verified exact on real Flanders, Sinai and Cargo Port
-  battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps). The site only has three-zone Domination (16 maps on 2026-12-11), so a Conquest battle (one zone, judged after 20 s) never matches; `lookup` returns a `Miss` and the Map panel shows `Snapshot.spots_note` instead of staying silent.
+  battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps). The site only has three-zone Domination (16 maps on 2026-12-11), so a Conquest battle (one zone, judged after 20 s) never matches; `lookup` returns a `Miss` and the Map panel shows `Snapshot.spots_note` instead of staying silent. Spawn points blink out for a moment when the real map loads (6–8 s in), so the lookup waits for a friendly spawn or your marker (up to 30 s) and re-asks every 10 s for two minutes while the side is unknown.
   Side = vote of friendly `respawn_base_tank` points. Only `data/maps.json` (daily) and a
   slim copy of `data/<map>.json` per site version are fetched/cached. Links open through
   loopback-only `POST /api/open-url`, which only allows the ThunderSpots site.
@@ -161,7 +161,10 @@ Done on Windows since then (2026-12-11):
   stripped by `Vehicle::display_name`). The game's own "Water overheated" / "Oil overheated"
   lines (98 °C / 88 °C in the 109, far below our 110 / 95 defaults) are taken out of the kill
   feed and stored per aircraft as `Perf.water_overheat_c` / `oil_overheat_c` (lowest seen),
-  which then set that aircraft's alert limits.
+  which then set that aircraft's alert limits. With automatic engine control the game shuts the
+  radiator on WEP (`radiator 1, %` 96 → 28 in a second, `/indicators` `radiator_lever` follows)
+  and reopens it off WEP, so the overheat alert says "ease off WEP" first and "open radiator"
+  only off WEP with a radiator under 50 % that isn't opening.
 
 - Best climb speed (`wt-core/src/climb.rs`): in every air flight, a steady full-power climb
   (throttle ≥ 95 %, IAS within 15 km/h, < 4 °/s turn, 8 s) is timed by energy-height rate and kept
