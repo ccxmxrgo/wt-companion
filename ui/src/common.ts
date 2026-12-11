@@ -101,6 +101,9 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
 export const esc = (s: unknown): string =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+/** Game text with its inline markup (<color=#...>, </color>) removed, then escaped. */
+export const gameText = (s: unknown): string => esc(String(s ?? "").replace(/<\/?[a-z]+(=[^>]*)?>/gi, ""));
+
 export const num = (v: number | null | undefined, d = 0, unit = ""): string =>
   v == null || !isFinite(v) ? "—" : `${v.toFixed(d)}${unit}`;
 
@@ -112,16 +115,28 @@ export const mmss = (s: number): string => {
   return `${m}:${r.toString().padStart(2, "0")}`;
 };
 
-export const tierClass = (t: Tier): string =>
-  ({ full_uptier: "bad", uptier: "warn", likely_top_tier: "good", too_early: "muted", unknown: "muted" }[t.status]);
+export type TierState = "up" | "full" | "down" | "wait";
+
+/** Colour state of the verdict plate: yellow uptier, red full uptier, green downtier, neutral otherwise. */
+export const tierState = (t: Tier): TierState =>
+  ({ full_uptier: "full", uptier: "up", likely_top_tier: "down", too_early: "wait", unknown: "wait" } as const)[t.status];
+
+/** Same colour state, read back from a stored tier label (match history). */
+export const tierStateOfLabel = (label: string | null | undefined): TierState => {
+  const l = (label ?? "").toUpperCase();
+  if (l.includes("FULL")) return "full";
+  if (l.includes("UPTIER")) return "up";
+  if (l.includes("DOWN") || l.includes("TOP TIER")) return "down";
+  return "wait";
+};
 
 export const tierShort = (t: Tier): string => {
   switch (t.status) {
     case "full_uptier": return "FULL UPTIER +1.0";
     case "uptier": return `UPTIER +${t.uptier.toFixed(1)}`;
     case "likely_top_tier": return t.seen_far_below > 0 ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
-    case "too_early": return "TIER: WAIT…";
-    default: return "TIER: —";
+    case "too_early": return "WAITING FOR PROOF";
+    default: return "NO VERDICT YET";
   }
 };
 
@@ -142,9 +157,9 @@ export function sideOf(o: MapObj): Side {
 }
 
 export const SIDE_COLORS: Record<Side, string> = {
-  player: "#ffd23f",
-  friendly: "#4d8dff",
-  squad: "#6bdc3a",
-  enemy: "#ff4d4d",
-  neutral: "#d0d0d0",
+  player: "#f2c230",
+  friendly: "#4a95e6",
+  squad: "#4cc77f",
+  enemy: "#e5533f",
+  neutral: "#d4d6cf",
 };

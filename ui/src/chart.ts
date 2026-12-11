@@ -13,8 +13,8 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   c.scale(dpr, dpr);
   c.clearRect(0, 0, W, H);
   if (xs.length < 2) {
-    c.fillStyle = "#8a96a3";
-    c.font = "13px system-ui";
+    c.fillStyle = "#8b918a";
+    c.font = "500 14px Barlow, system-ui";
     c.fillText("No samples recorded for this match.", 16, 28);
     return;
   }
@@ -24,9 +24,9 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   const px = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (W - pad.l - pad.r);
 
   // grid + x labels (mm:ss)
-  c.strokeStyle = "#1f262e";
-  c.fillStyle = "#8a96a3";
-  c.font = "11px system-ui";
+  c.strokeStyle = "#23272c";
+  c.fillStyle = "#8b918a";
+  c.font = '600 13px "Barlow Condensed", system-ui';
   for (let i = 0; i <= 6; i++) {
     const x = x0 + ((x1 - x0) * i) / 6;
     const X = px(x);
@@ -42,7 +42,7 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
     if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
     const py = (v: number) => H - pad.b - ((v - lo) / (hi - lo)) * (H - pad.t - pad.b);
     c.strokeStyle = s.color;
-    c.lineWidth = 1.6;
+    c.lineWidth = 2;
     c.beginPath();
     let pen = false;
     s.values.forEach((v, i) => {
@@ -83,19 +83,19 @@ export function trackChart(canvas: HTMLCanvasElement, pts: { x: number | null; y
   canvas.height = S * dpr;
   const c = canvas.getContext("2d")!;
   c.scale(dpr, dpr);
-  c.fillStyle = "#0c0f13";
+  c.fillStyle = "#111315";
   c.fillRect(0, 0, S, S);
   if (img && img.complete && img.naturalWidth) c.drawImage(img, 0, 0, S, S);
   const p = pts.filter((q) => q.x != null && q.y != null) as { x: number; y: number }[];
   if (p.length < 2) return;
-  c.strokeStyle = "#ffd23f";
+  c.strokeStyle = "#f2c230";
   c.lineWidth = 2;
   c.beginPath();
   p.forEach((q, i) => (i ? c.lineTo(q.x * S, q.y * S) : c.moveTo(q.x * S, q.y * S)));
   c.stroke();
-  c.fillStyle = "#44c97a";
+  c.fillStyle = "#4cc77f";
   c.beginPath(); c.arc(p[0].x * S, p[0].y * S, 5, 0, 7); c.fill();
-  c.fillStyle = "#ff5a4f";
+  c.fillStyle = "#e5533f";
   const e = p[p.length - 1];
   c.beginPath(); c.arc(e.x * S, e.y * S, 5, 0, 7); c.fill();
 }

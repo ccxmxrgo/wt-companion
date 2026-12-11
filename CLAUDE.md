@@ -103,6 +103,11 @@ NOT yet done:
 
 - Keep feature logic in `wt-core`; server and Tauri stay thin.
 - When adding a `Snapshot` field, update `ui/src/common.ts` to match.
+- UI look is a documented system: `DESIGN.md` (tokens, components, rules) and `PRODUCT.md`
+  (audience, principles). Gunmetal plates, Barlow / Barlow Condensed (self-hosted in
+  `ui/public/fonts`), colour = job (yellow you/uptier, blue friendly, red enemy/critical,
+  green downtier). Extend it, don't invent new colours, shadows or radii. The Live tab
+  patches regions (`patch()` in dashboard.ts) instead of re-rendering every 200 ms tick.
 - Tier logic must stay conservative: never claim an uptier that the kill feed doesn't prove.
 - The user (Carlos, GitHub `ccxmxrgo`) writes in Portuguese or English. Reply in the
   language he uses.

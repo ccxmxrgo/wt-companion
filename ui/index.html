@@ -3,24 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1a1d21" />
     <link rel="icon" href="/favicon.png" />
     <title>WT Companion</title>
   </head>
   <body>
     <header class="top">
-      <h1>WT <span>Companion</span></h1>
-      <span class="row small"><span id="conn" class="dot"></span><span id="connText" class="muted">connecting…</span></span>
-      <nav class="tabs" id="tabs">
+      <div class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true">
+          <rect width="28" height="28" rx="2" fill="#f2c230" />
+          <circle cx="4.5" cy="4.5" r="1.4" fill="#15130b" /><circle cx="23.5" cy="4.5" r="1.4" fill="#15130b" />
+          <circle cx="4.5" cy="23.5" r="1.4" fill="#15130b" /><circle cx="23.5" cy="23.5" r="1.4" fill="#15130b" />
+          <rect x="8" y="8.5" width="12" height="2.6" fill="#15130b" />
+          <rect x="8" y="12.7" width="9" height="2.6" fill="#15130b" />
+          <rect x="8" y="16.9" width="6" height="2.6" fill="#15130b" />
+        </svg>
+        <b>WT COMPANION</b>
+      </div>
+      <nav class="tabs" id="tabs" aria-label="Sections">
         <button data-tab="live" class="active">Live</button>
         <button data-tab="stats">Stats</button>
         <button data-tab="matches">Matches</button>
         <button data-tab="perf">Test flights</button>
         <button data-tab="settings">Settings</button>
       </nav>
-      <span class="grow"></span>
-      <a href="/overlay" target="_blank" class="small">Overlay</a>
-      <a href="/map" target="_blank" class="small">Map</a>
-      <a href="/gauges" target="_blank" class="small">Gauges</a>
+      <div class="status" aria-live="polite">
+        <span id="conn" class="sq"></span><span id="connText" class="txt">Connecting</span><span id="rec"></span>
+      </div>
+      <div class="pops">
+        <a href="/overlay" target="_blank">Overlay <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+        <a href="/map" target="_blank">Map <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+        <a href="/gauges" target="_blank">Gauges <svg class="i" viewBox="0 0 16 16"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9" /></svg></a>
+      </div>
     </header>
     <main id="app"></main>
     <script type="module" src="/src/dashboard.ts"></script>

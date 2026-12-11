@@ -2,16 +2,19 @@
 // just bigger, plus grid labels and a tap-to-measure range tool.
 
 import "./style.css";
-import { SIDE_COLORS, br, esc, live, mmss, num, sideOf, tierShort, type MapObj, type Snapshot } from "./common";
+import { SIDE_COLORS, br, esc, live, mmss, num, sideOf, tierShort, tierState, type MapObj, type Snapshot } from "./common";
 
 const css = `
 body.mapbody { overflow: hidden; height: 100vh; display: flex; flex-direction: column; touch-action: none; }
-#bar { padding: 6px 10px; font-size: 13px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
-       border-bottom: 1px solid var(--line); background: #12161b; }
-#bar b { color: var(--accent); }
-#map { flex: 1; width: 100%; display: block; background: #0c0f13; }
-#hint { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--muted);
-        background: rgba(0,0,0,.5); padding: 3px 10px; border-radius: 99px; pointer-events: none; }
+#bar { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; padding: 10px 14px;
+       background: var(--plate); border-bottom: 1px solid var(--rule); font: 600 17px/1 var(--fig);
+       font-variant-numeric: tabular-nums; letter-spacing: .03em; color: var(--ink-2); }
+#bar .v { font-size: 21px; font-weight: 700; color: var(--ink); }
+#bar .chip { font-size: 15px; }
+#bar .idle { text-transform: uppercase; letter-spacing: .06em; }
+#map { flex: 1; width: 100%; display: block; background: var(--ground); }
+#hint { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); font: 500 13px/1 var(--ui); color: var(--ink-2);
+        background: rgba(17,19,21,.85); padding: 7px 12px; border-radius: var(--r); pointer-events: none; white-space: nowrap; }
 `;
 const st = document.createElement("style");
 st.textContent = css;
@@ -47,7 +50,7 @@ function drawIcon(o: MapObj, X: number, Y: number) {
   const side = sideOf(o);
   const col = SIDE_COLORS[side];
   ctx.fillStyle = col;
-  ctx.strokeStyle = "#000";
+  ctx.strokeStyle = "#111315";
   ctx.lineWidth = 1.5;
   const ang = o.dx != null && o.dy != null ? Math.atan2(o.dy, o.dx) : null;
   const r = o.icon === "Player" ? 9 : 6;
@@ -81,13 +84,13 @@ function draw() {
   canvas.height = canvas.clientHeight * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const { S, ox, oy, W, H } = view();
-  ctx.fillStyle = "#0c0f13";
+  ctx.fillStyle = "#111315";
   ctx.fillRect(0, 0, W, H);
   const m = snap?.map;
   if (!m) {
-    ctx.fillStyle = "#8a96a3";
-    ctx.font = "15px system-ui";
-    ctx.fillText(snap?.connected ? "Waiting for a battle…" : "Game not running", 20, 40);
+    ctx.fillStyle = "#b4b9b1";
+    ctx.font = "500 16px Barlow, system-ui";
+    ctx.fillText(snap?.connected ? "The map appears when a battle starts." : "Game not running. Start War Thunder on your PC.", 20, 40);
     return;
   }
   if (img.complete && img.naturalWidth) ctx.drawImage(img, ox, oy, S, S);
@@ -99,9 +102,9 @@ function draw() {
     const step = m.grid_steps[0] / size;
     const zeroX = m.grid_zero ? (m.grid_zero[0] - m.map_min[0]) / size : 0;
     const zeroY = m.grid_zero ? (m.map_max[1] - m.grid_zero[1]) / (m.map_max[1] - m.map_min[1]) : 0;
-    ctx.strokeStyle = "rgba(255,255,255,.18)";
-    ctx.fillStyle = "rgba(255,255,255,.7)";
-    ctx.font = "11px system-ui";
+    ctx.strokeStyle = "rgba(228,230,223,.16)";
+    ctx.fillStyle = "rgba(228,230,223,.8)";
+    ctx.font = "600 13px \"Barlow Condensed\", system-ui";
     ctx.lineWidth = 1;
     let i = 0;
     for (let x = zeroX; x <= 1.0001; x += step, i++) {
@@ -144,34 +147,36 @@ function draw() {
     const dx = (measure.x - me.x) * (m.map_max[0] - m.map_min[0]);
     const dy = (measure.y - me.y) * (m.map_max[1] - m.map_min[1]);
     const dist = Math.hypot(dx, dy);
-    ctx.strokeStyle = "#fff";
+    ctx.strokeStyle = "#f2c230";
     ctx.setLineDash([6, 4]);
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "#f2c230";
     ctx.beginPath(); ctx.arc(c, d, 4, 0, 7); ctx.fill();
-    ctx.font = "bold 14px system-ui";
+    ctx.font = "700 16px \"Barlow Condensed\", system-ui";
     const label = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(0)} m`;
-    ctx.fillStyle = "rgba(0,0,0,.7)";
-    ctx.fillRect(c + 8, d - 18, ctx.measureText(label).width + 10, 22);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "#f2c230";
+    ctx.fillRect(c + 8, d - 18, ctx.measureText(label).width + 12, 22);
+    ctx.fillStyle = "#15130b";
     ctx.fillText(label, c + 13, d - 2);
   }
 }
 
+let barHtml = "";
 function renderBar(s: Snapshot) {
   const f = s.flight;
   const parts = [
-    s.vehicle ? `<b>${esc(s.vehicle.name)}</b> ${br(s.vehicle.br)}` : `<span class="muted">${s.connected ? "In hangar" : "Game not running"}</span>`,
+    s.vehicle && s.in_battle ? `<span class="v">${esc(s.vehicle.name)} ${br(s.vehicle.br)}</span>` : `<span class="idle">${s.connected ? "In hangar" : "Game not running"}</span>`,
+    s.in_battle ? `<span class="chip" data-state="${tierState(s.tier)}">${tierShort(s.tier)}</span>` : "",
     s.in_battle ? mmss(s.battle_time_s) : "",
-    s.in_battle ? tierShort(s.tier) : "",
     f ? `${num(f.alt_m)} m · ${num(f.tas_kmh)} km/h` : "",
-    f?.fuel_minutes != null ? `fuel ${num(f.fuel_minutes, 1)} min` : "",
+    f?.fuel_minutes != null ? `Fuel ${num(f.fuel_minutes, 1)} min` : "",
     s.tank ? `${num(s.tank.speed_kmh)} km/h` : "",
     s.in_battle ? `K ${s.my_kills} · D ${s.my_deaths}` : "",
   ].filter(Boolean);
-  bar.innerHTML = parts.map((p) => `<span>${p}</span>`).join("");
+  const h = parts.map((p) => `<span>${p}</span>`).join("");
+  if (barHtml !== h) { barHtml = h; bar.innerHTML = h; }
 }
 
 // Tap to measure; pinch / wheel to zoom; drag to pan when zoomed.

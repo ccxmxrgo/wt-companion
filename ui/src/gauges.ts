@@ -1,15 +1,18 @@
 // Big-gauge dashboard for a second monitor or an old tablet.
 
 import "./style.css";
-import { live, mmss, tierShort, type Snapshot } from "./common";
+import { esc, live, mmss, tierShort, tierState, type Snapshot } from "./common";
 
 const css = `
-#g { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-.gauge { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px; text-align: center; }
+#g { display: grid; gap: 16px; padding: 16px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.gauge { background: var(--plate); border-radius: var(--r); padding: 14px 12px 16px; text-align: center; }
 .gauge canvas { width: 100%; aspect-ratio: 1.35; display: block; }
-.gauge .t { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
-.head { grid-column: 1 / -1; display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; padding: 4px 6px; }
-.head .v { font-size: 22px; font-weight: 800; }
+.gauge .t { margin-top: 4px; font: 600 12px/1.2 var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+.head { grid-column: 1 / -1; display: flex; gap: 24px; align-items: center; flex-wrap: wrap; padding: 14px 20px; background: var(--plate); }
+.head .v { font: 700 30px/1 var(--fig); letter-spacing: .02em; }
+.head .f2 { font: 600 24px/1 var(--fig); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.head .chip { font-size: 18px; padding: 7px 12px; }
+.head .idle { font: 600 22px/1 var(--fig); letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
 `;
 const st = document.createElement("style");
 st.textContent = css;
@@ -54,37 +57,37 @@ function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, cr
   const cx = W / 2, cy = H * 0.62, r = Math.min(W / 2, H * 0.62) - 10;
   const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
   const frac = (x: number) => Math.min(1, Math.max(0, (x - g.min) / (g.max - g.min)));
-  c.lineCap = "round";
-  c.lineWidth = 12;
-  c.strokeStyle = "#232b34";
+  c.lineCap = "butt";
+  c.lineWidth = 14;
+  c.strokeStyle = "#2b3036";
   c.beginPath(); c.arc(cx, cy, r, a0, a1); c.stroke();
   const warn = warnAt ?? g.warn, crit = critAt ?? g.crit;
   if (warn != null) {
-    c.strokeStyle = "rgba(242,177,52,.35)";
+    c.strokeStyle = "rgba(242,194,48,.38)";
     c.beginPath(); c.arc(cx, cy, r, a0 + (a1 - a0) * frac(warn), a1); c.stroke();
   }
   if (crit != null) {
-    c.strokeStyle = "rgba(255,90,79,.45)";
+    c.strokeStyle = "rgba(229,83,63,.5)";
     c.beginPath(); c.arc(cx, cy, r, a0 + (a1 - a0) * frac(crit), a1); c.stroke();
   }
   if (v != null && isFinite(v)) {
-    const col = crit != null && v >= crit ? "#ff5a4f" : warn != null && v >= warn ? "#f2b134" : "#4d8dff";
+    const col = crit != null && v >= crit ? "#e5533f" : warn != null && v >= warn ? "#f2c230" : "#e4e6df";
     c.strokeStyle = col;
     c.beginPath(); c.arc(cx, cy, r, a0, a0 + (a1 - a0) * frac(v)); c.stroke();
   }
-  c.fillStyle = "#e6e9ec";
+  c.fillStyle = "#e4e6df";
   c.textAlign = "center";
-  c.font = `800 ${Math.round(r * 0.42)}px system-ui`;
+  c.font = `700 ${Math.round(r * 0.5)}px "Barlow Condensed", system-ui`;
   c.fillText(v == null || !isFinite(v) ? "—" : v.toFixed(g.digits ?? 0), cx, cy + r * 0.12);
-  c.fillStyle = "#8a96a3";
-  c.font = `600 ${Math.round(r * 0.16)}px system-ui`;
+  c.fillStyle = "#8b918a";
+  c.font = `600 ${Math.round(r * 0.16)}px Barlow, system-ui`;
   c.fillText(g.unit, cx, cy + r * 0.38);
 }
 
 function render(s: Snapshot) {
   const head = s.in_battle
-    ? `<span class="v">${s.vehicle?.name ?? "—"}</span><span>${mmss(s.battle_time_s)}</span><span>${tierShort(s.tier)}</span><span>K ${s.my_kills} / D ${s.my_deaths}</span>`
-    : `<span class="v muted">${s.connected ? "In hangar" : "Game not running"}</span>`;
+    ? `<span class="v">${esc(s.vehicle?.name ?? "—")}</span><span class="chip" data-state="${tierState(s.tier)}">${tierShort(s.tier)}</span><span class="f2">${mmss(s.battle_time_s)}</span><span class="f2">K ${s.my_kills} · D ${s.my_deaths}</span>`
+    : `<span class="idle">${s.connected ? "In hangar · waiting for a battle" : "Game not running"}</span>`;
   if (s.tank) {
     build(TANK, head);
     const vals: Record<string, number | null> = { speed: s.tank.speed_kmh, rpm: s.tank.rpm, crew: s.tank.crew_current };

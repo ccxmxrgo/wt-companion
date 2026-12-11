@@ -1,7 +1,8 @@
 import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
-  api, br, esc, live, mmss, num, tierClass, type LineupEntry, type Perf, type Snapshot,
+  api, br, esc, gameText, live, mmss, num, tierShort, tierState, tierStateOfLabel,
+  type LineupEntry, type Perf, type Snapshot, type Tier,
 } from "./common";
 
 const app = document.getElementById("app")!;
@@ -9,41 +10,80 @@ let tab = "live";
 let snap: Snapshot | null = null;
 let info: { lan_url: string | null; is_local: boolean; data_dir: string } | null = null;
 
+// Region cache: a region's HTML is only replaced when it changed, so hover,
+// selection and row animations survive the 200 ms snapshot stream.
+const cache = new Map<string, string>();
+function patch(id: string, html: string) {
+  if (cache.get(id) === html) return;
+  const el = document.getElementById(id);
+  if (!el) return;
+  cache.set(id, html);
+  el.innerHTML = html;
+}
+
 // ------------------------------------------------------------------ tabs
+function setTab(t: string) {
+  tab = t;
+  document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((x) => {
+    const on = x.dataset.tab === t;
+    x.classList.toggle("active", on);
+    if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  });
+  cache.clear();
+  render();
+}
 document.getElementById("tabs")!.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest("button");
-  if (!b) return;
-  tab = b.dataset.tab!;
-  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-  render();
+  if (b?.dataset.tab) setTab(b.dataset.tab);
+});
+document.querySelector("#tabs .active")?.setAttribute("aria-current", "page");
+app.addEventListener("click", (e) => {
+  const g = (e.target as HTMLElement).closest<HTMLElement>("[data-goto]");
+  if (g) { e.preventDefault(); setTab(g.dataset.goto!); }
 });
 
 function toast(msg: string) {
   const t = document.createElement("div");
   t.className = "toast";
+  t.setAttribute("role", "status");
   t.textContent = msg;
   document.body.append(t);
   setTimeout(() => t.remove(), 3500);
 }
 
-api<typeof info>("/api/info").then((i) => { info = i; if (tab === "live") render(); }).catch(() => {});
+const loading = (n = 2) => `<div class="stack">${`<div class="skel"></div>`.repeat(n)}</div>`;
+const failed = (what: string, err: unknown) =>
+  `<div class="notice"><p>Couldn't load ${what}: ${esc(err)}. Check that WT Companion is still running, then open this tab again.</p></div>`;
+
+api<typeof info>("/api/info").then((i) => { info = i; if (tab === "live") renderLive(); }).catch(() => {});
+
+function renderStatus(s: Snapshot) {
+  const dot = document.getElementById("conn")!;
+  dot.className = "sq " + (s.in_battle ? "battle" : s.connected ? "on" : "");
+  const txt = s.in_battle ? `In battle · ${mmss(s.battle_time_s)}` : s.connected ? "In hangar" : "Game not running";
+  const el = document.getElementById("connText")!;
+  if (el.textContent !== txt) el.textContent = txt;
+  const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>REC</span>` : "";
+  const r = document.getElementById("rec")!;
+  if (r.innerHTML !== rec) r.innerHTML = rec;
+}
 
 live(
   (s) => {
     snap = s;
-    const dot = document.getElementById("conn")!;
-    dot.className = "dot " + (s.in_battle ? "battle" : s.connected ? "on" : "");
-    document.getElementById("connText")!.textContent = s.in_battle
-      ? `In battle · ${mmss(s.battle_time_s)}${s.capture_dir ? " · ● REC" : ""}`
-      : s.connected ? "Game connected · in hangar" : "Game not running";
+    renderStatus(s);
     if (tab === "live") renderLive();
     if (tab === "perf") renderPerfLive();
   },
-  (up) => { if (!up) document.getElementById("connText")!.textContent = "Companion offline"; },
+  (up) => {
+    if (up) return;
+    document.getElementById("conn")!.className = "sq";
+    document.getElementById("connText")!.textContent = "Companion offline";
+  },
 );
 
 function render() {
-  if (tab === "live") renderLive();
+  if (tab === "live") { liveBuilt = false; renderLive(); }
   else if (tab === "stats") renderStats();
   else if (tab === "matches") renderMatches();
   else if (tab === "perf") renderPerf();
@@ -51,211 +91,402 @@ function render() {
 }
 
 // ------------------------------------------------------------------ live
-function lineupTable(rows: LineupEntry[]) {
-  if (!rows.length) return `<p class="muted small">Nobody seen yet.</p>`;
-  return `<table><tr><th>Player</th><th>Vehicle</th><th class="num">BR</th><th class="num">K</th><th class="num">D</th></tr>
-  ${rows.map((r) => `<tr class="${r.is_me ? "me" : ""}">
-    <td>${esc(r.player)}</td>
-    <td title="${esc(r.vehicles_used.join(", "))}">${esc(r.vehicle)}${r.vehicles_used.length > 1 ? ` <span class="muted">+${r.vehicles_used.length - 1}</span>` : ""}</td>
-    <td class="num">${br(r.br)}${r.br_ambiguous ? "*" : ""}</td>
-    <td class="num">${r.kills}</td><td class="num">${r.deaths}</td></tr>`).join("")}</table>`;
+let liveBuilt = false;
+let filter: "all" | "friendly" | "enemy" = "all";
+let seenKeys = new Set<string>();
+let towerPrimed = false;
+let towerMatch: number | null = null;
+
+function buildLive() {
+  liveBuilt = true;
+  towerPrimed = false;
+  app.innerHTML = `
+  <div id="lv-notice"></div>
+  <div class="live">
+    <div class="stack">
+      <section class="verdict" id="lv-verdict" data-state="wait" aria-live="polite"></section>
+      <section class="plate">
+        <div class="head"><h2 class="h">Players</h2><span class="count" id="lv-count"></span>
+          <div class="seg" id="lv-seg" role="group" aria-label="Filter by team">
+            <button data-f="all">All</button><button data-f="friendly">Your team</button><button data-f="enemy">Enemy</button>
+          </div>
+        </div>
+        <div class="sides" id="lv-sides"></div>
+        <div id="lv-tower"></div>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="plate"><div class="head"><h2 class="h">This battle</h2></div><div id="lv-battle"></div></section>
+      <section class="plate" id="lv-flight" hidden></section>
+      <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
+      <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
+      <section class="plate devices" id="lv-devices"></section>
+    </div>
+  </div>`;
+  const seg = document.getElementById("lv-seg")!;
+  const paintSeg = () => seg.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.f === filter);
+    b.setAttribute("aria-pressed", String(b.dataset.f === filter));
+  });
+  paintSeg();
+  seg.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("button");
+    if (!b?.dataset.f) return;
+    filter = b.dataset.f as typeof filter;
+    paintSeg();
+    cache.delete("lv-tower");
+    renderLive();
+  });
+}
+
+function proofLine(t: Tier): string {
+  const note = t.label.includes(" — ") ? ` ${t.label.split(" — ")[1].replace(/^./, (c) => c.toUpperCase())}.` : "";
+  const h = t.highest_seen;
+  switch (t.status) {
+    case "full_uptier":
+    case "uptier":
+      return `${t.status === "uptier" ? `At least +${t.uptier.toFixed(1)}: proven` : "Proven"} by ${esc(h?.vehicle ?? "a vehicle")} at ${br(h?.br)} in the kill feed.${note}`;
+    case "likely_top_tier":
+      return `${t.seen} vehicles seen, none above ${br(t.my_br)}${t.seen_far_below ? `, ${t.seen_far_below} far below you` : ""}. ${Math.round(t.confidence * 100)}% sure.${note}`;
+    case "too_early":
+      return `${t.seen ? `${t.seen} seen so far, none above ${br(t.my_br)}.` : "Nothing seen yet."} Any vehicle above you proves an uptier; six without one make you top tier.`;
+    default:
+      return "Your BR isn't known yet. Spawn in a vehicle, or set your lineup BR in Settings.";
+  }
+}
+
+function renderVerdict(s: Snapshot) {
+  const t = s.tier;
+  const el = document.getElementById("lv-verdict")!;
+  const state = s.in_battle ? tierState(t) : "wait";
+  if (el.dataset.state !== state) el.dataset.state = state;
+  let head: string, proof: string;
+  if (!s.connected) {
+    head = "Game not running";
+    proof = "Start War Thunder. The companion connects by itself as soon as the game's local API answers.";
+  } else if (!s.in_battle) {
+    head = "In hangar";
+    proof = "The verdict appears when the next battle starts and the kill feed shows vehicles.";
+  } else {
+    head = tierShort(t);
+    proof = proofLine(t);
+  }
+  const top = t.top_min == null || !s.in_battle ? "—" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
+  patch("lv-verdict", `
+    <div class="v">${esc(head)}</div>
+    <p class="proof">${proof}</p>
+    <div class="block">
+      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig" title="${esc(s.vehicle?.name ?? "")}">${esc(s.in_battle ? s.vehicle?.name ?? "—" : "—")}</span></div>
+      <div><span class="lab">Your BR</span><span class="fig">${s.in_battle ? br(t.my_br) : "—"} <small>${esc(s.mode.toUpperCase())}</small></span></div>
+      <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
+      <div><span class="lab">Vehicles seen</span><span class="fig">${s.in_battle ? t.seen : "—"}</span></div>
+    </div>`);
+}
+
+const cell = (label: string, v: string, unit = "", cls = "") =>
+  `<div><span class="lab">${label}</span><span class="fig ${cls}">${v}${unit ? `<small>${unit}</small>` : ""}</span></div>`;
+
+function renderFlight(s: Snapshot) {
+  const el = document.getElementById("lv-flight")!;
+  const f = s.flight, k = s.tank;
+  const show = s.in_battle && (f || k);
+  el.hidden = !show;
+  if (!show) { patch("lv-flight", ""); return; }
+  if (f) {
+    patch("lv-flight", `<div class="head"><h2 class="h">Flight</h2></div><div class="figs">
+      ${cell("TAS", num(f.tas_kmh), "km/h")}
+      ${cell("Altitude", num(f.alt_m), "m")}
+      ${cell("Climb", num(f.vy_ms, 1), "m/s")}
+      ${cell("Energy height", num(f.energy_height_m), "m")}
+      ${cell("Energy rate", num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "bad" : "")}
+      ${cell("Turn", num(f.turn_rate_dps, 1), "°/s")}
+      ${cell("G load", num(f.ny, 1))}
+      ${cell("WEP", f.wep_active ? mmss(f.wep_elapsed_s) : "Off", f.wep_active && f.wep_limit_s ? `/ ${mmss(f.wep_limit_s)}` : "", f.wep_active ? "warn" : "")}
+      ${cell("Water / oil", `${num(f.water_c)} / ${num(f.oil_c)}`, "°C")}
+      ${cell("Fuel left", num(f.fuel_minutes, 1), "min")}
+      ${cell(`To base · ${num(f.base_distance_km, 1)} km`, num(f.time_to_base_min, 1), "min")}
+    </div>`);
+  } else if (k) {
+    patch("lv-flight", `<div class="head"><h2 class="h">Vehicle</h2></div><div class="figs">
+      ${cell("Speed", num(k.speed_kmh), "km/h")}
+      ${cell("Engine", num(k.rpm), "rpm")}
+      ${cell("Crew", k.crew_current == null ? "—" : `${k.crew_current}${k.crew_total ? ` / ${k.crew_total}` : ""}`)}
+    </div>`);
+  }
+}
+
+type Side = "f" | "e" | "u";
+const keyOf = (r: LineupEntry) => `${r.player}|${r.vehicle}`;
+
+function renderTower(s: Snapshot) {
+  if (s.match_id !== towerMatch) { towerMatch = s.match_id; seenKeys = new Set(); towerPrimed = false; }
+  const L = s.lineup;
+  const mine = s.tier.my_br ?? s.vehicle?.br ?? null;
+  // Your own row sits at your matchmaking BR (every gap is measured from it), named
+  // after the vehicle you are in now; the other vehicles you used stay in "+N".
+  const meFix = (r: LineupEntry): LineupEntry => r.is_me
+    ? { ...r, vehicle: s.vehicle?.name ?? r.vehicle, br: mine ?? r.br, br_ambiguous: false }
+    : r;
+  const all: (LineupEntry & { side: Side })[] = [
+    ...L.friendly.map((r) => ({ ...meFix(r), side: "f" as Side })),
+    ...L.enemy.map((r) => ({ ...meFix(r), side: "e" as Side })),
+    ...L.unknown.map((r) => ({ ...meFix(r), side: "u" as Side })),
+  ];
+  patch("lv-count", s.in_battle && all.length ? String(all.length) : "");
+  patch("lv-sides", s.in_battle && all.length
+    ? `<div class="half f"><span>Your team</span><b>${L.friendly.length}</b></div><div class="half e"><b>${L.enemy.length}</b><span>Enemy</span></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet</p>` : ""}`
+    : "");
+  const rows = all
+    .filter((r) => filter === "all" || (filter === "friendly" ? r.side === "f" : r.side === "e"))
+    .sort((a, b) => (b.br ?? -1) - (a.br ?? -1) || Number(b.is_me) - Number(a.is_me));
+
+  if (!s.in_battle || !all.length) {
+    patch("lv-tower", `<p class="empty"><b>Nobody seen yet.</b> Vehicles appear here as the kill feed proves them, ranked by BR, with the gap to yours. Anything above your yellow row proves an uptier.</p>`);
+    return;
+  }
+  if (!rows.length) {
+    patch("lv-tower", `<p class="empty">No one on this side yet. Sides are worked out from who killed whom.</p>`);
+    return;
+  }
+  const fresh = new Set<string>();
+  for (const r of rows) if (towerPrimed && !seenKeys.has(keyOf(r))) fresh.add(keyOf(r));
+  all.forEach((r) => seenKeys.add(keyOf(r)));
+  towerPrimed = true;
+
+  const gap = (b: number | null) => {
+    if (b == null || mine == null) return "—";
+    const d = Math.round((b - mine) * 10) / 10;
+    return d === 0 ? "=" : d > 0 ? `+${d.toFixed(1)}` : `−${Math.abs(d).toFixed(1)}`;
+  };
+  const html = `<table>
+    <thead><tr><th class="num">#</th><th aria-label="Side"></th><th>Vehicle</th><th class="pl">Player</th><th class="num">BR</th><th class="num">Gap</th><th class="num kd">K</th><th class="num kd">D</th></tr></thead>
+    <tbody>${rows.map((r, i) => {
+      const below = !r.is_me && r.br != null && mine != null && r.br < mine - 0.05;
+      const cls = [r.is_me ? "me" : "", below ? "below" : "", fresh.has(keyOf(r)) ? "new" : ""].filter(Boolean).join(" ");
+      const others = r.vehicles_used.filter((v) => v !== r.vehicle).length;
+      const more = others ? ` <span class="muted">+${others}</span>` : "";
+      return `<tr class="${cls}">
+        <td class="fig num pos">${i + 1}</td>
+        <td class="tk"><i class="tick ${r.side === "u" ? "" : r.side}" title="${r.side === "f" ? "Your team" : r.side === "e" ? "Enemy" : "Side unknown"}"></i></td>
+        <td class="veh" title="${esc(r.vehicles_used.join(", "))}">${esc(r.vehicle)}${more}</td>
+        <td class="pl">${esc(r.player)}${r.is_me ? " · you" : ""}</td>
+        <td class="fig num">${br(r.br)}${r.br_ambiguous ? `<span title="Several vehicles share this name; showing the highest BR">*</span>` : ""}</td>
+        <td class="fig num">${r.is_me ? "—" : gap(r.br)}</td>
+        <td class="fig num kd">${r.kills}</td><td class="fig num kd">${r.deaths}</td>
+      </tr>`;
+    }).join("")}</tbody></table>`;
+  patch("lv-tower", html);
+}
+
+function renderSide(s: Snapshot) {
+  patch("lv-battle", `<div class="figs big">
+      ${cell("Kills", s.in_battle ? String(s.my_kills) : "—")}
+      ${cell("Deaths", s.in_battle ? String(s.my_deaths) : "—")}
+      ${cell("Time", s.in_battle ? mmss(s.battle_time_s) : "—")}
+    </div>
+    ${s.alerts.length
+      ? `<div class="alerts">${s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("")}</div>`
+      : `<p class="empty" style="padding:16px 0 0">No alerts. Engine heat, WEP time and fuel warnings show here.</p>`}`);
+  const kills = s.killfeed.filter((k) => k.action !== "achievement");
+  patch("lv-feed", kills.length
+    ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
+    : `<li class="muted">Kills and losses show here as the game reports them.</li>`);
+  patch("lv-chat", s.chat.length
+    ? s.chat.slice().reverse().map((c) => `<li><span class="who ${c.enemy ? "e" : ""}">${esc(c.sender)}</span> <span class="lab">${esc(c.mode)}</span> ${gameText(c.text)}${c.translated ? `<span class="tr">${gameText(c.translated)}</span>` : ""}</li>`).join("")
+    : `<li class="muted">Battle chat shows here, translated when a translator is set up in Settings.</li>`);
+  const lan = info?.lan_url;
+  const lights = s.lights.wooting_connected ? "Wooting connected" : s.lights.wooting_error ? `Wooting: ${esc(s.lights.wooting_error)}` : "Lights off";
+  patch("lv-devices", `${lan
+      ? `Phone map <a href="${esc(lan)}map" target="_blank">${esc(lan)}map</a><br>Gauges <a href="${esc(lan)}gauges" target="_blank">${esc(lan)}gauges</a>`
+      : `Turn on phone access in <a href="#" data-goto="settings">Settings</a> to open the map on a phone or tablet.`}
+    <br>${lights} · BR data ${esc(s.db_generated || "bundled")}, ${s.db_vehicles} vehicles`);
 }
 
 function renderLive() {
   const s = snap;
-  if (!s) { app.innerHTML = `<p class="muted">Waiting for the companion…</p>`; return; }
-  const t = s.tier;
-  const f = s.flight;
-  const lan = info?.lan_url;
-  app.innerHTML = `
-  ${!s.player_name_set ? `<div class="banner">Set your in-game nickname in <b>Settings</b> — it's how the kill feed knows which kills are yours and which team is which.</div>` : ""}
-  ${!s.connected ? `<div class="banner">Can't reach War Thunder at its local API. Start the game (any battle or test flight) and this will connect automatically.</div>` : ""}
-  <div class="grid">
-    <section class="card span-4">
-      <h2>Matchmaking</h2>
-      <div class="tier-big ${tierClass(t)}">${esc(t.label)}</div>
-      <dl class="kv" style="margin-top:10px">
-        <dt>Your BR</dt><dd>${br(t.my_br)} <span class="muted">(${s.mode})</span></dd>
-        <dt>Match top</dt><dd>${t.top_min == null ? "—" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)} – ${br(t.top_max)}`}</dd>
-        <dt>Vehicles seen</dt><dd>${t.seen}</dd>
-        <dt>Highest seen</dt><dd>${t.highest_seen ? `${esc(t.highest_seen.vehicle)} (${br(t.highest_seen.br)})` : "—"}</dd>
-        ${t.confidence > 0 && t.confidence < 1 ? `<dt>Confidence</dt><dd>${Math.round(t.confidence * 100)}%</dd>` : ""}
-      </dl>
-      <p class="small muted">Built from the kill feed: every vehicle above your BR proves an uptier. Matchmaking uses your lineup's highest BR — set it in Settings if you carry a higher vehicle than you spawn in.</p>
-    </section>
-
-    <section class="card span-4">
-      <h2>This battle</h2>
-      <div class="stats">
-        <div class="stat"><div class="k">Vehicle</div><div class="v" style="font-size:15px">${esc(s.vehicle?.name ?? "—")}</div></div>
-        <div class="stat"><div class="k">BR</div><div class="v">${br(s.vehicle?.br)}</div></div>
-        <div class="stat"><div class="k">Kills</div><div class="v good">${s.my_kills}</div></div>
-        <div class="stat"><div class="k">Deaths</div><div class="v bad">${s.my_deaths}</div></div>
-        <div class="stat"><div class="k">Time</div><div class="v">${s.in_battle ? mmss(s.battle_time_s) : "—"}</div></div>
-      </div>
-      <div style="margin-top:10px">${s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("") || `<span class="muted small">No alerts.</span>`}</div>
-    </section>
-
-    <section class="card span-4">
-      <h2>Second screen</h2>
-      <p class="small">Open on your phone or tablet (same Wi-Fi):</p>
-      ${lan ? `<p class="mono">${esc(lan)}map<br>${esc(lan)}gauges</p>` : `<p class="muted small">Turn on LAN access in Settings to use the phone map.</p>`}
-      <p class="small muted">Lights: ${s.lights.wooting_connected ? "Wooting connected" : s.lights.wooting_error ? `Wooting: ${esc(s.lights.wooting_error)}` : "off"} · BR data ${esc(s.db_generated || "bundled")} (${s.db_vehicles} vehicles)</p>
-    </section>
-
-    ${f ? `<section class="card span-12">
-      <h2>Flight</h2>
-      <div class="stats">
-        <div class="stat"><div class="k">TAS</div><div class="v">${num(f.tas_kmh)}<span class="small muted"> km/h</span></div></div>
-        <div class="stat"><div class="k">Altitude</div><div class="v">${num(f.alt_m)}<span class="small muted"> m</span></div></div>
-        <div class="stat"><div class="k">Climb</div><div class="v">${num(f.vy_ms, 1)}<span class="small muted"> m/s</span></div></div>
-        <div class="stat"><div class="k">Energy height</div><div class="v">${num(f.energy_height_m)}<span class="small muted"> m</span></div></div>
-        <div class="stat"><div class="k">Energy rate</div><div class="v ${f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "bad" : "good"}">${num(f.energy_rate_ms, 1)}</div></div>
-        <div class="stat"><div class="k">Turn</div><div class="v">${num(f.turn_rate_dps, 1)}<span class="small muted"> °/s</span></div></div>
-        <div class="stat"><div class="k">G</div><div class="v">${num(f.ny, 1)}</div></div>
-        <div class="stat"><div class="k">WEP</div><div class="v ${f.wep_active ? "warn" : ""}">${f.wep_active ? mmss(f.wep_elapsed_s) : "off"}${f.wep_limit_s ? `<span class="small muted"> / ${mmss(f.wep_limit_s)}</span>` : ""}</div></div>
-        <div class="stat"><div class="k">Water / Oil</div><div class="v">${num(f.water_c)} / ${num(f.oil_c)}</div></div>
-        <div class="stat"><div class="k">Fuel left</div><div class="v">${num(f.fuel_minutes, 1)}<span class="small muted"> min</span></div></div>
-        <div class="stat"><div class="k">To base · ${num(f.base_distance_km, 1)} km</div><div class="v">${num(f.time_to_base_min, 1)}<span class="small muted"> min</span></div></div>
-      </div>
-    </section>` : ""}
-
-    <section class="card span-6"><h2>Your team ${s.lineup.friendly.length ? `<span class="pill">${s.lineup.friendly.length}</span>` : ""}</h2>${lineupTable(s.lineup.friendly)}</section>
-    <section class="card span-6"><h2>Enemy team ${s.lineup.enemy.length ? `<span class="pill">${s.lineup.enemy.length}</span>` : ""}</h2>${lineupTable(s.lineup.enemy)}</section>
-    ${s.lineup.unknown.length ? `<section class="card span-12"><h2>Team not known yet</h2>${lineupTable(s.lineup.unknown)}<p class="small muted">Sides are worked out from who killed whom. These players aren't linked to you or a friend yet.</p></section>` : ""}
-
-    <section class="card span-6"><h2>Kill feed</h2>
-      <ul class="feed">${s.killfeed.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : ""}">${esc(k.text)}</li>`).join("") || `<li class="muted">—</li>`}</ul>
-    </section>
-    <section class="card span-6 chat"><h2>Chat</h2>
-      <ul class="feed">${s.chat.slice().reverse().map((c) => `<li><b class="${c.enemy ? "bad" : ""}">${esc(c.sender)}</b> <span class="muted small">[${esc(c.mode)}]</span> ${esc(c.text)}${c.translated ? `<span class="tr">→ ${esc(c.translated)}</span>` : ""}</li>`).join("") || `<li class="muted">—</li>`}</ul>
-    </section>
-  </div>`;
+  if (!s) { app.innerHTML = loading(3); liveBuilt = false; return; }
+  if (!liveBuilt || !document.getElementById("lv-verdict")) buildLive();
+  patch("lv-notice", s.player_name_set ? "" : `<div class="notice"><p>Set your in-game nickname so the kill feed knows which kills are yours and which team is which.</p><button class="btn primary" data-goto="settings">Open Settings</button></div>`);
+  renderVerdict(s);
+  renderFlight(s);
+  renderTower(s);
+  renderSide(s);
 }
 
 // ------------------------------------------------------------------ stats
 async function renderStats() {
-  app.innerHTML = `<p class="muted">Loading…</p>`;
+  app.innerHTML = loading(3);
   type K = { name: string; count: number; vehicle: string | null };
-  const s = await api<{
+  let s: {
     matches: number; total_minutes: number; kills: number; deaths: number;
     per_vehicle: { vehicle: string; matches: number; kills: number; deaths: number; kd: number }[];
     top_killers: K[]; top_killer_vehicles: K[]; victims_vehicles: K[];
-  }>("/api/stats");
-  const list = (rows: K[], withVehicle = false) =>
-    rows.length
-      ? `<table>${rows.map((r) => `<tr><td>${esc(r.name)}${withVehicle && r.vehicle ? ` <span class="muted small">(${esc(r.vehicle)})</span>` : ""}</td><td class="num">${r.count}</td></tr>`).join("")}</table>`
-      : `<p class="muted small">No data yet.</p>`;
-  app.innerHTML = `<div class="grid">
-    <section class="card span-12"><h2>Totals</h2><div class="stats">
-      <div class="stat"><div class="k">Battles</div><div class="v">${s.matches}</div></div>
-      <div class="stat"><div class="k">Hours</div><div class="v">${(s.total_minutes / 60).toFixed(1)}</div></div>
-      <div class="stat"><div class="k">Kills</div><div class="v good">${s.kills}</div></div>
-      <div class="stat"><div class="k">Deaths</div><div class="v bad">${s.deaths}</div></div>
-      <div class="stat"><div class="k">K/D</div><div class="v">${(s.deaths ? s.kills / s.deaths : s.kills).toFixed(2)}</div></div>
+  };
+  try { s = await api("/api/stats"); } catch (e) { app.innerHTML = failed("your stats", e); return; }
+  if (tab !== "stats") return;
+  const ranked = (title: string, rows: K[], withVehicle = false) => `<section class="plate">
+    <div class="head"><h2 class="h">${title}</h2></div>
+    ${rows.length
+      ? `<table><tbody>${rows.map((r, i) => `<tr><td class="fig num pos">${i + 1}</td><td class="veh">${esc(r.name)}${withVehicle && r.vehicle ? ` <span class="muted">${esc(r.vehicle)}</span>` : ""}</td><td class="fig num">${r.count}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="empty">Nothing yet. This fills in as you play.</p>`}
+  </section>`;
+  app.innerHTML = `<div class="stack">
+    <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="figs big">
+      ${cell("Battles", String(s.matches))}
+      ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
+      ${cell("Kills", String(s.kills))}
+      ${cell("Deaths", String(s.deaths))}
+      ${cell("K/D", (s.deaths ? s.kills / s.deaths : s.kills).toFixed(2))}
     </div></section>
-    <section class="card span-12"><h2>By vehicle</h2>
-      ${s.per_vehicle.length ? `<table><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th></tr>
-      ${s.per_vehicle.map((v) => `<tr><td>${esc(v.vehicle)}</td><td class="num">${v.matches}</td><td class="num">${v.kills}</td><td class="num">${v.deaths}</td><td class="num">${v.kd.toFixed(2)}</td></tr>`).join("")}</table>` : `<p class="muted small">Play a battle to start collecting stats.</p>`}
+    <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${s.per_vehicle.length || ""}</span></div>
+      ${s.per_vehicle.length
+        ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th></tr></thead>
+          <tbody>${s.per_vehicle.map((v) => `<tr><td class="veh">${esc(v.vehicle)}</td><td class="fig num">${v.matches}</td><td class="fig num">${v.kills}</td><td class="fig num">${v.deaths}</td><td class="fig num">${v.kd.toFixed(2)}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="empty"><b>No battles recorded yet.</b> Play one with the companion running and your vehicles show up here.</p>`}
     </section>
-    <section class="card span-4"><h2>Who kills you most</h2>${list(s.top_killers, true)}</section>
-    <section class="card span-4"><h2>Vehicles that kill you most</h2>${list(s.top_killer_vehicles)}</section>
-    <section class="card span-4"><h2>Vehicles you destroy most</h2>${list(s.victims_vehicles)}</section>
+    <div class="cols">
+      ${ranked("Who kills you most", s.top_killers, true)}
+      ${ranked("Vehicles that kill you most", s.top_killer_vehicles)}
+      ${ranked("Vehicles you destroy most", s.victims_vehicles)}
+    </div>
   </div>`;
 }
 
 // ------------------------------------------------------------------ matches
 type MatchRow = { id: number; started_at: string; duration_s: number | null; army: string | null; vehicles: string; kills: number; deaths: number; tier_label: string | null };
 
+const chipText = (label: string | null): string => {
+  const st = tierStateOfLabel(label);
+  if (st === "full") return "Full uptier +1.0";
+  if (st === "up") return `Uptier ${(label ?? "").match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
+  if (st === "down") return /downtier/i.test(label ?? "") ? "Downtier" : "Top tier";
+  return "No verdict";
+};
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 async function renderMatches() {
-  app.innerHTML = `<p class="muted">Loading…</p>`;
-  const rows = await api<MatchRow[]>("/api/matches?limit=200");
-  app.innerHTML = `<div class="grid">
-    <section class="card span-12"><h2>Recorded battles</h2>
-    ${rows.length ? `<table><tr><th>When</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr>
-    ${rows.map((m) => `<tr class="click" data-id="${m.id}"><td>${new Date(m.started_at).toLocaleString()}</td><td>${esc(m.army ?? "?")}</td><td>${esc(m.vehicles || "—")}</td><td class="num">${m.kills}</td><td class="num">${m.deaths}</td><td class="num">${m.duration_s ? mmss(m.duration_s) : "—"}</td><td class="small">${esc(m.tier_label ?? "")}</td></tr>`).join("")}</table>` : `<p class="muted small">No battles recorded yet.</p>`}
-    </section><div id="detail" class="span-12"></div></div>`;
-  app.querySelectorAll<HTMLElement>("tr.click").forEach((tr) => tr.addEventListener("click", () => showMatch(+tr.dataset.id!)));
+  app.innerHTML = loading(2);
+  let rows: MatchRow[];
+  try { rows = await api<MatchRow[]>("/api/matches?limit=200"); } catch (e) { app.innerHTML = failed("your battles", e); return; }
+  if (tab !== "matches") return;
+  app.innerHTML = `<div class="stack">
+    <section class="plate scrollx"><div class="head"><h2 class="h">Recorded battles</h2><span class="count">${rows.length || ""}</span></div>
+    ${rows.length
+      ? `<table><thead><tr><th>When</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr></thead>
+        <tbody>${rows.map((m) => `<tr class="click" data-id="${m.id}" tabindex="0">
+          <td class="dim">${when(m.started_at)}</td><td class="dim">${esc((m.army ?? "?").replace(/^./, (c) => c.toUpperCase()))}</td>
+          <td class="veh">${esc(m.vehicles || "—")}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
+          <td class="fig num">${m.duration_s ? mmss(m.duration_s) : "—"}</td>
+          <td><span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(chipText(m.tier_label))}</span></td></tr>`).join("")}</tbody></table>`
+      : `<p class="empty"><b>No battles recorded yet.</b> Every battle you play with the companion running is saved here with its track, speed and kill feed.</p>`}
+    </section><div id="detail"></div></div>`;
+  app.querySelectorAll<HTMLElement>("tr.click").forEach((tr) => {
+    const open = () => {
+      app.querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
+      tr.classList.add("sel");
+      showMatch(+tr.dataset.id!);
+    };
+    tr.addEventListener("click", open);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  });
 }
 
 async function showMatch(id: number) {
   type S = { t: number; x: number | null; y: number | null; alt: number | null; tas: number | null; energy: number | null; throttle: number | null };
   type E = { t: number; action: string; actor: string; actor_vehicle: string; target: string | null; target_vehicle: string | null; raw: string; by_me: boolean; on_me: boolean };
-  const d = await api<{ match: MatchRow; samples: S[]; events: E[] }>(`/api/matches/${id}`);
   const el = document.getElementById("detail")!;
+  el.innerHTML = loading(1);
+  let d: { match: MatchRow; samples: S[]; events: E[] };
+  try { d = await api(`/api/matches/${id}`); } catch (e) { el.innerHTML = failed("this battle", e); return; }
   const air = d.match.army === "air";
-  el.innerHTML = `<section class="card">
-    <div class="row"><h2 class="grow" style="margin:0">Battle #${id} · ${esc(d.match.vehicles)}</h2>
-    ${info?.is_local ? `<button class="danger" id="del">Delete</button>` : ""}</div>
+  el.innerHTML = `<section class="plate">
+    <div class="head"><h2 class="h">Battle ${id}</h2><span class="dim">${esc(d.match.vehicles)} · ${when(d.match.started_at)}</span>
+      <span class="grow"></span>${info?.is_local ? `<button class="btn danger small" id="del">Delete battle</button>` : ""}</div>
     <canvas class="chart" id="ch"></canvas>
-    <div class="grid" style="margin-top:12px">
-      <div class="span-4"><canvas id="track" style="width:100%;aspect-ratio:1;border-radius:8px"></canvas></div>
-      <div class="span-8"><ul class="feed">${d.events.filter((e) => e.action !== "achievement").map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : ""}"><span class="mono muted">${mmss(e.t)}</span> ${esc(e.raw)}</li>`).join("") || "<li class=muted>No kill-feed events.</li>"}</ul></div>
+    <div class="detail">
+      <canvas class="track" id="track"></canvas>
+      <ul class="feed" style="max-height:none">${d.events.filter((e) => e.action !== "achievement").map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : ""}"><span class="t">${mmss(e.t)}</span>${esc(e.raw)}</li>`).join("") || `<li class="muted">No kill-feed events in this battle.</li>`}</ul>
     </div></section>`;
   const xs = d.samples.map((s) => s.t);
   const markers = d.events
     .filter((e) => (e.action === "destroyed" || e.action === "shot_down") && (e.by_me || e.on_me))
     .map((e) => ({
       x: e.t,
-      color: e.by_me ? "#44c97a" : "#ff5a4f",
-      label: e.by_me ? `kill: ${e.target_vehicle ?? e.target}` : `killed by ${e.actor_vehicle}`,
+      color: e.by_me ? "#f2c230" : "#e5533f",
+      label: e.by_me ? `Kill: ${e.target_vehicle ?? e.target}` : `Killed by ${e.actor_vehicle}`,
     }));
   lineChart(
     document.getElementById("ch") as HTMLCanvasElement,
     xs,
     air
       ? [
-          { name: "Altitude", color: "#4d8dff", values: d.samples.map((s) => s.alt), unit: "m" },
-          { name: "Speed", color: "#f2b134", values: d.samples.map((s) => s.tas), unit: "km/h" },
-          { name: "Energy", color: "#a27cff", values: d.samples.map((s) => s.energy), unit: "m" },
+          { name: "Altitude", color: "#4a95e6", values: d.samples.map((s) => s.alt), unit: "m" },
+          { name: "Speed", color: "#e4e6df", values: d.samples.map((s) => s.tas), unit: "km/h" },
+          { name: "Energy", color: "#4cc77f", values: d.samples.map((s) => s.energy), unit: "m" },
         ]
-      : [{ name: "Speed", color: "#f2b134", values: d.samples.map((s) => s.tas), unit: "km/h" }],
+      : [{ name: "Speed", color: "#e4e6df", values: d.samples.map((s) => s.tas), unit: "km/h" }],
     markers,
   );
   trackChart(document.getElementById("track") as HTMLCanvasElement, d.samples);
   document.getElementById("del")?.addEventListener("click", async () => {
-    if (!confirm("Delete this battle from your history?")) return;
-    await api(`/api/matches/${id}/delete`, { method: "POST" });
-    renderMatches();
+    if (!confirm("Delete this battle from your history? This can't be undone.")) return;
+    try {
+      await api(`/api/matches/${id}/delete`, { method: "POST" });
+      toast(`Battle ${id} deleted.`);
+      renderMatches();
+    } catch (e) { toast(`Couldn't delete: ${e}`); }
   });
-  el.scrollIntoView({ behavior: "smooth" });
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // ------------------------------------------------------------------ perf
 function perfTable(p: Perf) {
   const bands = Object.values(p.bands).sort((a, b) => a.alt_m - b.alt_m);
-  return `<div class="stats" style="margin-bottom:10px">
-    <div class="stat"><div class="k">Top speed @ ${num(p.top_speed_alt_m)} m</div><div class="v">${num(p.top_speed_kmh)}<span class="small muted"> km/h</span></div></div>
-    <div class="stat"><div class="k">Best turn</div><div class="v">${num(p.best_turn_time_s, 1)}<span class="small muted"> s</span></div></div>
-    <div class="stat"><div class="k">Longest WEP</div><div class="v">${p.wep_longest_s != null ? mmss(p.wep_longest_s) : "—"}</div></div>
-    ${Object.entries(p.time_to_alt_s).slice(0, 6).map(([a, t]) => `<div class="stat"><div class="k">To ${(+a / 1000).toFixed(0)} km</div><div class="v">${mmss(t)}</div></div>`).join("")}
+  return `<div class="figs" style="margin-bottom:18px">
+    ${cell(`Top speed · ${num(p.top_speed_alt_m)} m`, num(p.top_speed_kmh), "km/h")}
+    ${cell("Best turn", num(p.best_turn_time_s, 1), "s")}
+    ${cell("Longest WEP", p.wep_longest_s != null ? mmss(p.wep_longest_s) : "—")}
+    ${Object.entries(p.time_to_alt_s).slice(0, 6).map(([a, t]) => cell(`To ${(+a / 1000).toFixed(0)} km`, mmss(t))).join("")}
   </div>
-  <table><tr><th>Altitude</th><th class="num">Max TAS (km/h)</th><th class="num">Sustained climb (m/s)</th></tr>
-  ${bands.map((b) => `<tr><td>${b.alt_m.toFixed(0)}–${(b.alt_m + 500).toFixed(0)} m</td><td class="num">${num(b.max_tas_kmh)}</td><td class="num">${num(b.best_climb_ms, 1)}</td></tr>`).join("")}</table>`;
+  <table><thead><tr><th>Altitude band</th><th class="num">Max TAS (km/h)</th><th class="num">Sustained climb (m/s)</th></tr></thead>
+  <tbody>${bands.map((b) => `<tr><td class="fig">${b.alt_m.toFixed(0)}–${(b.alt_m + 500).toFixed(0)} m</td><td class="fig num">${num(b.max_tas_kmh)}</td><td class="fig num">${num(b.best_climb_ms, 1)}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function renderPerfLive() {
   const el = document.getElementById("perfLive");
   if (!el || !snap) return;
   const btn = document.getElementById("testBtn") as HTMLButtonElement | null;
-  if (btn) btn.textContent = snap.test_mode ? "Stop test mode" : "Start test mode";
-  el.innerHTML = snap.test_mode
-    ? snap.test_perf ? perfTable(snap.test_perf) : `<p class="muted small">Test mode is on. Spawn in an aircraft (a test flight is ideal) and fly: climb on WEP, run level at different altitudes, do a full sustained turn.</p>`
-    : `<p class="muted small">Test mode is off.</p>`;
+  if (btn) {
+    btn.textContent = snap.test_mode ? "Stop test mode" : "Start test mode";
+    btn.classList.toggle("primary", !snap.test_mode);
+  }
+  const html = snap.test_mode
+    ? snap.test_perf ? perfTable(snap.test_perf) : `<p class="empty"><b>Test mode is on.</b> Spawn in an aircraft (a test flight is ideal) and fly: climb on WEP, run level at a few altitudes, then hold one full sustained turn.</p>`
+    : "";
+  if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
 }
 
 async function renderPerf() {
-  const all = await api<{ vehicle_id: string; vehicle_name: string; updated_at: string; data: Perf }[]>("/api/perf");
-  app.innerHTML = `<div class="grid">
-    <section class="card span-12"><div class="row"><h2 class="grow" style="margin:0">Test-flight analyzer</h2>
-      ${info?.is_local ? `<button class="primary" id="testBtn">…</button>` : ""}</div>
-      <p class="small muted">While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are merged per aircraft, and the WEP time feeds the in-battle WEP warning.</p>
+  app.innerHTML = loading(2);
+  let all: { vehicle_id: string; vehicle_name: string; updated_at: string; data: Perf }[];
+  try { all = await api("/api/perf"); } catch (e) { app.innerHTML = failed("test-flight results", e); return; }
+  if (tab !== "perf") return;
+  app.innerHTML = `<div class="stack">
+    <section class="plate"><div class="head"><h2 class="h">Test-flight analyzer</h2><span class="grow"></span>
+      ${info?.is_local ? `<button class="btn primary" id="testBtn">Start test mode</button>` : ""}</div>
+      <p class="intro">While test mode is on, every flight measures top speed and sustained climb per 500 m band, best turn time, time to altitude and how long WEP lasts. Results are merged per aircraft, and the WEP time feeds the in-battle WEP warning.</p>
       <div id="perfLive"></div>
     </section>
-    ${all.map((p) => `<section class="card span-6"><h2>${esc(p.vehicle_name)} <span class="muted small">· ${new Date(p.updated_at).toLocaleDateString()}</span></h2>${perfTable(p.data)}</section>`).join("")}
+    ${all.length
+      ? `<div class="cols two">${all.map((p) => `<section class="plate"><div class="head"><h2 class="h">${esc(p.vehicle_name)}</h2><span class="dim">${new Date(p.updated_at).toLocaleDateString()}</span></div>${perfTable(p.data)}</section>`).join("")}</div>`
+      : `<section class="plate"><p class="empty" style="padding:0"><b>No aircraft measured yet.</b> Start test mode, fly a test flight, and the results for that aircraft land here.</p></section>`}
   </div>`;
-  document.getElementById("testBtn")?.addEventListener("click", async () => {
-    await api("/api/test-mode", { method: "POST", body: JSON.stringify({ on: !snap?.test_mode }) });
+  document.getElementById("testBtn")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    b.disabled = true;
+    try { await api("/api/test-mode", { method: "POST", body: JSON.stringify({ on: !snap?.test_mode }) }); }
+    catch (err) { toast(`Couldn't switch test mode: ${err}`); }
+    finally { b.disabled = false; }
   });
   renderPerfLive();
 }
@@ -266,21 +497,21 @@ const field = (path: string, label: string, type: "text" | "number" | "check" | 
 const FIELDS: [string, ReturnType<typeof field>[]][] = [
   ["You", [
     field("player_name", "In-game nickname", "text", "Exactly as in the kill feed, without squadron tag."),
-    field("friends", "Friends / squadmates", "text", "Comma-separated. Always counted as your team."),
+    field("friends", "Friends and squadmates", "text", "Comma-separated. Always counted as your team."),
     field("mode", "Game mode", "select", "Which BR column to use.", [["arcade", "Arcade"], ["realistic", "Realistic"], ["simulator", "Simulator"]]),
-    field("lineup_br_override", "Lineup BR override", "number", "Leave empty to use the highest vehicle you spawn in. Set it if your lineup has a higher BR than what you fly/drive."),
+    field("lineup_br_override", "Lineup BR override", "number", "Leave empty to use the highest vehicle you spawn in. Set it if your lineup has a higher BR than what you fly or drive."),
   ]],
   ["Connection", [
     field("game_url", "Game API URL", "text", "Normally http://127.0.0.1:8111"),
     field("server_port", "Companion port", "number", "Restart the app after changing."),
-    field("lan_access", "Allow phone / tablet on Wi-Fi", "check", "Restart the app after changing. Settings stay editable only on this PC."),
+    field("lan_access", "Allow phone and tablet on Wi-Fi", "check", "Restart the app after changing. Settings stay editable only on this PC."),
     field("raw_capture", "Raw capture (debug)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 2 MB per minute of battle."),
   ]],
   ["Alerts", [
     field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number"),
     field("alerts.oil_temp_warn_c", "Oil temp limit (°C)", "number"),
     field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Used when no test-flight measurement exists for the aircraft."),
-    field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time < time to base × this."),
+    field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time is less than time to base times this."),
     field("alerts.sound", "Sound on critical alerts (overlay)", "check"),
   ]],
   ["Discord", [
@@ -289,25 +520,25 @@ const FIELDS: [string, ReturnType<typeof field>[]][] = [
     field("discord.bot_name", "Bot name", "text"),
   ]],
   ["Lights", [
-    field("lights.wooting", "Wooting keyboard RGB", "check", "Needs wooting-rgb-sdk.dll next to the app (or a full path below)."),
+    field("lights.wooting", "Wooting keyboard RGB", "check", "Needs wooting-rgb-sdk.dll next to the app, or a full path below."),
     field("lights.wooting_dll", "Wooting SDK DLL", "text"),
-    field("lights.webhook", "Smart-light webhook", "check", 'POSTs {"state": "hit|overheat|low_fuel|wep|idle"}, e.g. to a Home Assistant webhook.'),
+    field("lights.webhook", "Smart-light webhook", "check", 'POSTs {"state": "hit|overheat|low_fuel|wep|idle"}, for example to a Home Assistant webhook.'),
     field("lights.webhook_url", "Webhook URL", "text"),
   ]],
   ["Chat translator", [
     field("translator.provider", "Provider", "select", "", [["none", "Off"], ["libretranslate", "LibreTranslate"], ["deepl", "DeepL"]]),
     field("translator.url", "LibreTranslate URL", "text"),
     field("translator.api_key", "API key", "password"),
-    field("translator.target", "Translate into", "text", "Language code, e.g. en or pt."),
+    field("translator.target", "Translate into", "text", "Language code, for example en or pt."),
   ]],
   ["Overlay", [
-    field("overlay.show_tier", "Tier badge", "check"),
+    field("overlay.show_tier", "Matchmaking verdict", "check"),
     field("overlay.show_alerts", "Alerts", "check"),
-    field("overlay.show_flight", "Energy / turn / WEP", "check"),
-    field("overlay.show_fuel", "Fuel & time to base", "check"),
+    field("overlay.show_flight", "Energy, turn and WEP", "check"),
+    field("overlay.show_fuel", "Fuel and time to base", "check"),
     field("overlay.show_lineup", "Enemy lineup", "check"),
     field("overlay.show_chat", "Translated chat", "check"),
-    field("overlay.scale", "Scale", "number"),
+    field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger."),
   ]],
 ];
 
@@ -320,25 +551,28 @@ const setPath = (o: Cfg, p: string, v: unknown) => {
 
 async function renderSettings() {
   if (info && !info.is_local) {
-    app.innerHTML = `<div class="banner">Settings can only be changed on the PC running WT Companion.</div>`;
+    app.innerHTML = `<div class="notice"><p>Settings can only be changed on the PC running WT Companion.</p></div>`;
     return;
   }
-  const cfg = await api<Cfg>("/api/config");
+  app.innerHTML = loading(3);
+  let cfg: Cfg;
+  try { cfg = await api<Cfg>("/api/config"); } catch (e) { app.innerHTML = failed("settings", e); return; }
+  if (tab !== "settings") return;
   app.innerHTML = `<form class="settings" id="f">
-    ${FIELDS.map(([legend, fs]) => `<fieldset><legend>${legend}</legend>${fs.map((f) => {
+    ${FIELDS.map(([legend, fs]) => `<fieldset><legend><h2 class="h">${legend}</h2></legend>${fs.map((f) => {
       const v = getPath(cfg, f.path);
       const id = `f_${f.path.replace(/\./g, "_")}`;
       let input = "";
       if (f.type === "check") input = `<input type="checkbox" id="${id}" ${v ? "checked" : ""}>`;
       else if (f.type === "select") input = `<select id="${id}">${f.opts.map(([k, l]) => `<option value="${k}" ${v === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
       else input = `<input id="${id}" type="${f.type === "number" ? "number" : f.type}" step="any" value="${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}">`;
-      return `<label class="${f.type === "check" ? "check" : ""}">${f.label}${input}</label>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}`;
+      return `<div class="fld ${f.type === "check" ? "check" : ""}"><label for="${id}">${f.label}</label><div>${input}</div>${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ""}</div>`;
     }).join("")}</fieldset>`).join("")}
-    <div class="row">
-      <button class="primary" type="submit">Save</button>
-      <button type="button" id="dtest">Send Discord test</button>
-      <button type="button" id="brref">Update BR data</button>
-      <span class="small muted">Data folder: <span class="mono">${esc(info?.data_dir ?? "")}</span></span>
+    <div class="savebar">
+      <button class="btn primary" type="submit">Save settings</button>
+      <button class="btn" type="button" id="dtest">Send Discord test</button>
+      <button class="btn" type="button" id="brref">Update BR data</button>
+      <span class="path">Data folder ${esc(info?.data_dir ?? "")}</span>
     </div>
   </form>`;
   const form = document.getElementById("f") as HTMLFormElement;
@@ -355,28 +589,35 @@ async function renderSettings() {
     }
     return cfg;
   };
-  form.addEventListener("submit", async (e) => {
+  const busy = async (b: HTMLButtonElement, fn: () => Promise<void>) => {
+    b.disabled = true;
+    try { await fn(); } finally { b.disabled = false; }
+  };
+  form.addEventListener("submit", (e) => {
     e.preventDefault();
-    try {
-      const c = collect();
-      await api("/api/config", { method: "PUT", body: JSON.stringify(c) });
-      toast("Saved.");
-    } catch (err) { toast(`Save failed: ${err}`); }
+    busy(form.querySelector<HTMLButtonElement>("button[type=submit]")!, async () => {
+      try {
+        await api("/api/config", { method: "PUT", body: JSON.stringify(collect()) });
+        toast("Settings saved.");
+      } catch (err) { toast(`Couldn't save: ${err}`); }
+    });
   });
-  document.getElementById("dtest")!.addEventListener("click", async () => {
+  const dtest = document.getElementById("dtest") as HTMLButtonElement;
+  dtest.addEventListener("click", () => busy(dtest, async () => {
     try {
       await api("/api/config", { method: "PUT", body: JSON.stringify(collect()) });
       await api("/api/discord/test", { method: "POST" });
       toast("Test message sent to Discord.");
-    } catch (err) { toast(`Discord failed: ${err}`); }
-  });
-  document.getElementById("brref")!.addEventListener("click", async () => {
+    } catch (err) { toast(`Discord didn't accept it: ${err}`); }
+  }));
+  const brref = document.getElementById("brref") as HTMLButtonElement;
+  brref.addEventListener("click", () => busy(brref, async () => {
     toast("Downloading the latest BR data…");
     try {
       const r = await api<{ vehicles: number }>("/api/brdb/refresh", { method: "POST" });
       toast(`BR data updated: ${r.vehicles} vehicles.`);
-    } catch (err) { toast(`Update failed: ${err}`); }
-  });
+    } catch (err) { toast(`Couldn't update BR data: ${err}`); }
+  }));
 }
 
 render();
