@@ -79,6 +79,25 @@ pub struct Detail {
     /// Grid square size as a fraction of `metres`.
     pub grid_step: f64,
     pub spawns: PerSide<Vec<[f64; 2]>>,
+    /// Each side's best squares in the site's own order (its `ranked` list),
+    /// at most [`TOP_N`], with the side's average first-life score.
+    #[serde(default)]
+    pub top: PerSide<Vec<RankedSquare>>,
+    #[serde(default)]
+    pub mean_sp: PerSide<f64>,
+}
+
+/// How many squares per side the app shows.
+pub const TOP_N: usize = 3;
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct RankedSquare {
+    pub sq: String,
+    /// Mean points of first lives that passed through it.
+    pub sp: f64,
+    /// Where it is, in the site's words ("200 m south-east of B").
+    #[serde(default)]
+    pub near: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,11 +105,206 @@ struct RawDetail {
     metres: f64,
     grid: RawGrid,
     spawns: PerSide<Vec<[f64; 2]>>,
+    /// Position units per map: `dw` is in 1/q of the map.
+    #[serde(default = "default_q")]
+    q: f64,
+    #[serde(default)]
+    zones: BTreeMap<String, [f64; 2]>,
+    #[serde(default)]
+    sides: Option<PerSide<String>>,
+    #[serde(default)]
+    rules: RawRules,
+    /// Every first life the site has, one array per field.
+    #[serde(default)]
+    lives: RawLives,
+    /// The site's published ranking, on the maps that have one: only its
+    /// wording of where a square is ("200 m south-east of B") is used.
+    #[serde(default)]
+    check: Option<PerSide<RawCheck>>,
+}
+
+fn default_q() -> f64 {
+    10000.0
+}
+
+#[derive(Deserialize)]
+struct RawRules {
+    min_players: usize,
+    min_scored: usize,
+}
+
+impl Default for RawRules {
+    fn default() -> Self {
+        RawRules { min_players: 15, min_scored: 25 }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct RawLives {
+    /// 0 north, 1 south.
+    #[serde(default)]
+    s: Vec<Option<f64>>,
+    /// The player's identity was confirmed.
+    #[serde(default)]
+    ok: Vec<Option<f64>>,
+    /// An anti-air vehicle (left out of the spots).
+    #[serde(default)]
+    aa: Vec<Option<f64>>,
+    /// Points scored by the first death.
+    #[serde(default)]
+    sp: Vec<Option<f64>>,
+    /// Where the life spent its time, in 1/q of the map.
+    #[serde(default)]
+    dw: Vec<Option<[f64; 2]>>,
+    /// The square that life counts for (row * stride + column).
+    #[serde(default)]
+    dq: Vec<Option<usize>>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawCheck {
+    #[serde(default)]
+    areas: HashMap<String, RawArea>,
+}
+
+#[derive(Deserialize)]
+struct RawArea {
+    #[serde(rename = "where", default)]
+    near: Option<String>,
+}
+
+/// Python's round(): halves go to the even number. The site rounds this way,
+/// so the points here equal the site's.
+fn round_half_even(x: f64) -> f64 {
+    let f = x.floor();
+    if (x - f - 0.5).abs() < 1e-9 {
+        if f % 2.0 == 0.0 { f } else { f + 1.0 }
+    } else {
+        x.round()
+    }
+}
+
+impl RawDetail {
+    /// Rank one side's squares the way the site does (its `spots()` in app.js):
+    /// confirmed, non-AA first lives with a position, grouped by their square;
+    /// a square needs `min_players` lives and `min_scored` known scores, and
+    /// the order is mean points, best first. Returns the top [`TOP_N`] and the
+    /// side's own mean points.
+    fn rank(&self, south: bool) -> (Vec<RankedSquare>, f64) {
+        let l = &self.lives;
+        let flag = |v: &Vec<Option<f64>>, i: usize| v.get(i).copied().flatten().is_some_and(|x| x != 0.0);
+        let mut team = Vec::new();
+        let mut order: Vec<usize> = Vec::new();
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..l.s.len() {
+            if flag(&l.s, i) != south || !flag(&l.ok, i) || flag(&l.aa, i) || l.dw.get(i).copied().flatten().is_none() {
+                continue;
+            }
+            if let Some(sp) = l.sp.get(i).copied().flatten() {
+                team.push(sp);
+            }
+            if let Some(q) = l.dq.get(i).copied().flatten() {
+                groups.entry(q).or_insert_with(|| {
+                    order.push(q);
+                    Vec::new()
+                });
+                groups.get_mut(&q).unwrap().push(i);
+            }
+        }
+        let mean = |v: &[f64]| round_half_even(v.iter().sum::<f64>() / v.len() as f64);
+        let team = if team.is_empty() { 0.0 } else { mean(&team) };
+        let units = 1000.0 / self.q;
+        let mut ranked: Vec<(f64, RankedSquare)> = Vec::new();
+        for q in order {
+            let members = &groups[&q];
+            if members.len() < self.rules.min_players {
+                continue;
+            }
+            let sp: Vec<f64> = members.iter().filter_map(|&i| l.sp.get(i).copied().flatten()).collect();
+            if sp.len() < self.rules.min_scored {
+                continue;
+            }
+            let sq = self.square_name(q);
+            let near = self.check.as_ref().and_then(|c| {
+                let side = if south { &c.south } else { &c.north };
+                side.areas.get(&sq).and_then(|a| a.near.clone())
+            });
+            let near = near.or_else(|| {
+                let n = members.len() as f64;
+                let (x, y) = members.iter().fold((0.0, 0.0), |(x, y), &i| {
+                    let p = l.dw[i].unwrap_or_default();
+                    (x + p[0] * units, y + p[1] * units)
+                });
+                self.describe(x / n, y / n)
+            });
+            let sp = mean(&sp);
+            ranked.push((sp, RankedSquare { sq, sp, near }));
+        }
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        (ranked.into_iter().take(TOP_N).map(|(_, r)| r).collect(), team)
+    }
+
+    fn square_name(&self, q: usize) -> String {
+        let stride = self.grid.stride.unwrap_or(16).max(1);
+        let letters = self.grid.letters.as_deref().unwrap_or("ABCDEFGHIJKLMNOP");
+        let row = letters.chars().nth(q / stride).unwrap_or('?');
+        format!("{row}{}", q % stride + 1)
+    }
+
+    /// Where a point is, in the site's words (its `describe()`): from the
+    /// nearest capture zone or spawn, "on B" within 120 m, else
+    /// "200 m south-east of B". x, y in thousandths of the map, y down.
+    fn describe(&self, x: f64, y: f64) -> Option<String> {
+        let mut best: Option<(f64, String, f64, f64, bool)> = None;
+        let mut pick = |name: String, px: f64, py: f64, zone: bool| {
+            let d = (x - px).hypot(y - py);
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, name, px, py, zone));
+            }
+        };
+        for (z, p) in &self.zones {
+            pick(z.clone(), p[0] * 1000.0, p[1] * 1000.0, true);
+        }
+        for (south, spawns) in [(false, &self.spawns.north), (true, &self.spawns.south)] {
+            let word = match &self.sides {
+                Some(s) => if south { s.south.clone() } else { s.north.clone() },
+                None => if south { "South".into() } else { "North".into() },
+            };
+            for p in spawns {
+                pick(format!("the {} spawn", word.to_lowercase()), p[0] * 1000.0, p[1] * 1000.0, false);
+            }
+        }
+        let (d, name, bx, by, zone) = best?;
+        let m = d / 1000.0 * self.metres;
+        if m <= 120.0 {
+            return Some(if zone { format!("on {name}") } else { format!("at {name}") });
+        }
+        const DIRS: [&str; 8] = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"];
+        let ang = ((-(y - by)).atan2(x - bx).to_degrees() + 360.0) % 360.0;
+        let dir = DIRS[((ang + 22.5) / 45.0).floor() as usize % 8];
+        Some(format!("{} m {dir} of {name}", (m / 50.0).round() * 50.0))
+    }
+
+    fn into_detail(self) -> Detail {
+        let (north, north_mean) = self.rank(false);
+        let (south, south_mean) = self.rank(true);
+        Detail {
+            metres: self.metres,
+            grid_step: self.grid.step,
+            spawns: self.spawns,
+            top: PerSide { north, south },
+            mean_sp: PerSide { north: north_mean, south: south_mean },
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct RawGrid {
     step: f64,
+    #[serde(default)]
+    letters: Option<String>,
+    #[serde(default)]
+    stride: Option<usize>,
 }
 
 // ---------------------------------------------------------------- what the UI gets
@@ -111,6 +325,9 @@ pub struct SpotsView {
     pub best: Option<SpotView>,
     /// The enemy side's best spot: where the stats say they like to be.
     pub enemy_best: Option<SpotView>,
+    /// Each side's top squares: yours first, then the enemy's; North then South
+    /// while your side isn't known.
+    pub teams: Vec<TeamTop>,
     pub replays: Option<u32>,
     /// The game grid the squares are named in (world metres): its origin and
     /// cell size. A plane in a ground battle gets a bigger air map with another
@@ -118,6 +335,29 @@ pub struct SpotsView {
     /// map with this grid.
     pub grid_zero: [f64; 2],
     pub grid_step: f64,
+}
+
+/// One side's best squares.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TeamTop {
+    /// "north" or "south" in the site's terms.
+    pub side: String,
+    /// What the site calls it ("North", "South-east", …).
+    pub label: String,
+    /// Your side, the enemy's, or unknown (your spawn not recognised yet).
+    pub yours: Option<bool>,
+    pub spots: Vec<RankedSpot>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RankedSpot {
+    /// 1, 2, 3.
+    pub rank: u8,
+    pub sq: String,
+    pub points: f64,
+    /// Percent above that side's average first life.
+    pub gain_pct: f64,
+    pub near: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -291,6 +531,32 @@ pub fn view(m: &IndexMap, d: &Detail, facts: &MapFacts) -> SpotsView {
         })
     };
     let enemy = side.map(|s| if s == "north" { "south" } else { "north" });
+    let team = |s: &str, yours: Option<bool>| {
+        let (top, mean) = if s == "north" { (&d.top.north, d.mean_sp.north) } else { (&d.top.south, d.mean_sp.south) };
+        TeamTop {
+            side: s.to_string(),
+            label: label(s).unwrap_or_else(|| if s == "north" { "North".into() } else { "South".into() }),
+            yours,
+            spots: top
+                .iter()
+                .enumerate()
+                .map(|(i, r)| RankedSpot {
+                    rank: i as u8 + 1,
+                    sq: r.sq.clone(),
+                    points: r.sp.round(),
+                    gain_pct: if mean > 0.0 { ((r.sp - mean) / mean * 100.0).round() } else { 0.0 },
+                    near: r.near.clone(),
+                })
+                .collect(),
+        }
+    };
+    let teams: Vec<TeamTop> = match (side, enemy) {
+        (Some(s), Some(e)) => vec![team(s, Some(true)), team(e, Some(false))],
+        _ => vec![team("north", None), team("south", None)],
+    }
+    .into_iter()
+    .filter(|t| !t.spots.is_empty())
+    .collect();
     SpotsView {
         key: m.key.clone(),
         name: m.name.clone(),
@@ -301,6 +567,7 @@ pub fn view(m: &IndexMap, d: &Detail, facts: &MapFacts) -> SpotsView {
         enemy_label: enemy.and_then(label),
         best: side.and_then(spot),
         enemy_best: enemy.and_then(spot),
+        teams,
         replays: m.replays,
         grid_zero: facts.frame.zero,
         grid_step: facts.frame.step,
@@ -374,7 +641,8 @@ impl ThunderSpots {
         if let Some(d) = self.details.lock().await.get(key) {
             return Some(d.clone());
         }
-        let file = self.dir.join(format!("{key}.json"));
+        // ".2": this copy carries each side's ranked squares; older copies don't.
+        let file = self.dir.join(format!("{key}.2.json"));
         #[derive(Deserialize, Serialize)]
         struct Stored {
             version: String,
@@ -385,7 +653,7 @@ impl ThunderSpots {
             Some(s) if s.version == version => s.detail,
             stale => match self.get(&format!("data/{key}.json?v={version}")).await.and_then(|s| Ok(serde_json::from_str::<RawDetail>(&s)?)) {
                 Ok(r) => {
-                    let detail = Detail { metres: r.metres, grid_step: r.grid.step, spawns: r.spawns };
+                    let detail = r.into_detail();
                     let s = Stored { version: version.to_string(), detail: detail.clone() };
                     let _ = std::fs::create_dir_all(&self.dir);
                     let _ = std::fs::write(&file, serde_json::to_string(&s).unwrap_or_default());
@@ -501,12 +769,67 @@ mod tests {
     }
 
     #[test]
+    fn ranks_each_sides_squares_like_the_site() {
+        // Five lives per square, the rules lowered to match. North (s 0):
+        // E4 (q 67) scores 700 on average, E6 (q 69) 900 but on too few known
+        // scores, D5 (q 52) 500, D1 (q 48) 400; one AA life and one unconfirmed
+        // life don't count. South has nobody.
+        let mut s = vec![];
+        let mut ok = vec![];
+        let mut aa = vec![];
+        let mut sp = vec![];
+        let mut dw = vec![];
+        let mut dq = vec![];
+        let mut add = |q: usize, score: Option<f64>, at: [f64; 2], good: bool, anti_air: bool| {
+            s.push(0);
+            ok.push(good as u8);
+            aa.push(anti_air as u8);
+            sp.push(score);
+            dw.push(at);
+            dq.push(q);
+        };
+        for k in 0..5 {
+            add(67, Some(650.0 + 25.0 * k as f64), [4700.0, 6100.0], true, false); // 700, 200 m east-ish of B
+            add(69, if k < 2 { Some(900.0) } else { None }, [5000.0, 7600.0], true, false);
+            add(52, Some(500.0), [3700.0, 5000.0], true, false); // on B
+            add(48, Some(400.0), [3700.0, 1300.0], true, false); // near the north spawn
+        }
+        add(52, Some(5000.0), [3700.0, 5000.0], true, true); // AA
+        add(52, Some(5000.0), [3700.0, 5000.0], false, false); // unconfirmed
+        let raw: RawDetail = serde_json::from_value(serde_json::json!({
+            "metres": 1500, "q": 10000, "grid": {"step": 0.133333, "letters": "ABCDEFGHIJKLMNOP", "stride": 16},
+            "zones": {"A": [0.126, 0.502], "B": [0.3663, 0.5023], "C": [0.698, 0.499]},
+            "spawns": {"north": [[0.3746, 0.1047]], "south": [[0.2898, 0.872]]},
+            "sides": {"north": "North", "south": "South"},
+            "rules": {"min_players": 5, "min_scored": 3},
+            "lives": {"s": s, "ok": ok, "aa": aa, "sp": sp, "dw": dw, "dq": dq},
+            "check": {"north": {"areas": {"E4": {"where": "200 m south-east of B"}}}, "south": {"areas": {}}}
+        }))
+        .unwrap();
+        let d = raw.into_detail();
+        let top: Vec<_> = d.top.north.iter().map(|r| (r.sq.as_str(), r.sp, r.near.as_deref().unwrap_or(""))).collect();
+        assert_eq!(top, [("E4", 700.0, "200 m south-east of B"), ("D5", 500.0, "on B"), ("D1", 400.0, "at the north spawn")]);
+        // The side's mean takes every counted life, the ones in unranked squares too.
+        assert_eq!(d.mean_sp.north, round_half_even((5.0 * 700.0 + 2.0 * 900.0 + 5.0 * 500.0 + 5.0 * 400.0) / 17.0));
+        assert!(d.top.south.is_empty());
+        assert_eq!((round_half_even(2.5), round_half_even(3.5), round_half_even(2.4)), (2.0, 4.0, 2.0));
+    }
+
+    #[test]
     fn finds_your_spawn_and_places_spots_on_the_game_map() {
         let f = frame(0.0, 2048.0, [124.0, 1924.0], 250.0);
         let d = Detail {
             metres: 1800.0,
             grid_step: 0.138889,
             spawns: PerSide { north: vec![[0.1655, 0.0779], [0.7765, 0.079]], south: vec![[0.1871, 0.9574], [0.8072, 0.9517]] },
+            top: PerSide {
+                north: vec![RankedSquare { sq: "E4".into(), sp: 700.0, near: Some("on B".into()) }],
+                south: vec![
+                    RankedSquare { sq: "D4".into(), sp: 900.0, near: None },
+                    RankedSquare { sq: "D3".into(), sp: 600.0, near: Some("west of B".into()) },
+                ],
+            },
+            mean_sp: PerSide { north: 500.0, south: 450.0 },
         };
         // Friendly tank spawns from the Flanders battle: bottom of the map.
         let ours = [[0.776, 0.8957], [0.7648, 0.8981], [0.2249, 0.9024]];
@@ -522,6 +845,14 @@ mod tests {
         assert_eq!(v.best.as_ref().unwrap().sq, "D4");
         assert_eq!(v.enemy_best.as_ref().unwrap().sq, "E4");
         assert_eq!(v.url, "https://thunderspots.com/#flanders/spots");
+        // Top squares: yours (south) first, gain over that side's average.
+        assert_eq!(v.teams.len(), 2);
+        assert_eq!((v.teams[0].side.as_str(), v.teams[0].yours), ("south", Some(true)));
+        assert_eq!(v.teams[0].spots.iter().map(|s| (s.rank, s.sq.as_str(), s.gain_pct)).collect::<Vec<_>>(), [(1, "D4", 100.0), (2, "D3", 33.0)]);
+        assert_eq!((v.teams[1].side.as_str(), v.teams[1].yours), ("north", Some(false)));
+        // Side unknown: both, North first, neither marked as yours.
+        let blind = view(flanders, &d, &MapFacts { friendly_spawns: vec![], ..facts.clone() });
+        assert_eq!(blind.teams.iter().map(|t| (t.side.as_str(), t.yours)).collect::<Vec<_>>(), [("north", None), ("south", None)]);
         // Round trip between the two frames.
         let uv = v.best.unwrap().uv;
         let back = f.to_site(uv[0], uv[1], 1800.0);

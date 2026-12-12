@@ -67,7 +67,16 @@ export interface SpotsView {
   key: string; name: string; mode: string; url: string;
   side: string | null; side_label: string | null; enemy_label: string | null;
   best: SpotView | null; enemy_best: SpotView | null; replays: number | null;
+  /** Each side's top 3 squares: yours first, then the enemy's; North then South while your side is unknown. */
+  teams: TeamTop[];
 }
+export interface TeamTop {
+  side: string; label: string;
+  /** true = your side, false = the enemy's, null = your spawn not recognised yet. */
+  yours: boolean | null;
+  spots: RankedSpot[];
+}
+export interface RankedSpot { rank: number; sq: string; points: number; gain_pct: number; near: string | null }
 export interface SessionTotals {
   battles: number; kills: number; deaths: number; uptiers: number; full_uptiers: number; top_or_down: number;
   since: number | null;

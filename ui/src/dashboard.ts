@@ -2,7 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
-  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotView, type SpotsView, type Tier, climbText } from "./common";
+  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotsView, type TeamTop, type Tier, climbText } from "./common";
 import { TacMap } from "./tacmap";
 
 const app = document.getElementById("app")!;
@@ -505,14 +505,19 @@ function renderSpots(s: Snapshot, v: LiveView) {
     patch("lv-spots-credit", "");
     return;
   }
-  const spot = (label: string, x: SpotView | null, cls: string) => x
-    ? `<div class="${cls}"><span class="lab">${label}</span><span class="fig">${esc(x.sq)}<small>+${x.gain_pct}%</small></span></div>`
-    : "";
+  // Each side's top 3 squares in two columns: yours, then the enemy's.
+  const team = (t: TeamTop) => {
+    const cls = t.yours == null ? "" : t.yours ? "you" : "foe";
+    const head = t.yours == null ? `${esc(t.label)} spawn` : t.yours ? `Your side · ${esc(t.label)}` : `Enemy · ${esc(t.label)}`;
+    return `<div class="team ${cls}"><span class="lab">${head}</span><ol>${t.spots.map((r) =>
+      `<li><span class="rk">${r.rank}</span><span class="fig">${esc(r.sq)}<small>${r.gain_pct >= 0 ? "+" : ""}${r.gain_pct}%</small></span>${r.near ? `<span class="near">${esc(r.near)}</span>` : ""}</li>`).join("")}</ol></div>`;
+  };
+  const known = sp.teams.some((t) => t.yours != null);
   patch("lv-spots-top", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">Open on ThunderSpots <span aria-hidden="true">↗</span></a></div>
     <p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p>
-    ${sp.best || sp.enemy_best
-      ? `<div class="figs">${spot("Your best spot", sp.best, "you")}${spot("Enemy best spot", sp.enemy_best, "foe")}</div>`
-      : `<p class="dim">Your spawn wasn't recognised; open the map on ThunderSpots for both sides.</p>`}`);
+    ${sp.teams.length
+      ? `${known ? "" : `<p class="dim">Your spawn isn't recognised yet, so both sides are shown.</p>`}<div class="tops">${sp.teams.map(team).join("")}</div>`
+      : `<p class="dim">No spots for this map yet; open it on ThunderSpots.</p>`}`);
   patch("lv-spots-credit", `<p class="credit">Where first lives score most${sp.replays ? `, from ${sp.replays} replays` : ""}. Data: ThunderSpots by Narzgel WT.</p>`);
 }
 

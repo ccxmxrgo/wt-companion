@@ -73,7 +73,7 @@ are clean on Windows; repo pushed to private `ccxmxrgo/wt-companion` (branch `ma
 workflow at `.github/workflows/build.yml`, `.gitattributes` forces LF.
 
 Done on Windows since then (2026-12-11):
-- Desktop app built, installed (`%LOCALAPPDATA%\Programs\WT Companion\`) and played with
+- Desktop app built, installed (`%LOCALAPPDATA%\WT Companion\`) and played with
   in real battles. Raw captures of real ground battles live in
   `%APPDATA%\wt-companion\captures\<time>\raw.jsonl` (writer `wt-core/src/capture.rs`,
   reader `wt_api::capture`); replay them with `wt-mock --replay`. `--speed N` also
@@ -102,6 +102,12 @@ Done on Windows since then (2026-12-11):
   capture zones and needs every zone within 0.01; `lookup` then checks size and grid
   step against the map's own file. Verified exact on real Flanders, Sinai and Cargo Port
   battles; uncovered maps and one-zone modes stay unmatched (tests cover all 14 maps). The site only has three-zone Domination (16 maps on 2026-12-11), so a Conquest battle (one zone, judged after 20 s) never matches; `lookup` returns a `Miss` and the Map panel shows `Snapshot.spots_note` instead of staying silent. Spawn points blink out for a moment when the real map loads (6–8 s in), so the lookup waits for a friendly spawn or your marker (up to 30 s) and re-asks every 10 s for two minutes while the side is unknown.
+  Top 3 per side (`SpotsView.teams`): ranked the site's own way (its `spots()` in app.js): confirmed
+  non-AA first lives with a position, grouped by their square (`lives.dq`), at least `rules.min_players`
+  lives and `rules.min_scored` known scores, ordered by mean points rounded half-to-even. Only 10 of the
+  16 map files publish that ranking (`check`), so it's computed from `lives` for all; it equals the
+  site's best spot on all 16 and its whole ranking on the 10 (checked 2026-12-12). The "where" text is
+  the site's own when published, else its `describe()` ported.
   Side = vote of friendly `respawn_base_tank` points. Only `data/maps.json` (daily) and a
   slim copy of `data/<map>.json` per site version are fetched/cached. Links open through
   loopback-only `POST /api/open-url`, which only allows the ThunderSpots site.

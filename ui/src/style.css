@@ -247,8 +247,18 @@ main { max-width: 1680px; margin: 0 auto; padding: 24px 32px 48px; }
 .spots .head .ext { margin-left: auto; font: 600 13px/1 var(--ui); color: var(--ink-2); }
 .spots .mapname { margin: 0 0 16px; color: var(--ink-2); }
 .spots .mapname b { font: 700 24px/1 var(--fig); letter-spacing: .02em; text-transform: uppercase; color: var(--ink); margin-right: 6px; }
-.spots .you .fig { color: var(--yellow); }
-.spots .foe .fig { color: var(--red); }
+/* Top 3 squares per side: two columns, rank, square, gain, where it is. */
+.spots .tops { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.spots .team .lab { display: block; margin-bottom: 6px; }
+.spots .team ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.spots .team li { display: grid; grid-template-columns: 14px auto; column-gap: 8px; align-items: baseline; }
+.spots .team .rk { font: 700 15px/1 var(--fig); color: var(--ink-3); }
+.spots .team .fig { font-size: 22px; line-height: 1; }
+.spots .team li:first-child .fig { font-size: 30px; }
+.spots .team .fig small { font-size: 14px; color: var(--ink-3); margin-left: 6px; letter-spacing: 0.04em; }
+.spots .team .near { grid-column: 2; font-size: 12px; line-height: 1.35; color: var(--ink-3); }
+.spots .you .fig, .spots .you .lab { color: var(--yellow); }
+.spots .foe .fig, .spots .foe .lab { color: var(--red); }
 /* The map picture: the game's own map with your best square and the enemy's.
    Clicking it opens the full tactical map. */
 .spots .spotmap { position: relative; display: block; margin-top: 18px; background: var(--ground); }

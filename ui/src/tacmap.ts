@@ -211,7 +211,8 @@ export class TacMap {
       { const n = Math.floor((g.y1 - zeroY) / step + 1e-6); const y = zeroY + n * step;
         if (y > g.y0 && y < g.y1 - 1e-6) { const [, Y] = P(0, y); ctx.beginPath(); ctx.moveTo(gx, Y); ctx.lineTo(gx1, Y); ctx.stroke(); } }
 
-      // ThunderSpots: outline your side's best square (yellow) and the enemy side's (red).
+      // ThunderSpots: outline each side's top 3 squares, yours in yellow and the enemy's in red
+      // (both in ink while your spawn isn't known), the best one of each side thicker.
       // Only on the map whose grid ThunderSpots matched: in a plane the game
       // swaps to the air map, where the same square names are other places.
       const sameGrid = (s: NonNullable<Snapshot["spots"]>) => !!m.grid_zero && !!m.grid_steps
@@ -222,29 +223,36 @@ export class TacMap {
         const row = sq.charCodeAt(0) - 65, col = Number(sq.slice(1)) - 1;
         return row >= 0 && col >= 0 ? [zeroX + col * step, zeroY + row * step] as const : null;
       };
-      // Each square gets a dashed outline and a label tab outside it. Yours goes
-      // above your square; the enemy's goes below theirs, or above when that
-      // would land on yours (the two best squares are often neighbours).
-      const tabFor = (sq: string | undefined, color: string, label: string): [number, number, number, string] | null => {
-        const cell = sq ? cellOf(sq) : null;
-        if (!cell) return null;
-        const [X, Y] = P(cell[0], cell[1]);
-        ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]);
-        ctx.strokeRect(X + 2, Y + 2, step * S - 4, step * S - 4);
-        ctx.setLineDash([]);
-        return [X, Y, step * S, `${label} ${sq}`];
-      };
+      // Each square gets a dashed outline and a label tab with its rank ("1 E4").
+      // The tab goes above the square, else below it, else just inside its top,
+      // whichever doesn't land on a tab already placed; the best squares are
+      // placed first, so they get the clear spots. An enemy square that is also
+      // one of yours is outlined a little further in, so both outlines show.
       ctx.save();
       ctx.font = "700 13px \"Barlow Condensed\", system-ui";
       if (sp) {
-        const mine = tabFor(sp.best?.sq, YELLOW, compact ? "YOURS" : "YOUR BEST");
-        const foe = tabFor(sp.enemy_best?.sq, RED, compact ? "ENEMY" : "ENEMY BEST");
-        if (mine) tabs.push({ x: mine[0] + 2, y: mine[1] - 15, w: ctx.measureText(mine[3]).width + 10, t: mine[3], color: YELLOW });
-        if (foe) {
-          const w = ctx.measureText(foe[3]).width + 10;
-          const below = { x: foe[0] + 2, y: foe[1] + foe[2] - 2, w, t: foe[3], color: RED };
-          const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + 17 && o.y < q.y + 17);
-          tabs.push(hit(below) ? { ...below, y: foe[1] - 15 } : below);
+        const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + 17 && o.y < q.y + 17);
+        const known = sp.teams.some((t) => t.yours != null);
+        const colorOf = (yours: boolean | null) => yours == null ? INK : yours ? YELLOW : RED;
+        const tag = (side: string) => known ? "" : side === "north" ? "N" : "S";
+        const outlined = new Set<string>();
+        for (let rank = 1; rank <= 3; rank++) {
+          for (const t of sp.teams) {
+            const r = t.spots.find((x) => x.rank === rank);
+            const cell = r ? cellOf(r.sq) : null;
+            if (!r || !cell) continue;
+            const [X, Y] = P(cell[0], cell[1]);
+            const size = step * S, color = colorOf(t.yours);
+            const inset = outlined.has(r.sq) ? 6 : 2;
+            outlined.add(r.sq);
+            ctx.strokeStyle = color; ctx.lineWidth = rank === 1 ? 2.5 : 1.5; ctx.setLineDash(rank === 1 ? [7, 5] : [4, 4]);
+            ctx.strokeRect(X + inset, Y + inset, size - inset * 2, size - inset * 2);
+            ctx.setLineDash([]);
+            const text = `${tag(t.side)}${rank} ${r.sq}`;
+            const w = ctx.measureText(text).width + 10;
+            const spots = [Y - 15, Y + size - 2, Y + inset + 1].map((y) => ({ x: X + inset, y, w, t: text, color }));
+            tabs.push(spots.find((q) => !hit(q)) ?? spots[0]);
+          }
         }
       }
       ctx.restore();
@@ -265,9 +273,13 @@ export class TacMap {
         ctx.lineWidth = 3;
         ctx.strokeStyle = "rgba(17,19,21,.85)";
         ctx.fillStyle = INK;
-        const credit = `${sp.name} · best spots from ThunderSpots`;
-        // Credit under the grid's bottom-left corner, kept on screen when panned.
-        const cx = Math.max(gx, 8), cy = Math.min(gy1 + 20, H - 10);
+        const legend = sp.teams.some((t) => t.yours != null) ? "ThunderSpots top 3: yellow yours, red enemy" : "ThunderSpots top 3 per side";
+        // Credit under the grid's bottom-left corner, kept on screen when panned
+        // and clear of the phone map's hint along the bottom edge. A narrow
+        // screen drops the map name, then the legend.
+        const cx = Math.max(gx, 8), cy = Math.min(gy1 + 20, H - 48);
+        const credit = [`${sp.name} · ${legend}`, legend, "ThunderSpots top 3"]
+          .find((t) => cx + ctx.measureText(t).width <= W - 8) ?? "ThunderSpots top 3";
         ctx.strokeText(credit, cx, cy);
         ctx.fillText(credit, cx, cy);
       }
@@ -300,7 +312,7 @@ export class TacMap {
     ctx.font = "700 13px \"Barlow Condensed\", system-ui";
     for (const tb of tabs) {
       ctx.fillStyle = tb.color; ctx.fillRect(tb.x, tb.y, tb.w, 17);
-      ctx.fillStyle = tb.color === YELLOW ? "#15130b" : "#160604";
+      ctx.fillStyle = tb.color === RED ? "#160604" : "#15130b";
       ctx.fillText(tb.t, tb.x + 5, tb.y + 13);
     }
     ctx.lineWidth = 1;
@@ -348,8 +360,7 @@ export class TacMap {
     const s = this.snap, m = s?.map;
     if (!m) return "Map: no battle running.";
     const sp = s?.spots;
-    const best = sp?.best ? ` Your side's best square ${sp.best.sq}.` : "";
-    const foe = sp?.enemy_best ? ` Enemy side's best square ${sp.enemy_best.sq}.` : "";
-    return `Map${sp ? ` of ${sp.name}` : ""} with your position and the capture zones.${best}${foe}`;
+    const tops = (sp?.teams ?? []).map((t) => ` ${t.yours == null ? t.label : t.yours ? "Your side's" : "Enemy side's"} best squares: ${t.spots.map((x) => x.sq).join(", ")}.`).join("");
+    return `Map${sp ? ` of ${sp.name}` : ""} with your position and the capture zones.${tops}`;
   }
 }

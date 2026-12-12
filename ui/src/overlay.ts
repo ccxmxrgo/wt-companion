@@ -51,6 +51,8 @@ body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans
 .w.chat { max-width: 460px; white-space: normal; display: grid; gap: 3px; }
 .spots .r { display: flex; gap: 14px; margin-top: 4px; align-items: baseline; }
 .spots .fig { font-size: 20px; line-height: 1; margin-right: 4px; }
+.spots .fig.sub { font-size: 16px; }
+.spots .r .lab { min-width: 44px; }
 .spots .you { color: #f2c230; }
 .spots .foe { color: #e5533f; }
 .chat .l { font-size: 13px; }
@@ -208,10 +210,11 @@ function render(s: Snapshot) {
     : "";
 
   const sp = s.spots;
-  const spots = o.show_spots && sp && (sp.best || sp.enemy_best) && s.battle_time_s < SPOTS_FOR_S
-    ? `<div class="lab">${esc(sp.name)}${sp.side_label ? ` · you: ${esc(sp.side_label)}` : ""}</div><div class="r">${
-        sp.best ? `<span><span class="fig you">${esc(sp.best.sq)}</span><span class="lab">your best</span></span>` : ""}${
-        sp.enemy_best ? `<span><span class="fig foe">${esc(sp.enemy_best.sq)}</span><span class="lab">enemy best</span></span>` : ""}</div>`
+  // Each side's top 3 squares, best first: a row for yours, a row for the enemy's.
+  const spots = o.show_spots && sp && sp.teams.length && s.battle_time_s < SPOTS_FOR_S
+    ? `<div class="lab">${esc(sp.name)}${sp.side_label ? ` · you: ${esc(sp.side_label)}` : ""}</div>${sp.teams.map((t) =>
+        `<div class="r"><span class="lab">${t.yours == null ? esc(t.label) : t.yours ? "yours" : "enemy"}</span>${t.spots.map((r) =>
+          `<span class="fig ${t.yours == null ? "" : t.yours ? "you" : "foe"}${r.rank > 1 ? " sub" : ""}">${esc(r.sq)}</span>`).join("")}</div>`).join("")}`
     : "";
 
   widget("alerts", alerts, edit && o.show_alerts);
