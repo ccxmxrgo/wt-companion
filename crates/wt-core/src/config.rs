@@ -35,6 +35,8 @@ pub struct Config {
     pub open_dashboard_on_start: bool,
     /// Desktop app: start with Windows (in the tray).
     pub start_with_windows: bool,
+    /// Desktop app: install new versions by itself, never during a battle.
+    pub auto_update: bool,
     /// Look up ground maps on ThunderSpots (thunderspots.com) for the best spots.
     pub thunderspots: bool,
 }
@@ -57,6 +59,7 @@ impl Default for Config {
             raw_capture: false,
             open_dashboard_on_start: true,
             start_with_windows: false,
+            auto_update: true,
             thunderspots: true,
         }
     }
@@ -174,8 +177,11 @@ pub struct OverlayConfig {
     pub opacity: f64,
     /// Screen edge the widget column sits on: "left" or "right".
     pub anchor: String,
-    /// Where the column starts, in percent of the screen height from the top.
+    /// Where the column starts in a tank or ship, in percent of the screen height
+    /// from the top: above the game's chat.
     pub top_pct: f64,
+    /// The same while you fly: below the game's flight instruments.
+    pub top_pct_air: f64,
     /// ThunderSpots best spots for your side, for the first minutes of a battle.
     pub show_spots: bool,
 }
@@ -192,7 +198,8 @@ impl Default for OverlayConfig {
             scale: 1.0,
             opacity: 0.8,
             anchor: "left".into(),
-            top_pct: 38.0,
+            top_pct: 50.0,
+            top_pct_air: 60.0,
             show_spots: true,
         }
     }
@@ -263,6 +270,13 @@ pub fn strip_tag(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_height_from_an_older_config_is_kept() {
+        let c: Config = serde_json::from_str(r#"{"overlay":{"top_pct":45.0}}"#).unwrap();
+        assert_eq!(c.overlay.top_pct, 45.0);
+        assert_eq!(c.overlay.top_pct_air, 60.0);
+    }
 
     #[test]
     fn strips_squad_tags() {

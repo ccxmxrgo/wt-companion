@@ -54,8 +54,9 @@ LICENSE).
 3. Start WT Companion. The dashboard opens: go to **Settings** and enter your in-game
    nickname (without your squadron tag), plus any friends you usually squad with.
 4. Play. The overlay is click-through and only shows during battles. Its widgets stack in
-   one column on the left edge, at 38% of the screen height, away from the game's own
-   HUD; **Settings → Overlay** moves the column to the right edge, changes where it starts
+   one column on the left edge, away from the game's own HUD: at 50% of the screen height
+   in tanks and ships (above the chat) and at 60% while you fly (below the flight
+   instruments). **Settings → Overlay** moves the column to the right edge, changes where it starts
    and how see-through it is. The matchmaking verdict shrinks to a small chip 40 seconds
    after it last changed.
 
@@ -68,10 +69,12 @@ The app lives in the system tray. Click it to open the dashboard; right-click fo
 - **Check for updates** / **Install update x.y.z**
 - **Quit WT Companion**
 
-Updates: the app checks GitHub Releases 30 seconds after it starts and every 6 hours. When
-a new version is out, the tray item and a button beside the status in the dashboard header
-offer it; nothing installs until you click. Updates are signed, and the app refuses one
-whose signature doesn't match.
+Updates: the app checks GitHub Releases when it starts and every 6 hours, and installs a new
+version by itself: right after it starts, or once the game has been closed for a minute.
+Never during a battle or while you are using the dashboard. The tray item and a button in
+the dashboard header install it sooner, and **Settings → App → Update by itself** turns the
+automatic part off. Updates are signed, and the app refuses one whose signature doesn't
+match.
 
 Your maps (Stats tab): every battle you play is placed on its map, so you can see where
 you drive or fly most, where your kills were and where you died. Maps ThunderSpots knows

@@ -12,7 +12,8 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -24,6 +25,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use wt_core::config::{app_dir, Config};
+use wt_core::update::{may_install, Moment, Tried};
 use wt_core::Engine;
 
 struct AppState {
@@ -39,9 +41,20 @@ struct UpdateItem(MenuItem<tauri::Wry>);
 
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
+/// An update button was clicked while the automatic download was running.
+static INSTALL_NOW: AtomicBool = AtomicBool::new(false);
+
+/// An update that is downloaded and waits for a good moment to install.
+static READY: Mutex<Option<(Update, Vec<u8>)>> = Mutex::new(None);
+
+fn take_ready() -> Option<(Update, Vec<u8>)> {
+    READY.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
 /// Look for a newer release on GitHub (`plugins.updater` in tauri.conf.json).
-/// Checks 30 s after start and every 6 hours; the tray item and the dashboard
-/// offer the install, nothing installs by itself.
+/// Checks 10 s after start and every 6 hours, and installs what it finds when
+/// that disturbs nobody (`auto_update`). The tray item and the dashboard offer it
+/// too, for right now.
 fn start_update_checks(app: AppHandle, engine: Engine) {
     {
         let (app, engine) = (app.clone(), engine.clone());
@@ -52,10 +65,15 @@ fn start_update_checks(app: AppHandle, engine: Engine) {
             }
         });
     }
+    let started = Instant::now();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
         loop {
-            check_update(&app, false).await;
+            if let Some(u) = check_update(&app, false).await {
+                if engine.config().auto_update {
+                    auto_update(&app, &engine, u, started).await;
+                }
+            }
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     });
@@ -103,37 +121,119 @@ async fn check_update(app: &AppHandle, manual: bool) -> Option<Update> {
     }
 }
 
-/// Download the update, then hand over to its installer, which closes this copy
-/// and starts the new one.
-async fn install_update(app: AppHandle) {
-    let Some(u) = check_update(&app, true).await else { return };
+/// Download the update in the background, wait for a moment that disturbs nobody
+/// and install it. Clicking an update button meanwhile installs it at once.
+async fn auto_update(app: &AppHandle, engine: &Engine, u: Update, started: Instant) {
+    let version = u.version.clone();
+    if Tried::load(&app_dir()).is_some_and(|t| t.version == version) {
+        tracing::warn!("update {version} didn't install last time; leaving it to the update button");
+        return;
+    }
     if UPDATING.swap(true, Ordering::SeqCst) {
         return;
     }
-    set_update_text(&app, &format!("Downloading update {}…", u.version), false);
-    match u.download(|_, _| {}, || {}).await {
-        Ok(bytes) => {
-            QUITTING.store(true, Ordering::SeqCst);
-            for w in app.webview_windows().values() {
-                if w.label() != "overlay" {
-                    save_placement(w);
-                }
-            }
-            if let Err(e) = u.install(bytes) {
-                tracing::warn!("update install: {e}");
-                QUITTING.store(false, Ordering::SeqCst);
-                UPDATING.store(false, Ordering::SeqCst);
-                set_update_text(&app, "Update failed (try again)", true);
-                return;
-            }
-            app.restart();
-        }
+    INSTALL_NOW.store(false, Ordering::SeqCst);
+    let got = u.download(|_, _| {}, || {}).await;
+    UPDATING.store(false, Ordering::SeqCst);
+    match got {
+        Ok(bytes) => *READY.lock().unwrap_or_else(PoisonError::into_inner) = Some((u, bytes)),
         Err(e) => {
             tracing::warn!("update download: {e}");
-            UPDATING.store(false, Ordering::SeqCst);
-            set_update_text(&app, "Update failed (try again)", true);
+            return;
         }
     }
+    tracing::info!("update {version} downloaded; installing it when nothing is going on");
+    let dashboard = || app.get_webview_window("main");
+    let mut closed_since: Option<Instant> = None;
+    loop {
+        // Installed by hand meanwhile, or the setting was turned off.
+        if READY.lock().unwrap_or_else(PoisonError::into_inner).is_none() || !engine.config().auto_update {
+            return;
+        }
+        if INSTALL_NOW.swap(false, Ordering::SeqCst) {
+            break;
+        }
+        if let Some(m) = Moment::from_snapshot(&engine.snapshot_json()) {
+            closed_since = if m.connected { None } else { closed_since.or_else(|| Some(Instant::now())) };
+            let uptime = started.elapsed();
+            let using_dashboard =
+                uptime > wt_core::update::JUST_STARTED && dashboard().is_some_and(|w| w.is_focused().unwrap_or(false));
+            let busy = engine.overlay_edit() || engine.test_mode() || using_dashboard;
+            if may_install(m, busy, uptime, closed_since.map(|t| t.elapsed()).unwrap_or_default()) {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some((u, bytes)) = take_ready() else {
+        UPDATING.store(false, Ordering::SeqCst);
+        return;
+    };
+    let dashboard_open = dashboard().is_some_and(|w| w.is_visible().unwrap_or(false));
+    if let Err(e) = (Tried { version, dashboard_open }).save(&app_dir()) {
+        // Without the note a broken update could install again on every start.
+        tracing::warn!("automatic update skipped, can't write the data folder: {e}");
+        UPDATING.store(false, Ordering::SeqCst);
+        return;
+    }
+    run_installer(app, u, bytes);
+}
+
+/// Install now: the update that is already downloaded, or download it first.
+async fn install_update(app: AppHandle) {
+    if UPDATING.load(Ordering::SeqCst) {
+        // Being downloaded already: install it as soon as it is here.
+        INSTALL_NOW.store(true, Ordering::SeqCst);
+        return;
+    }
+    let (u, bytes) = match take_ready() {
+        Some((u, bytes)) => {
+            if UPDATING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            (u, bytes)
+        }
+        None => {
+            let Some(u) = check_update(&app, true).await else { return };
+            if UPDATING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            set_update_text(&app, &format!("Downloading update {}…", u.version), false);
+            match u.download(|_, _| {}, || {}).await {
+                Ok(bytes) => (u, bytes),
+                Err(e) => {
+                    tracing::warn!("update download: {e}");
+                    UPDATING.store(false, Ordering::SeqCst);
+                    set_update_text(&app, "Update failed (try again)", true);
+                    return;
+                }
+            }
+        }
+    };
+    run_installer(&app, u, bytes);
+}
+
+/// Hand over to the update's installer, which closes this copy and starts the
+/// new one. Call with `UPDATING` set.
+fn run_installer(app: &AppHandle, u: Update, bytes: Vec<u8>) {
+    tracing::info!("installing update {}", u.version);
+    QUITTING.store(true, Ordering::SeqCst);
+    for w in app.webview_windows().values() {
+        if w.label() != "overlay" {
+            save_placement(w);
+        }
+    }
+    if let Err(e) = u.install(bytes) {
+        tracing::warn!("update install: {e}");
+        QUITTING.store(false, Ordering::SeqCst);
+        UPDATING.store(false, Ordering::SeqCst);
+        set_update_text(app, "Update failed (try again)", true);
+        return;
+    }
+    app.restart();
 }
 
 /// Hide or show the overlay from anywhere, even mid-battle.
@@ -426,6 +526,12 @@ fn main() {
     }
     let start_hidden = std::env::args().any(|a| a == "--minimized");
     let force_dashboard = std::env::args().any(|a| a == "--dashboard");
+    // Fresh from an automatic update: come back the way it was, without a window
+    // popping up if the dashboard was closed.
+    let updated = Tried::finished(&app_dir(), env!("CARGO_PKG_VERSION"));
+    if let Some(t) = &updated {
+        tracing::info!("updated by itself to {}", t.version);
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -547,7 +653,11 @@ fn main() {
             }
             // Show the dashboard on start (so launching it visibly does something),
             // unless turned off or started with --minimized (e.g. from autostart).
-            if needs_setup || force_dashboard || (cfg.open_dashboard_on_start && !start_hidden) {
+            let show = match &updated {
+                Some(t) => t.dashboard_open,
+                None => force_dashboard || (cfg.open_dashboard_on_start && !start_hidden),
+            };
+            if needs_setup || show {
                 open_dashboard(app.handle());
             }
             tracing::info!("WT Companion on port {}", running.port);

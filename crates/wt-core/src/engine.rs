@@ -172,6 +172,9 @@ pub struct Snapshot {
     pub test_mode: bool,
     pub test_perf: Option<Perf>,
     pub overlay_edit: bool,
+    /// You are in an aircraft right now, also in a ground battle: the game shows its
+    /// flight HUD, so the overlay uses its flying height.
+    pub flying: bool,
     pub overlay: OverlayConfig,
     pub map: Option<MapView>,
     pub lights: serde_json::Value,
@@ -207,6 +210,8 @@ struct Battle {
     started: Option<Instant>,
     match_id: Option<i64>,
     army: Option<String>,
+    /// Your current vehicle is an aircraft. `army` stays what the battle started with.
+    flying: bool,
     seen_msgs: HashSet<i64>,
     feed: VecDeque<FeedLine>,
     chat: VecDeque<ChatLine>,
@@ -668,6 +673,10 @@ impl Runner {
     }
 
     fn track_vehicle(&mut self, cfg: &Config) {
+        // Between lives the game reports no army: keep the last one.
+        if let Some(a) = self.ind.army() {
+            self.battle.flying = a == "air";
+        }
         if self.battle.army.is_none() {
             if let Some(a) = self.ind.army() {
                 self.battle.army = Some(a.to_string());
@@ -1374,6 +1383,7 @@ impl Runner {
             test_mode: self.e.test_mode(),
             test_perf: self.test.as_ref().map(|(_, _, t)| t.perf.clone()),
             overlay_edit: self.e.overlay_edit(),
+            flying: self.battle.flying,
             overlay: cfg.overlay.clone(),
             map: if self.in_battle && self.map_info.valid {
                 Some(MapView {

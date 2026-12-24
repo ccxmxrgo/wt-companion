@@ -15,5 +15,6 @@ pub mod teams;
 pub mod testflight;
 pub mod thunderspots;
 pub mod tier;
+pub mod update;
 
 pub use engine::{run, Engine, Shared};
