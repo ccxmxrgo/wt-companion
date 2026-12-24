@@ -3,9 +3,14 @@
 // (the game's own map image and markers from 8111), plus the grid labels and,
 // on maps ThunderSpots covers, the best grid square for each spawn.
 
-import { SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
+import { C, FONT, SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
 
-const YELLOW = "#f2c230", RED = "#e5533f", INK = "#e4e6df", GROUND = "#111315";
+const YELLOW = C.yellow, RED = C.red, INK = C.ink, GROUND = C.canvas;
+/** C.canvas and C.ink at an opacity: the dark edge under text, and grid lines. */
+const shade = (a: number) => `rgb(1 1 2 / ${a})`;
+const line = (a: number) => `rgb(247 248 248 / ${a})`;
+/** Height of a label tab. */
+const TAB_H = 19;
 
 export interface TacMapOptions {
   /** Smaller marks and no credit line, for the dashboard plate. */
@@ -139,9 +144,9 @@ export class TacMap {
       ctx.beginPath(); ctx.arc(0, 0, 14 * k, 0, 7); ctx.stroke();
     } else if (o.type.startsWith("respawn")) {
       ctx.globalAlpha = 0.6;
-      ctx.fillRect(-7 * k, -7 * k, 14 * k, 14 * k);
+      ctx.beginPath(); ctx.roundRect(-7 * k, -7 * k, 14 * k, 14 * k, 3 * k); ctx.fill();
     } else {
-      ctx.beginPath(); ctx.rect(-r, -r * 0.7, r * 2, r * 1.4); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(-r, -r * 0.7, r * 2, r * 1.4, 1.5); ctx.fill(); ctx.stroke();
       if (ang != null) {
         ctx.rotate(ang);
         ctx.strokeStyle = col; ctx.lineWidth = 2;
@@ -164,8 +169,8 @@ export class TacMap {
     ctx.fillRect(0, 0, W, H);
     const m = snap?.map;
     if (!m) {
-      ctx.fillStyle = "#b4b9b1";
-      ctx.font = "500 16px Barlow, system-ui";
+      ctx.fillStyle = C.ink3;
+      ctx.font = `400 15px ${FONT}`;
       const t = this.opts.emptyText?.(snap) ?? (snap?.connected ? "The map appears when a battle starts." : "Game not running. Start War Thunder on your PC.");
       ctx.fillText(t, 20, 40);
       return;
@@ -188,18 +193,18 @@ export class TacMap {
       const [gx, gy] = P(g.x0, g.y0);
       const [gx1, gy1] = P(g.x1, g.y1);
       // The grid's own frame, then its inner lines, only inside the battle area.
-      ctx.strokeStyle = "rgba(228,230,223,.22)";
+      ctx.strokeStyle = line(0.26);
       ctx.lineWidth = 1;
       ctx.strokeRect(gx + 0.5, gy + 0.5, gx1 - gx - 1, gy1 - gy - 1);
-      ctx.strokeStyle = "rgba(228,230,223,.14)";
+      ctx.strokeStyle = line(0.14);
       // Numbers above the grid and letters left of it when there is room, else
       // just inside it, clear of the A1 corner.
       const numY = gy - oy >= labelPx + 4 ? gy - 5 : gy + labelPx;
-      const letX = gx - Math.max(ox, 0) >= 18 ? gx - 13 : gx + 5;
+      const letX = gx - Math.max(ox, 0) >= 18 ? gx - 9 : gx + 10;
       // A cell is labelled when at least half of it is inside the grid, as in game.
       for (let i = 0, x = zeroX; x < g.x1 - step * 0.5; x += step, i++) {
         if (x > g.x0 + 1e-6) { const [X] = P(x, 0); ctx.beginPath(); ctx.moveTo(X, gy); ctx.lineTo(X, gy1); ctx.stroke(); }
-        if (x >= g.x0 - step * 0.5) labels.push([String(i + 1), P(x + step / 2, 0)[0] - 3, numY]);
+        if (x >= g.x0 - step * 0.5) labels.push([String(i + 1), P(x + step / 2, 0)[0], numY]);
       }
       for (let i = 0, y = zeroY; y < g.y1 - step * 0.5; y += step, i++) {
         if (y > g.y0 + 1e-6) { const [, Y] = P(0, y); ctx.beginPath(); ctx.moveTo(gx, Y); ctx.lineTo(gx1, Y); ctx.stroke(); }
@@ -229,9 +234,9 @@ export class TacMap {
       // placed first, so they get the clear spots. An enemy square that is also
       // one of yours is outlined a little further in, so both outlines show.
       ctx.save();
-      ctx.font = "700 13px \"Barlow Condensed\", system-ui";
+      ctx.font = `600 12px ${FONT}`;
       if (sp) {
-        const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + 17 && o.y < q.y + 17);
+        const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + TAB_H && o.y < q.y + TAB_H);
         const known = sp.teams.some((t) => t.yours != null);
         const colorOf = (yours: boolean | null) => yours == null ? INK : yours ? YELLOW : RED;
         const tag = (side: string) => known ? "" : side === "north" ? "N" : "S";
@@ -246,21 +251,23 @@ export class TacMap {
             const inset = outlined.has(r.sq) ? 6 : 2;
             outlined.add(r.sq);
             ctx.strokeStyle = color; ctx.lineWidth = rank === 1 ? 2.5 : 1.5; ctx.setLineDash(rank === 1 ? [7, 5] : [4, 4]);
-            ctx.strokeRect(X + inset, Y + inset, size - inset * 2, size - inset * 2);
+            ctx.beginPath(); ctx.roundRect(X + inset, Y + inset, size - inset * 2, size - inset * 2, Math.min(6, size / 6)); ctx.stroke();
             ctx.setLineDash([]);
             const text = `${tag(t.side)}${rank} ${r.sq}`;
-            const w = ctx.measureText(text).width + 10;
-            const spots = [Y - 15, Y + size - 2, Y + inset + 1].map((y) => ({ x: X + inset, y, w, t: text, color }));
-            tabs.push(spots.find((q) => !hit(q)) ?? spots[0]);
+            const w = ctx.measureText(text).width + 12;
+            const spots = [Y + 2 - TAB_H, Y + size - 2, Y + inset + 1].map((y) => ({ x: X + inset, y, w, t: text, color }));
+            // Above row A there may be no map left to draw on.
+            const fits = spots.filter((q) => q.y >= oy);
+            tabs.push(fits.find((q) => !hit(q)) ?? fits[0]);
           }
         }
       }
       ctx.restore();
       if (snap?.spots && !sp) {
         // Say why the squares are gone instead of silently dropping them.
-        ctx.font = "600 13px Barlow, system-ui";
+        ctx.font = `500 13px ${FONT}`;
         ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(17,19,21,.9)";
+        ctx.strokeStyle = shade(0.85);
         ctx.fillStyle = INK;
         const note = "Air map: the best squares are on the ground map";
         const nx = Math.max(gx, 8) + 4, ny = Math.min(gy1, H) - 12;
@@ -269,9 +276,9 @@ export class TacMap {
       }
       if (sp && !compact) {
         // Credit pinned to the visible bottom-left, wherever the map is panned.
-        ctx.font = "600 13px Barlow, system-ui";
+        ctx.font = `500 13px ${FONT}`;
         ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(17,19,21,.85)";
+        ctx.strokeStyle = shade(0.85);
         ctx.fillStyle = INK;
         const legend = sp.teams.some((t) => t.yours != null) ? "ThunderSpots top 3: yellow yours, red enemy" : "ThunderSpots top 3 per side";
         // Credit under the grid's bottom-left corner, kept on screen when panned
@@ -291,7 +298,9 @@ export class TacMap {
         const [cc, d] = P(o.ex, o.ey);
         ctx.strokeStyle = SIDE_COLORS[sideOf(o)];
         ctx.lineWidth = 5;
+        ctx.lineCap = "round";
         ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
+        ctx.lineCap = "butt";
       }
     }
     this.opts.overlay?.(ctx, P, S);
@@ -303,17 +312,21 @@ export class TacMap {
     }
     // Grid labels go on top of the markers, on the grid's own edge, with a dark
     // edge so they read over terrain.
-    ctx.font = `700 ${labelPx}px "Barlow Condensed", system-ui`;
+    ctx.font = `600 ${labelPx - 1}px ${FONT}`;
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(17,19,21,.9)";
+    ctx.strokeStyle = shade(0.85);
     ctx.fillStyle = INK;
+    ctx.lineJoin = "round";
+    ctx.textAlign = "center";
     for (const [t, x, y] of labels) { ctx.strokeText(t, x, y); ctx.fillText(t, x, y); }
+    ctx.textAlign = "start";
     // Best-spot tabs over the markers, so a tank or a zone never hides them.
-    ctx.font = "700 13px \"Barlow Condensed\", system-ui";
+    ctx.font = `600 12px ${FONT}`;
     for (const tb of tabs) {
-      ctx.fillStyle = tb.color; ctx.fillRect(tb.x, tb.y, tb.w, 17);
-      ctx.fillStyle = tb.color === RED ? "#160604" : "#15130b";
-      ctx.fillText(tb.t, tb.x + 5, tb.y + 13);
+      ctx.fillStyle = tb.color;
+      ctx.beginPath(); ctx.roundRect(tb.x, tb.y, tb.w, TAB_H, 5); ctx.fill();
+      ctx.fillStyle = C.onColor;
+      ctx.fillText(tb.t, tb.x + 6, tb.y + 14);
     }
     ctx.lineWidth = 1;
     if (me?.x != null && me.y != null) {
@@ -338,12 +351,15 @@ export class TacMap {
       ctx.setLineDash([]);
       ctx.fillStyle = YELLOW;
       ctx.beginPath(); ctx.arc(cc, d, 4, 0, 7); ctx.fill();
-      ctx.font = "700 16px \"Barlow Condensed\", system-ui";
+      ctx.font = `600 14px ${FONT}`;
       const label = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(0)} m`;
       ctx.fillStyle = YELLOW;
-      ctx.fillRect(cc + 8, d - 18, ctx.measureText(label).width + 12, 22);
-      ctx.fillStyle = "#15130b";
-      ctx.fillText(label, cc + 13, d - 2);
+      // Kept on the canvas when you measure near its right or top edge.
+      const lw = ctx.measureText(label).width + 16;
+      const lx = cc + 10 + lw > W ? cc - 10 - lw : cc + 10, ly = Math.max(4, d - 20);
+      ctx.beginPath(); ctx.roundRect(lx, ly, lw, 24, 6); ctx.fill();
+      ctx.fillStyle = C.onColor;
+      ctx.fillText(label, lx + 8, ly + 17);
     }
   }
 

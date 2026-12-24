@@ -1,63 +1,68 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-11T00:00:00Z",
+  "generatedAt": "2026-12-24T00:00:00Z",
   "title": "Design System: WT Companion",
   "extensions": {
     "colorMeta": {
-      "ground": { "role": "neutral", "displayName": "Gunmetal Ground", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "plate": { "role": "neutral", "displayName": "Plate", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "plate-2": { "role": "neutral", "displayName": "Raised Plate", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "plate-3": { "role": "neutral", "displayName": "Control Plate", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "rule": { "role": "neutral", "displayName": "Rule", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2c3137", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "ink": { "role": "neutral", "displayName": "Bone Ink", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "ink-2": { "role": "neutral", "displayName": "Worn Ink", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "ink-3": { "role": "neutral", "displayName": "Stencil Grey", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "unknown-grey": { "role": "neutral", "displayName": "Unknown Side", "tonalRamp": ["#0b0c0d", "#111315", "#1a1d21", "#22262b", "#2b3036", "#8b918a", "#b4b9b1", "#e4e6df"] },
-      "rescue-yellow": { "role": "primary", "displayName": "Rescue Yellow", "tonalRamp": ["#2a2008", "#4a3a0e", "#7a5f14", "#a9841c", "#d6a826", "#f2c230", "#f7d77a", "#fbedc4"] },
-      "on-yellow": { "role": "primary", "displayName": "Yellow-Plate Ink" },
-      "friendly-blue": { "role": "secondary", "displayName": "Friendly Blue", "tonalRamp": ["#0c1a2b", "#14304f", "#1e4a7a", "#2c66a6", "#3b7fcc", "#4a95e6", "#8bbcf2", "#d0e3f9"] },
-      "enemy-red": { "role": "secondary", "displayName": "Enemy Red", "tonalRamp": ["#2a0c08", "#4d1812", "#7a261b", "#a83526", "#cc4532", "#e5533f", "#f3947f", "#f9d2c9"] },
-      "on-red": { "role": "secondary", "displayName": "Red-Plate Ink" },
-      "downtier-green": { "role": "tertiary", "displayName": "Downtier Green", "tonalRamp": ["#0a2214", "#123b24", "#1c5c37", "#278049", "#36a663", "#4cc77f", "#8edcad", "#d2f1df"] },
-      "on-green": { "role": "tertiary", "displayName": "Green-Plate Ink" },
-      "half-friendly": { "role": "secondary", "displayName": "Friendly Field" },
-      "half-friendly-ink": { "role": "secondary", "displayName": "Friendly Count" },
-      "half-enemy": { "role": "secondary", "displayName": "Enemy Field" },
-      "half-enemy-ink": { "role": "secondary", "displayName": "Enemy Count" },
-      "map-neutral": { "role": "neutral", "displayName": "Map Neutral" },
-      "overlay-ground": { "role": "neutral", "displayName": "Overlay Glass" },
-      "overlay-plate": { "role": "neutral", "displayName": "Overlay Plate" },
-      "overlay-ink-3": { "role": "neutral", "displayName": "Overlay Label Grey" }
+      "canvas": { "role": "neutral", "displayName": "Canvas", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "surface-1": { "role": "neutral", "displayName": "Surface 1", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "surface-2": { "role": "neutral", "displayName": "Surface 2", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "surface-3": { "role": "neutral", "displayName": "Surface 3", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "surface-4": { "role": "neutral", "displayName": "Surface 4", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "hairline": { "role": "neutral", "displayName": "Hairline", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "hairline-strong": { "role": "neutral", "displayName": "Strong Hairline", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "ink": { "role": "neutral", "displayName": "Ink", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "ink-2": { "role": "neutral", "displayName": "Ink 2", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "ink-3": { "role": "neutral", "displayName": "Ink 3", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "dim": { "role": "neutral", "displayName": "Dim (rings and icons only)", "tonalRamp": ["#010102", "#0f1011", "#141516", "#1f2022", "#34343a", "#8a8f98", "#d0d6e0", "#f7f8f8"] },
+      "lavender": { "role": "primary", "displayName": "Lavender", "tonalRamp": ["#14162e", "#252a56", "#3b4488", "#525dc2", "#5e6ad2", "#6b77de", "#a4adff", "#dfe2ff"] },
+      "lavender-hover": { "role": "primary", "displayName": "Lavender Hover", "tonalRamp": ["#14162e", "#252a56", "#3b4488", "#525dc2", "#5e6ad2", "#6b77de", "#a4adff", "#dfe2ff"] },
+      "lavender-press": { "role": "primary", "displayName": "Lavender Press", "tonalRamp": ["#14162e", "#252a56", "#3b4488", "#525dc2", "#5e6ad2", "#6b77de", "#a4adff", "#dfe2ff"] },
+      "lavender-ink": { "role": "primary", "displayName": "Lavender Ink", "tonalRamp": ["#14162e", "#252a56", "#3b4488", "#525dc2", "#5e6ad2", "#6b77de", "#a4adff", "#dfe2ff"] },
+      "on-lavender": { "role": "primary", "displayName": "White on Lavender" },
+      "yellow": { "role": "secondary", "displayName": "You and Uptier Yellow", "tonalRamp": ["#2a2209", "#4d3e10", "#7d651b", "#ad8d28", "#d3ad38", "#f2c94c", "#f7dc8b", "#fcf1cf"] },
+      "blue": { "role": "secondary", "displayName": "Friendly Blue", "tonalRamp": ["#0b1d2e", "#123556", "#1b5385", "#2a74b7", "#3c90dd", "#4ea7fc", "#93c9fd", "#d6eafe"] },
+      "red": { "role": "secondary", "displayName": "Enemy Red", "tonalRamp": ["#2c0f0f", "#501b1b", "#7f2b2b", "#ad3d3d", "#d04b4b", "#eb5757", "#ff8080", "#fbd3d3"] },
+      "red-ink": { "role": "secondary", "displayName": "Red as Text on a Tint", "tonalRamp": ["#2c0f0f", "#501b1b", "#7f2b2b", "#ad3d3d", "#d04b4b", "#eb5757", "#ff8080", "#fbd3d3"] },
+      "green": { "role": "tertiary", "displayName": "Downtier Green", "tonalRamp": ["#07210e", "#0e3b19", "#165c28", "#1f8136", "#27a644", "#4cc26a", "#6bdc88", "#c9f3d3"] },
+      "green-ink": { "role": "tertiary", "displayName": "Green as Text or Line", "tonalRamp": ["#07210e", "#0e3b19", "#165c28", "#1f8136", "#27a644", "#4cc26a", "#6bdc88", "#c9f3d3"] },
+      "green-headline": { "role": "tertiary", "displayName": "Green Headline on a Tint", "tonalRamp": ["#07210e", "#0e3b19", "#165c28", "#1f8136", "#27a644", "#4cc26a", "#6bdc88", "#c9f3d3"] },
+      "on-color": { "role": "neutral", "displayName": "Ink on Yellow or Red" },
+      "overlay-panel": { "role": "neutral", "displayName": "Overlay Panel" },
+      "overlay-edge": { "role": "neutral", "displayName": "Overlay Edge" }
     },
     "typographyMeta": {
-      "display": { "displayName": "Display", "purpose": "The verdict headline only; 64px at 900px and below. Uppercase." },
-      "headline": { "displayName": "Headline", "purpose": "Figures in the verdict data block." },
-      "figure": { "displayName": "Figure", "purpose": "Every live number; 44px large variant, 18px in table cells. Tabular numerals." },
-      "title": { "displayName": "Title", "purpose": "Plate headings, uppercase." },
-      "tab": { "displayName": "Tab", "purpose": "Header tabs, uppercase; 14px in the segmented filter." },
-      "proof": { "displayName": "Proof", "purpose": "The sentence under the verdict that says what proved it; max 62ch." },
-      "body": { "displayName": "Body", "purpose": "Running text, notices, feed (14px), hints (13px)." },
-      "label": { "displayName": "Label", "purpose": "Data labels and table column heads only, uppercase in Stencil Grey." }
+      "display": { "displayName": "Display", "purpose": "The verdict headline only; 38px at 900px and below." },
+      "figure-large": { "displayName": "Large Figure", "purpose": "The battle's kills, deaths and time, and career figures." },
+      "figure": { "displayName": "Figure", "purpose": "Live numbers; 22px in the verdict block, 19px for supporting ones, 16px in table cells. Tabular." },
+      "alert": { "displayName": "Alert", "purpose": "The strip under the verdict; 16px in the overlay." },
+      "view-title": { "displayName": "View Title", "purpose": "The name of the current view in the sticky header." },
+      "title": { "displayName": "Title", "purpose": "Panel headings, with the count beside them in Ink 3." },
+      "body": { "displayName": "Body", "purpose": "Running text; 14px in feeds and proof lines, up to 68 characters." },
+      "control": { "displayName": "Control", "purpose": "Buttons and side bar items; 13px in small buttons and the filter." },
+      "label": { "displayName": "Label", "purpose": "What a figure is, table heads, hints. Sentence case, Ink 3." },
+      "mono": { "displayName": "Mono", "purpose": "Times, row positions and chart axes; 13px in table cells." }
     },
-    "shadows": [],
+    "shadows": [
+      { "name": "verdict-light", "value": "0 32px 90px -34px <state colour at 55%>", "purpose": "Under a live, proven verdict only." },
+      { "name": "savebar", "value": "0 12px 32px -12px rgb(0 0 0 / .8)", "purpose": "The settings save bar, floating over the form." },
+      { "name": "toast", "value": "0 16px 40px -12px rgb(0 0 0 / .8)", "purpose": "Toasts." }
+    ],
     "motion": [
-      { "name": "ease", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "The one ease for every continuous transition." },
-      { "name": "hover", "value": "120ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Hover colour, 1px button lift, row hover, input border." },
-      { "name": "underline-wipe", "value": "200ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Tab and pop-out link underline drawn from the left." },
-      { "name": "state-step", "value": "180ms steps(2)", "purpose": "Verdict plate, chips and overlay tier widget changing state: two hard 90 ms frames." },
-      { "name": "row-in", "value": "360ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "New tower row slides in 10px from the left, from 20% opacity." },
-      { "name": "row-flash", "value": "180ms steps(2)", "purpose": "New row's vehicle and figure cells flash yellow for one 90 ms frame." },
-      { "name": "toast-in", "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Toast rises 8px and fades in." },
-      { "name": "beat-battle", "value": "1.6s steps(2) infinite", "purpose": "In-battle status square pulse." },
-      { "name": "beat-rec", "value": "1.2s steps(2) infinite", "purpose": "REC marker pulse." },
-      { "name": "beat-critical", "value": "0.9s steps(2) infinite", "purpose": "Critical alert blink (dashboard and overlay)." },
-      { "name": "reduced-motion", "value": "1ms, 1 iteration", "purpose": "prefers-reduced-motion collapses all animations and transitions; overlay critical blink is removed." }
+      { "name": "hover", "value": "150ms ease", "purpose": "Hover, press and selection: colour only, nothing moves." },
+      { "name": "row-in", "value": "900ms ease-out", "purpose": "A new player row flashes lavender once." },
+      { "name": "toast-in", "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "A toast rises 8px and fades in." },
+      { "name": "rec-beat", "value": "1.6s ease-in-out infinite", "purpose": "The dot in the recording pill." },
+      { "name": "critical", "value": "0.9s steps(2) infinite", "purpose": "Critical alerts, dashboard and overlay." },
+      { "name": "skeleton", "value": "1.2s linear infinite", "purpose": "A view that is loading." },
+      { "name": "reduced-motion", "value": "1ms, 1 iteration", "purpose": "prefers-reduced-motion collapses everything; the overlay alert stops blinking." }
     ],
     "breakpoints": [
-      { "name": "wide", "value": "1100px", "purpose": "Live and stats columns collapse to one at or below." },
-      { "name": "header", "value": "900px", "purpose": "Header wraps, tabs on their own row, pop-outs hidden, verdict 64px, detail stacks, pinned-row offset 97px." },
-      { "name": "form", "value": "760px", "purpose": "Settings labels stack above fields." },
-      { "name": "narrow", "value": "700px", "purpose": "Tower drops Player and K/D, wordmark hidden, plates 18px 16px, cells 10px 8px." }
+      { "name": "one-column", "value": "1240px", "purpose": "Live, Stats and Test flights become one column." },
+      { "name": "strip", "value": "900px", "purpose": "The side bar becomes a strip on top, the header is 52px, the verdict 38px, match detail stacks." },
+      { "name": "pairs", "value": "760px", "purpose": "Two-column panels stack." },
+      { "name": "narrow", "value": "700px", "purpose": "View icons, the Player column and K/D go; settings labels sit above their fields." },
+      { "name": "phone", "value": "520px", "purpose": "The date column of Your maps goes." }
     ]
   },
   "components": [
@@ -65,120 +70,137 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The one main action per view; Rescue Yellow with its own ink.",
-      "html": "<button class=\"ds-btn ds-btn-primary\">Save settings</button>",
-      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border: 1px solid transparent; border-radius: 2px; font: 600 14px/1 Barlow, 'Segoe UI', sans-serif; letter-spacing: 0.02em; cursor: pointer; transition: transform 120ms cubic-bezier(0.16,1,0.3,1), background-color 120ms cubic-bezier(0.16,1,0.3,1); } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 2px solid #f2c230; outline-offset: 2px; } .ds-btn-primary { background: #f2c230; color: #15130b; } .ds-btn-primary:hover { background: #f7cf4f; transform: translateY(-1px); }"
+      "description": "The one main action per view: lavender with white text.",
+      "html": "<button class=\"ds-btn-primary\">Save settings</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; background: #5e6ad2; color: #fff; border: 1px solid #5e6ad2; border-radius: 8px; font: 500 14px/1 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; } .ds-btn-primary:hover { background: #6b77de; border-color: #6b77de; } .ds-btn-primary:focus-visible { outline: 2px solid #a4adff; outline-offset: 2px; }"
     },
     {
       "name": "Secondary Button",
       "kind": "button",
       "refersTo": "button-secondary",
-      "description": "Every other action; Control Plate with Bone Ink.",
+      "description": "Every other action: Surface 2 with a strong hairline.",
       "html": "<button class=\"ds-btn-secondary\">Export</button>",
-      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; height: 36px; padding: 0 16px; background: #2b3036; color: #e4e6df; border: 1px solid transparent; border-radius: 2px; font: 600 14px/1 Barlow, 'Segoe UI', sans-serif; letter-spacing: 0.02em; cursor: pointer; transition: transform 120ms cubic-bezier(0.16,1,0.3,1), background-color 120ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-secondary:hover { background: #353b42; transform: translateY(-1px); } .ds-btn-secondary:active { transform: translateY(1px); } .ds-btn-secondary:focus-visible { outline: 2px solid #f2c230; outline-offset: 2px; }"
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; background: #141516; color: #f7f8f8; border: 1px solid #34343a; border-radius: 8px; font: 500 14px/1 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; } .ds-btn-secondary:hover { background: #1f2022; } .ds-btn-secondary:focus-visible { outline: 2px solid #a4adff; outline-offset: 2px; }"
     },
     {
-      "name": "Header Tabs",
+      "name": "Side Bar",
       "kind": "nav",
-      "refersTo": "tab-active",
-      "description": "Uppercase Condensed tabs; the active tab is a solid yellow block, hover wipes an ink underline.",
-      "html": "<nav class=\"ds-tabs\"><button class=\"ds-on\">Live</button><button>Stats</button><button>Matches</button><button>Settings</button></nav>",
-      "css": ".ds-tabs { display: flex; height: 60px; background: #1a1d21; border-bottom: 1px solid #2c3137; } .ds-tabs button { position: relative; padding: 0 18px; background: none; border: 0; cursor: pointer; font: 600 17px/1 'Barlow Condensed', Barlow, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #8b918a; transition: color 120ms cubic-bezier(0.16,1,0.3,1); } .ds-tabs button::after { content: ''; position: absolute; left: 18px; right: 18px; bottom: 12px; height: 2px; background: #e4e6df; transform: scaleX(0); transform-origin: left; transition: transform 200ms cubic-bezier(0.16,1,0.3,1); } .ds-tabs button:hover { color: #e4e6df; } .ds-tabs button:hover::after { transform: scaleX(1); } .ds-tabs button:focus-visible { outline: 2px solid #f2c230; outline-offset: -2px; } .ds-tabs button.ds-on { background: #f2c230; color: #15130b; } .ds-tabs button.ds-on::after { display: none; }"
+      "refersTo": "nav-item-active",
+      "description": "The views, with 16px line icons. The active one is Surface 4 with a lavender icon.",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-on\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"5.5\"/><circle cx=\"8\" cy=\"8\" r=\"1.5\"/></svg>Live</button><button><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M3 13V8.5M8 13V3M13 13V6\"/></svg>Stats</button><button><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M2.5 4h11M2.5 8h11M2.5 12h7\"/></svg>Matches</button></nav>",
+      "css": ".ds-nav { display: grid; gap: 1px; width: 208px; padding: 12px 10px; background: #0f1011; border-right: 1px solid #23252a; } .ds-nav button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: #8a8f98; font: 500 14px/1 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; text-align: left; cursor: pointer; transition: background-color .15s ease, color .15s ease; } .ds-nav svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; } .ds-nav button:hover { background: #141516; color: #f7f8f8; } .ds-nav button.ds-on { background: #1f2022; color: #f7f8f8; } .ds-nav button.ds-on svg { color: #a4adff; } .ds-nav button:focus-visible { outline: 2px solid #a4adff; outline-offset: 2px; }"
     },
     {
       "name": "Segmented Filter",
       "kind": "nav",
       "refersTo": "segmented-option-on",
-      "description": "All / Your team / Enemy filter on a ground track.",
+      "description": "All / Your team / Enemy, on a canvas track.",
       "html": "<div class=\"ds-seg\"><button class=\"ds-on\">All</button><button>Your team</button><button>Enemy</button></div>",
-      "css": ".ds-seg { display: inline-flex; background: #111315; padding: 3px; gap: 3px; } .ds-seg button { height: 30px; padding: 0 12px; border: 0; border-radius: 2px; background: none; cursor: pointer; font: 600 14px/1 'Barlow Condensed', Barlow, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #8b918a; transition: color 120ms cubic-bezier(0.16,1,0.3,1), background-color 120ms cubic-bezier(0.16,1,0.3,1); } .ds-seg button:hover { color: #e4e6df; } .ds-seg button:focus-visible { outline: 2px solid #f2c230; outline-offset: 2px; } .ds-seg button.ds-on { background: #2b3036; color: #e4e6df; }"
+      "css": ".ds-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid #23252a; border-radius: 8px; background: #010102; } .ds-seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: #8a8f98; font: 500 13px/1 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; cursor: pointer; transition: color .15s ease, background-color .15s ease; } .ds-seg button:hover { color: #f7f8f8; } .ds-seg button.ds-on { background: #1f2022; color: #f7f8f8; } .ds-seg button:focus-visible { outline: 2px solid #a4adff; outline-offset: 2px; }"
     },
     {
-      "name": "Tier Chip",
+      "name": "Status Rings",
+      "kind": "custom",
+      "refersTo": "group-row",
+      "description": "A state in colour and shape: not running, connected, in battle, above your BR, below your BR, not counted.",
+      "html": "<div class=\"ds-rings\"><i class=\"ds-st ds-off\"></i><i class=\"ds-st ds-on\"></i><i class=\"ds-st ds-battle\"></i><i class=\"ds-st ds-up\"></i><i class=\"ds-st ds-down\"></i><i class=\"ds-st\"></i></div>",
+      "css": ".ds-rings { display: flex; gap: 16px; padding: 4px; } .ds-st { display: inline-block; flex: none; box-sizing: border-box; position: relative; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #62666d; } .ds-st.ds-off { border-color: #eb5757; } .ds-st.ds-on { background: #5e6ad2; border-color: #5e6ad2; } .ds-st.ds-on::after { content: ''; position: absolute; left: 3.25px; top: .75px; width: 3px; height: 6px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); } .ds-st.ds-battle { background: #27a644; border-color: #27a644; box-shadow: 0 0 0 3px rgb(39 166 68 / .22); } .ds-st.ds-up { padding: 2px; border-color: #f2c94c; background: conic-gradient(#f2c94c 0 75%, transparent 0) content-box; } .ds-st.ds-down { padding: 2px; border-color: #27a644; background: conic-gradient(#27a644 0 25%, transparent 0) content-box; }"
+    },
+    {
+      "name": "Verdict Pill",
       "kind": "chip",
       "refersTo": "chip",
-      "description": "Square tier label that takes the same state colours as the verdict.",
-      "html": "<span class=\"ds-chip\">Top tier</span> <span class=\"ds-chip\" data-state=\"up\">Uptier +1.0</span> <span class=\"ds-chip\" data-state=\"full\">Full uptier</span> <span class=\"ds-chip\" data-state=\"down\">Downtier</span>",
-      "css": ".ds-chip { display: inline-block; padding: 4px 8px; font: 700 13px/1 'Barlow Condensed', Barlow, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; background: #2b3036; color: #b4b9b1; transition: background-color 180ms steps(2), color 180ms steps(2); } .ds-chip[data-state='up'] { background: #f2c230; color: #15130b; } .ds-chip[data-state='full'] { background: #e5533f; color: #160604; } .ds-chip[data-state='down'] { background: #4cc77f; color: #06140c; }"
+      "description": "A verdict in a list: a pill with a dot in the state colour, hollow for a partial uptier.",
+      "html": "<span class=\"ds-chip\">No proof yet</span> <span class=\"ds-chip ds-part\">Uptier +0.3</span> <span class=\"ds-chip ds-up\">Uptier +0.7</span> <span class=\"ds-chip ds-full\">Full uptier +1.0</span> <span class=\"ds-chip ds-down\">Likely downtier</span>",
+      "css": ".ds-chip { --c: #62666d; display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; border: 1px solid #34343a; border-radius: 999px; color: #d0d6e0; font: 500 13px/1.35 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; white-space: nowrap; } .ds-chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c); } .ds-chip.ds-up, .ds-chip.ds-part { --c: #f2c94c; } .ds-chip.ds-part::before { background: none; box-shadow: inset 0 0 0 2px var(--c); } .ds-chip.ds-full { --c: #eb5757; } .ds-chip.ds-down { --c: #27a644; }"
     },
     {
       "name": "Input",
       "kind": "input",
       "refersTo": "input",
-      "description": "Ground-filled field with a rule border that turns yellow on focus.",
+      "description": "Canvas field with a strong hairline and a lavender focus.",
       "html": "<input class=\"ds-input\" placeholder=\"In-game nickname\" />",
-      "css": ".ds-input { height: 38px; padding: 0 12px; width: 100%; max-width: 520px; background: #111315; color: #e4e6df; border: 1px solid #2c3137; border-radius: 2px; font: 400 15px/1.45 Barlow, 'Segoe UI', sans-serif; caret-color: #f2c230; transition: border-color 120ms cubic-bezier(0.16,1,0.3,1); } .ds-input:hover { border-color: #2b3036; } .ds-input:focus { outline: none; border-color: #f2c230; } .ds-input::placeholder { color: #8b918a; }"
+      "css": ".ds-input { box-sizing: border-box; height: 36px; width: 100%; max-width: 320px; padding: 0 12px; background: #010102; color: #f7f8f8; border: 1px solid #34343a; border-radius: 8px; font: 400 14px/1.5 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; transition: border-color .15s ease; } .ds-input:hover { border-color: #4a4b52; } .ds-input:focus { outline: 2px solid #5e6ad2; outline-offset: -1px; border-color: #5e6ad2; } .ds-input::placeholder { color: #8a8f98; }"
     },
     {
-      "name": "Verdict Plate",
+      "name": "Switch",
+      "kind": "input",
+      "refersTo": "switch-on",
+      "description": "On and off in Settings: lavender when on.",
+      "html": "<input type=\"checkbox\" class=\"ds-switch\" checked aria-label=\"Update by itself\" />",
+      "css": ".ds-switch { appearance: none; box-sizing: border-box; position: relative; width: 36px; height: 20px; margin: 0; border: 1px solid #34343a; border-radius: 999px; background: #1f2022; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; } .ds-switch::before { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #8a8f98; transition: transform .15s ease, background-color .15s ease; } .ds-switch:checked { background: #5e6ad2; border-color: #5e6ad2; } .ds-switch:checked::before { transform: translateX(16px); background: #fff; } .ds-switch:focus-visible { outline: 2px solid #a4adff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Verdict",
       "kind": "card",
-      "refersTo": "verdict-up",
-      "description": "Signature: the matchmaking verdict drenched in its tier state colour, with proof and data block.",
-      "html": "<section class=\"ds-verdict\" data-state=\"up\"><div class=\"ds-v\">Uptier +1.0</div><p class=\"ds-proof\">At least +1.0: proven by T-72AV (TURMS-T) at 10.3 in the kill feed.</p><div class=\"ds-block\"><div><span class=\"ds-lab\">Your BR</span><span class=\"ds-fig\">9.3</span></div><div><span class=\"ds-lab\">Match top</span><span class=\"ds-fig\">10.3</span></div><div><span class=\"ds-lab\">Vehicles seen</span><span class=\"ds-fig\">7</span></div></div></section>",
-      "css": ".ds-verdict { padding: 28px 32px 30px; background: #22262b; color: #e4e6df; transition: background-color 180ms steps(2), color 180ms steps(2); } .ds-verdict[data-state='up'] { background: #f2c230; color: #15130b; } .ds-verdict[data-state='full'] { background: #e5533f; color: #160604; } .ds-verdict[data-state='down'] { background: #4cc77f; color: #06140c; } .ds-v { font: 700 96px/0.9 'Barlow Condensed', Barlow, sans-serif; text-transform: uppercase; } .ds-proof { margin: 14px 0 0; font: 500 18px/1.4 Barlow, sans-serif; max-width: 62ch; } .ds-block { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; margin-top: 26px; padding-top: 16px; border-top: 2px solid currentColor; } .ds-lab { font: 600 11.5px/1.2 Barlow, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; } .ds-fig { display: block; margin-top: 6px; font: 700 38px/1 'Barlow Condensed', Barlow, sans-serif; font-variant-numeric: tabular-nums; }"
+      "refersTo": "verdict",
+      "description": "Signature: the one lit panel. Tint, border and light take the state colour once the kill feed proves it.",
+      "html": "<section class=\"ds-verdict ds-up\"><div class=\"ds-v\">Uptier +0.7</div><p>Proven by a vehicle at 10.0 in the kill feed.</p><div class=\"ds-block\"><div><span>Your BR</span><b>9.3</b></div><div><span>Match top</span><b>10.0–10.3</b></div><div><span>Counted</span><b>7</b></div></div></section>",
+      "css": ".ds-verdict { --vc: transparent; padding: 20px 20px 18px; border: 1px solid #23252a; border-radius: 16px; background: #0f1011; color: #f7f8f8; font: 400 14px/1.45 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; } .ds-verdict.ds-up { --vc: #f2c94c; --vi: #f2c94c; } .ds-verdict.ds-full { --vc: #eb5757; --vi: #ff8080; } .ds-verdict.ds-down { --vc: #27a644; --vi: #6bdc88; } .ds-verdict.ds-up, .ds-verdict.ds-full, .ds-verdict.ds-down { background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--vc) 24%, #0f1011), color-mix(in srgb, var(--vc) 7%, #0f1011) 75%); border-color: color-mix(in srgb, var(--vc) 60%, #0f1011); box-shadow: 0 32px 90px -34px color-mix(in srgb, var(--vc) 55%, transparent); } .ds-verdict.ds-part { --vi: #f2c94c; border-color: color-mix(in srgb, #f2c94c 55%, #0f1011); } .ds-v { color: var(--vi, #f7f8f8); font-size: 48px; font-weight: 600; line-height: 1.05; letter-spacing: -.035em; } .ds-verdict p { margin: 8px 0 0; color: #d0d6e0; } .ds-block { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 16px; padding-top: 14px; border-top: 1px solid rgb(247 248 248 / .12); } .ds-block span { font-size: 13px; color: rgb(247 248 248 / .66); } .ds-block b { display: block; margin-top: 4px; font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }"
     },
     {
-      "name": "Timing Tower",
+      "name": "Players",
       "kind": "custom",
-      "refersTo": "tower-row-you",
-      "description": "Signature: proven vehicles ranked by BR with side ticks, gap to your BR, and your pinned yellow row.",
-      "html": "<div class=\"ds-sides\"><div class=\"ds-half ds-f\"><span>Your team</span><b>5</b></div><div class=\"ds-half ds-e\"><b>4</b><span>Enemy</span></div></div><table class=\"ds-tower\"><thead><tr><th class=\"ds-n\">#</th><th></th><th>Vehicle</th><th class=\"ds-n\">BR</th><th class=\"ds-n\">Gap</th></tr></thead><tbody><tr class=\"ds-new\"><td class=\"ds-pos ds-n\">1</td><td class=\"ds-tk\"><i class=\"ds-tick ds-e\"></i></td><td class=\"ds-veh\">T-72AV (TURMS-T)</td><td class=\"ds-fig ds-n\">10.3</td><td class=\"ds-fig ds-n\">+1.0</td></tr><tr><td class=\"ds-pos ds-n\">2</td><td class=\"ds-tk\"><i class=\"ds-tick ds-f\"></i></td><td class=\"ds-veh\">Leopard 2A4</td><td class=\"ds-fig ds-n\">9.7</td><td class=\"ds-fig ds-n\">+0.4</td></tr><tr class=\"ds-me\"><td class=\"ds-pos ds-n\">3</td><td class=\"ds-tk\"><i class=\"ds-tick ds-f\"></i></td><td class=\"ds-veh\">M1 Abrams</td><td class=\"ds-fig ds-n\">9.3</td><td class=\"ds-fig ds-n\">=</td></tr><tr class=\"ds-below\"><td class=\"ds-pos ds-n\">4</td><td class=\"ds-tk\"><i class=\"ds-tick\"></i></td><td class=\"ds-veh\">BMP-2M</td><td class=\"ds-fig ds-n\">8.7</td><td class=\"ds-fig ds-n\">−0.6</td></tr></tbody></table>",
-      "css": ".ds-sides { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; } .ds-half { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; font: 600 15px/1 'Barlow Condensed', sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: #e4e6df; } .ds-half b { font: 700 32px/1 'Barlow Condensed', sans-serif; font-variant-numeric: tabular-nums; } .ds-half.ds-f { background: #1c2e44; } .ds-half.ds-f b { color: #8bbcf2; } .ds-half.ds-e { background: #3e201b; } .ds-half.ds-e b { color: #f3947f; } .ds-tower { width: 100%; border-collapse: collapse; color: #e4e6df; font: 400 15px/1.45 Barlow, sans-serif; } .ds-tower th { padding: 0 12px 10px; text-align: left; font: 600 11.5px/1.2 Barlow, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: #8b918a; border-bottom: 1px solid #2c3137; } .ds-tower td { padding: 7px 12px; border-bottom: 1px solid #2c3137; white-space: nowrap; } .ds-tower .ds-n { text-align: right; } .ds-fig { font-family: 'Barlow Condensed', Barlow, sans-serif; font-weight: 600; font-size: 18px; font-variant-numeric: tabular-nums; } .ds-pos { width: 44px; color: #8b918a; font-family: 'Barlow Condensed', sans-serif; font-size: 17px; } .ds-veh { font-weight: 500; font-size: 16px; } .ds-tk { width: 4px; padding: 0 !important; } .ds-tick { display: inline-block; width: 4px; height: 20px; vertical-align: middle; background: #8b918a; } .ds-tick.ds-f { background: #4a95e6; } .ds-tick.ds-e { background: #e5533f; } .ds-below td { color: #b4b9b1; } .ds-me td { background: #f2c230; color: #15130b; font-weight: 600; border-bottom-color: #f2c230; position: sticky; top: 0; bottom: 0; } .ds-me .ds-pos { color: #15130b; } .ds-new td { animation: ds-rowin 360ms cubic-bezier(0.16,1,0.3,1) both; } .ds-new .ds-veh, .ds-new .ds-fig { animation: ds-rowin 360ms cubic-bezier(0.16,1,0.3,1) both, ds-flash 180ms steps(2) both; } @keyframes ds-rowin { from { transform: translateX(-10px); opacity: 0.2; } } @keyframes ds-flash { 0% { background: #f2c230; color: #15130b; } }"
+      "refersTo": "group-row",
+      "description": "Signature: proven vehicles in groups around your BR, with a side dot, the gap to yours and your tinted row.",
+      "html": "<table class=\"ds-list\"><tbody><tr class=\"ds-grp\"><td colspan=\"5\"><span><i class=\"ds-st ds-up\"></i>Above your BR <em>1</em></span></td></tr><tr><td class=\"ds-pos\">1</td><td><i class=\"ds-side ds-e\"></i></td><td>T-72AV (TURMS-T)</td><td class=\"ds-n\">10.3</td><td class=\"ds-n\">+1.0</td></tr><tr class=\"ds-grp\"><td colspan=\"5\"><span><i class=\"ds-st ds-on\"></i>Your BR <em>1</em></span></td></tr><tr class=\"ds-me\"><td class=\"ds-pos\">2</td><td><i class=\"ds-side ds-f\"></i></td><td>Your vehicle</td><td class=\"ds-n\">9.3</td><td class=\"ds-n\">—</td></tr></tbody></table>",
+      "css": ".ds-list { width: 100%; border: 1px solid #23252a; border-radius: 12px; border-spacing: 0; overflow: hidden; background: #0f1011; color: #f7f8f8; font: 500 15px/1.5 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; } .ds-list td { height: 40px; box-sizing: border-box; padding: 6px 12px; border-bottom: 1px solid #23252a; } .ds-list tr:last-child td { border-bottom: 0; } .ds-list .ds-grp td { height: 34px; padding: 0 16px; background: #141516; color: #d0d6e0; font-size: 13px; font-weight: 400; } .ds-grp span { display: flex; align-items: center; gap: 8px; } .ds-grp em { font-style: normal; color: #8a8f98; } .ds-list .ds-pos { width: 20px; color: #8a8f98; font: 400 13px/1 'Cascadia Mono', ui-monospace, Menlo, monospace; } .ds-list .ds-n { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; } .ds-side { display: block; width: 9px; height: 9px; border-radius: 50%; background: #62666d; } .ds-side.ds-f { background: #4ea7fc; } .ds-side.ds-e { background: #eb5757; } .ds-list .ds-me td { background: color-mix(in srgb, #f2c94c 16%, #0f1011); } .ds-list .ds-me .ds-n, .ds-list .ds-me .ds-pos { color: #f2c94c; } .ds-st { display: inline-block; flex: none; box-sizing: border-box; position: relative; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #62666d; } .ds-st.ds-off { border-color: #eb5757; } .ds-st.ds-on { background: #5e6ad2; border-color: #5e6ad2; } .ds-st.ds-on::after { content: ''; position: absolute; left: 3.25px; top: .75px; width: 3px; height: 6px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); } .ds-st.ds-battle { background: #27a644; border-color: #27a644; box-shadow: 0 0 0 3px rgb(39 166 68 / .22); } .ds-st.ds-up { padding: 2px; border-color: #f2c94c; background: conic-gradient(#f2c94c 0 75%, transparent 0) content-box; } .ds-st.ds-down { padding: 2px; border-color: #27a644; background: conic-gradient(#27a644 0 25%, transparent 0) content-box; }"
     },
     {
       "name": "Alerts",
       "kind": "custom",
       "refersTo": "alert-critical",
-      "description": "Full-width alert bars: neutral, warn yellow, critical red with a two-step blink.",
+      "description": "The strip under the verdict: neutral, solid yellow, or solid red with a two-step blink.",
       "html": "<div class=\"ds-alerts\"><div class=\"ds-alert\">Fuel for 4.2 min</div><div class=\"ds-alert ds-warn\">WEP 4:10 of 5:00</div><div class=\"ds-alert ds-critical\">Engine overheating</div></div>",
-      "css": ".ds-alerts { display: grid; gap: 8px; } .ds-alert { padding: 11px 14px; font: 600 15px/1.3 Barlow, sans-serif; background: #2b3036; color: #e4e6df; } .ds-alert.ds-warn { background: #f2c230; color: #15130b; } .ds-alert.ds-critical { background: #e5533f; color: #160604; animation: ds-beat 0.9s steps(2) infinite; } @keyframes ds-beat { 50% { opacity: 0.35; } } @media (prefers-reduced-motion: reduce) { .ds-alert.ds-critical { animation: none; } }"
+      "css": ".ds-alerts { display: grid; gap: 8px; } .ds-alert { padding: 12px 16px; border: 1px solid #34343a; border-radius: 12px; background: #191a1b; color: #f7f8f8; font: 600 19px/1.25 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; letter-spacing: -.015em; } .ds-alert.ds-warn { background: #f2c94c; border-color: #f2c94c; color: #0b0b0c; } .ds-alert.ds-critical { background: #eb5757; border-color: #eb5757; color: #0b0b0c; animation: ds-alarm .9s steps(2) infinite; } @keyframes ds-alarm { 50% { opacity: .5; } } @media (prefers-reduced-motion: reduce) { .ds-alert.ds-critical { animation: none; } }"
     },
     {
-      "name": "Overlay Tier Widget",
+      "name": "Overlay Verdict",
       "kind": "custom",
       "refersTo": "overlay-widget",
-      "description": "Translucent in-game widget that takes the verdict's state colours.",
-      "html": "<div class=\"ds-ow\" data-state=\"full\"><div class=\"ds-ov\">Full uptier +1.0</div><div class=\"ds-osub\">You 9.3 · top 10.3 · 7 seen</div></div>",
-      "css": ".ds-ow { display: inline-block; padding: 10px 14px 11px; border-radius: 2px; background: rgba(34,38,43,0.9); color: #e4e6df; transition: background-color 180ms steps(2); } .ds-ow[data-state='up'] { background: #f2c230; color: #15130b; } .ds-ow[data-state='full'] { background: #e5533f; color: #160604; } .ds-ow[data-state='down'] { background: #4cc77f; color: #06140c; } .ds-ov { font: 700 28px/1 'Barlow Condensed', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; } .ds-osub { margin-top: 5px; font: 600 13px/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.8; }"
+      "description": "The in-game widget: near-black at the player's opacity, framed and tinted by the same grades as the panel.",
+      "html": "<div class=\"ds-ow\"><div class=\"ds-ov\">Full uptier +1.0</div><div class=\"ds-osub\">You 9.3 · top 10.3 · 7 counted</div></div>",
+      "css": ".ds-ow { display: inline-block; padding: 8px 11px; border: 1px solid #eb5757; border-radius: 10px; box-shadow: inset 0 0 0 1px #eb5757; background: linear-gradient(rgb(235 87 87 / .22), rgb(235 87 87 / .22)), rgb(15 16 17 / .8); font-family: 'SF Pro Display', -apple-system, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; text-shadow: 0 1px 2px rgb(0 0 0 / .75); } .ds-ov { display: flex; align-items: center; gap: 8px; color: #ff9090; font-size: 22px; font-weight: 600; line-height: 1.1; letter-spacing: -.02em; } .ds-ov::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #eb5757; } .ds-osub { margin-top: 4px; color: #d0d6e0; font-size: 13px; line-height: 1.2; font-variant-numeric: tabular-nums; }"
     }
   ],
   "narrative": {
-    "northStar": "The Data Plate and the Timing Tower",
-    "overview": "The match is a live timing tower stamped on the vehicle's data plate. Every vehicle the kill feed proves is a row ranked by BR with its gap to yours, and the matchmaking verdict is the plate's stencilled headline, drenched in its state colour and readable from across the desk. The system is built for a second monitor at arm's length and an overlay glanced at mid-fight: one reading dominates each view, and type, not chrome, carries the hierarchy.\n\nThe material is gunmetal and bone: a near-black ground, flat plates one step lighter, warm off-white ink. Colour is never decoration; each hue is a job. Rescue yellow is you and attention, blue is your team, red is the enemy and anything critical, green is a downtier. Everything else stays neutral until the telemetry proves otherwise. Depth comes from tone and space, never from shadow. Motion is mechanical: states snap in two hard frames like a split-flap board, not a fade.\n\nIt deliberately refuses the dark card-grid companion dashboard with a sidebar and a single blue accent.",
+    "northStar": "The Lit Verdict",
+    "overview": "The app shares the visual system of cxmxrgo.com's home page: a near-black canvas, charcoal panels with hairline borders, quiet system type and one lavender accent. On that calm ground exactly one thing lights up. When the kill feed proves what the matchmaker did, the verdict panel takes the colour of the answer, in its fill, its border and a soft light underneath it.\n\nIt is built for a second monitor read at arm's length and an overlay glanced at in the middle of a fight. The shell stays out of the way: a side bar for the views, a slim header for the connection, lists in groups with a status ring on each group.",
     "keyCharacteristics": [
-      "Gunmetal ground, flat square plates, 1px rules; no shadows, no nested boxes.",
-      "Every number and heading in Barlow Condensed with tabular figures; Barlow for running text.",
-      "Colour by job: yellow you/attention/uptier, blue friendly, red enemy/critical/full uptier, green downtier, neutral waiting.",
-      "The verdict plate takes the whole tier state colour; your tower row is a solid yellow bar that stays pinned in view.",
-      "State changes step in two 90 ms frames; hovers are 120 ms on one ease."
+      "Near-black canvas, four charcoal steps, 1px hairlines, 12px panels.",
+      "Lavender means the interface: what you can press, what is switched on, where focus is. It never carries match data.",
+      "Data colours have one job each: yellow you and uptier, blue friendly, red enemy and critical, green downtier.",
+      "Sentence case everywhere, in the system sans; Cascadia Mono for times and positions.",
+      "One lit panel per view at most: the verdict."
     ],
     "rules": [
-      { "name": "The Colour-Is-A-Job Rule", "body": "Yellow, blue, red and green each mean exactly one family of things (above). A new surface may not use any of them for decoration, branding or emphasis that does not carry that meaning.", "section": "colors" },
-      { "name": "The Ink-On-Colour Rule", "body": "Solid state colours never carry white text. Each has its own near-black ink tinted to its hue (`on-yellow`, `on-red`, `on-green`).", "section": "colors" },
-      { "name": "The Neutral-Until-Proven Rule", "body": "A verdict, chip or overlay tier widget stays on the neutral plate while the state is waiting or unknown. Colour arrives only with proof.", "section": "colors" },
-      { "name": "The Every-Number-Is-Condensed Rule", "body": "Any figure, BR, gap, count, time or K/D is set in Barlow Condensed with tabular numerals, so columns align and values do not jitter as they tick.", "section": "typography" },
-      { "name": "The Caps-Are-For-Data Rule", "body": "Small tracked capitals label a datum or a column. They are never used as decorative kickers above headings or sections.", "section": "typography" },
-      { "name": "The One-Reading Rule", "body": "Each view has one dominant reading (on Live, the verdict) and everything else is subordinate in size; no second element competes with it at display size.", "section": "layout" },
-      { "name": "The Flat-Plate Rule", "body": "Plates are flat fields separated by space and 1px rules. No shadows, no nested boxes, no plate inside a plate.", "section": "elevation" },
-      { "name": "The Two-Frame Rule", "body": "A change of meaning (state, new evidence, alarm) snaps in two hard steps; only physical feedback (hover, press, reveal) eases.", "section": "components" }
+      { "name": "The Colour-Is-A-Job Rule", "body": "Lavender is for the interface, the four data colours are for the match, and neither does the other's work. None of them decorates.", "section": "colors" },
+      { "name": "The Neutral-Until-Proven Rule", "body": "While the verdict is waiting or unknown, the panel, the pills and the overlay widget stay neutral. Colour arrives only with proof from the kill feed.", "section": "colors" },
+      { "name": "The Graded-Alarm Rule", "body": "The alarm is as big as what the matchmaker did. An uptier of +0.1 to +0.4 is framed: a yellow border and headline, no fill, a hollow dot. From +0.5 the panel is tinted and lit yellow. A full uptier (+1.0) is tinted and lit red. A hedged verdict keeps its hedge everywhere (\"Likely downtier\" is never shortened to \"Downtier\").", "section": "colors" },
+      { "name": "The Sentence-Case Rule", "body": "Nothing is set in capitals or tracked out. Size, weight and ink level carry the hierarchy.", "section": "typography" },
+      { "name": "The Steady-Figures Rule", "body": "Every number that ticks or sits in a column uses tabular figures.", "section": "typography" },
+      { "name": "The 12px Floor", "body": "No text goes below 12px, in the overlay and on canvases too.", "section": "typography" },
+      { "name": "The One-Reading Rule", "body": "Each view has one dominant reading. On Live it is the verdict, and nothing else comes near its size.", "section": "layout" },
+      { "name": "The One-Light Rule", "body": "Only a live, proven verdict glows. A finished battle doesn't, and a partial uptier doesn't.", "section": "elevation" },
+      { "name": "The No-ESP Rule", "body": "The overlay shows only what the game's own API says about you and the kill feed. Nothing is ever attached to a vehicle in the 3D view.", "section": "components" }
     ],
     "dos": [
-      "**Do** give each job colour only its job: yellow for you and attention, blue friendly, red enemy and critical, green downtier.",
-      "**Do** set every number in Barlow Condensed with tabular numerals.",
-      "**Do** keep plates square and flat, separated by 24px of ground and divided inside by 1px rules.",
-      "**Do** reserve the 2px corner for controls and floating widgets.",
-      "**Do** paint the verdict plate, chips and the overlay tier widget with the same tier state colours, and keep them neutral while waiting.",
-      "**Do** keep your own row solid yellow and pinned in view.",
-      "**Do** step state changes in two 90 ms frames (`180ms steps(2)`) and keep hovers at 120 ms on the system ease.",
-      "**Do** write empty states as a bold sentence naming the state plus one sentence on what fills it."
+      "**Do** keep lavender for the interface and the four data colours for the match.",
+      "**Do** keep everything neutral until the kill feed proves it, and keep the hedge in hedged verdicts.",
+      "**Do** size the alarm to the uptier: framed below +0.5, tinted from +0.5, red at +1.0.",
+      "**Do** pair every state colour with words or a different shape.",
+      "**Do** group long lists with a group row, its ring and its count.",
+      "**Do** use tabular figures for numbers, and mono only for times, positions and axes.",
+      "**Do** write empty states that name the state and say what fills it."
     ],
     "donts": [
-      "**Don't** use shadows, glows or nested boxes for depth.",
-      "**Don't** put white text on a solid state colour; use its matching ink.",
-      "**Don't** use tracked small caps as kickers or eyebrows above headings; they label data only.",
-      "**Don't** fade a state change or crossfade a verdict.",
-      "**Don't** invent a team size or colour a tier before the kill feed proves it.",
-      "**Don't** use the job colours as decoration or as a brand accent."
+      "**Don't** light a second panel, or let a finished battle glow.",
+      "**Don't** put white text on yellow or red, or use Dim for text.",
+      "**Don't** set capitals, tracked labels or kickers above headings.",
+      "**Don't** state a team size, or any claim the feed doesn't prove.",
+      "**Don't** set any text below 12px.",
+      "**Don't** put panels inside panels, or add a radius or surface outside the scale.",
+      "**Don't** draw anything on enemies in the game view."
     ]
   }
 }

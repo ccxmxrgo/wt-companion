@@ -6,57 +6,68 @@
 // away from the game's own HUD in the corners, the top-centre score and the
 // bottom-centre weapons. A widget dragged in layout mode keeps its own place.
 
-import "./fonts.css";
-import { br, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
+import { br, C, FONT, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
 
 const css = `
-body.overlay { margin: 0; font: 500 14px/1.3 Barlow, "Segoe UI", system-ui, sans-serif; color: #e4e6df; -webkit-font-smoothing: antialiased; --bg: .8; }
-.col { position: absolute; display: grid; gap: 8px; justify-items: start; }
+body.overlay { margin: 0; font: 500 14px/1.3 ${FONT}; color: ${C.ink}; -webkit-font-smoothing: antialiased; --bg: .8; }
+.col { position: absolute; display: grid; gap: 6px; justify-items: start; }
 .col.right { justify-items: end; }
-.w { padding: 8px 11px; border-radius: 2px; background: rgba(17,19,21,var(--bg)); white-space: nowrap; user-select: none; text-shadow: 0 1px 1px rgba(0,0,0,.6); }
+.w { padding: 8px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(15,16,17,var(--bg)); white-space: nowrap; user-select: none; text-shadow: 0 1px 2px rgba(0,0,0,.75); }
 .w.free { position: absolute; }
-.edit .w { outline: 2px dashed #f2c230; outline-offset: 2px; cursor: move; }
-.edit::before { content: "Overlay layout mode: drag a widget to give it its own place, double-click it to put it back in the column. Choose Lock overlay in the tray menu when done.";
-  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #f2c230; color: #15130b; text-shadow: none;
-  padding: 8px 14px; border-radius: 2px; font: 700 14px/1.2 "Barlow Condensed", sans-serif; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
-.fig { font-family: "Barlow Condensed", Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
-.lab { font: 600 12px/1.2 Barlow, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #b4b9b1; }
-.w.tier { background: rgba(34,38,43,var(--bg)); transition: background-color 180ms steps(2); }
-.w.tier[data-state="up"] { background: #f2c230; color: #15130b; text-shadow: none; }
-.w.tier[data-state="full"] { background: #e5533f; color: #160604; text-shadow: none; }
-.w.tier[data-state="down"] { background: #4cc77f; color: #06140c; text-shadow: none; }
-.w.tier[data-state="part"] { outline: 2px solid #f2c230; outline-offset: -2px; }
-.w.tier[data-state="part"] .v { color: #f2c230; }
-.tier .v { font: 700 24px/1 "Barlow Condensed", sans-serif; letter-spacing: .02em; text-transform: uppercase; }
-.tier .sub { margin-top: 4px; font: 600 14px/1 "Barlow Condensed", sans-serif; letter-spacing: .05em; text-transform: uppercase; }
-.w.tier.mini { padding: 4px 8px; }
-.tier.mini .v { font-size: 16px; }
+.edit .w { outline: 2px dashed ${C.lavInk}; outline-offset: 2px; cursor: move; }
+.edit::before { content: "Drag a widget to give it its own place, double-click it to put it back in the column. Choose Lock overlay in the tray menu when done.";
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: ${C.lav}; color: #fff;
+  padding: 10px 16px; border-radius: 10px; font: 500 14px/1.2 ${FONT}; white-space: nowrap; }
+.fig { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.lab { font: 400 13px/1.2 ${FONT}; color: ${C.ink2}; }
+/* The verdict: --vc is the state colour. A partial uptier is framed, the others
+   also tint the plate, so the grade reads before the words do. These
+   plates ignore the opacity setting: coloured text needs the dark behind it. */
+.w.tier { --vc: ${C.ink3}; }
+.w.tier[data-state="part"], .w.tier[data-state="up"] { --vc: ${C.yellow}; }
+.w.tier[data-state="full"] { --vc: ${C.red}; }
+.w.tier[data-state="down"] { --vc: ${C.green}; }
+.w.tier[data-state="part"] { border-color: var(--vc); background: rgba(15,16,17,.92); }
+.w.tier[data-state="up"], .w.tier[data-state="full"], .w.tier[data-state="down"] { border-color: var(--vc);
+  background: color-mix(in srgb, color-mix(in srgb, var(--vc) 18%, ${C.s1}) 92%, transparent); }
+.w.tier[data-state="full"] { box-shadow: inset 0 0 0 1px var(--vc); }
+.tier .v { display: flex; align-items: center; gap: 8px; font-size: 22px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; }
+.tier .v::before { content: ""; flex: none; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--vc); }
+.tier[data-state="up"] .v::before, .tier[data-state="full"] .v::before, .tier[data-state="down"] .v::before { background: var(--vc); }
+.tier[data-state="part"] .v, .tier[data-state="up"] .v { color: ${C.yellow}; }
+.tier[data-state="full"] .v { color: #ff9090; }
+.tier[data-state="down"] .v { color: #7be396; }
+.tier .sub { margin-top: 4px; font-size: 13px; line-height: 1.2; font-variant-numeric: tabular-nums; color: ${C.ink2}; }
+.w.tier.mini { padding: 4px 10px 4px 8px; border-radius: 999px; }
+.tier.mini .v { gap: 7px; font-size: 14px; line-height: 1.25; letter-spacing: -.01em; }
+.tier.mini .v::before { width: 9px; height: 9px; }
 .tier.mini .sub { display: none; }
-.w.alerts { padding: 0; background: none; display: grid; gap: 6px; justify-items: inherit; text-shadow: none; }
-.alert { padding: 7px 11px; border-radius: 2px; font: 700 16px/1.15 "Barlow Condensed", sans-serif; letter-spacing: .03em; text-transform: uppercase; background: rgba(34,38,43,var(--bg)); }
-.alert.warn { background: #f2c230; color: #15130b; }
-.alert.critical { background: #e5533f; color: #160604; animation: blink .9s steps(2) infinite; }
+/* Alerts keep a solid fill: they have to be caught in the middle of a fight. */
+.w.alerts { padding: 0; border: 0; border-radius: 0; background: none; display: grid; gap: 6px; justify-items: inherit; text-shadow: none; }
+.alert { padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); font: 600 16px/1.2 ${FONT}; letter-spacing: -.01em; background: rgba(15,16,17,var(--bg)); }
+.alert.warn { background: ${C.yellow}; border-color: ${C.yellow}; color: ${C.onColor}; }
+.alert.critical { background: ${C.red}; border-color: ${C.red}; color: ${C.onColor}; animation: blink .9s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .45; } }
-.grid2 { display: grid; grid-template-columns: auto auto; gap: 3px 12px; align-items: baseline; }
-.grid2 .fig { font-size: 18px; line-height: 1; text-align: right; }
-.grid2 .fig small { font-size: 12px; color: #b4b9b1; margin-left: 2px; }
-.grid2 .wep { color: #f2c230; }
-.grid2 .neg { color: #e5533f; }
+.grid2 { display: grid; grid-template-columns: auto auto; gap: 3px 14px; align-items: baseline; }
+.grid2 .fig { font-size: 16px; line-height: 1.15; text-align: right; }
+.grid2 .fig small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: ${C.ink2}; margin-left: 3px; }
+.grid2 .wep { color: ${C.yellow}; }
+.grid2 .neg { color: #ff8080; }
 .lineup .hd { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
-.lineup .r { display: grid; grid-template-columns: 3px 32px auto; gap: 7px; align-items: center; padding: 1px 0; font-size: 13px; }
-.lineup .r i { width: 3px; height: 14px; background: #e5533f; }
-.lineup .r .fig { font-size: 15px; text-align: right; }
-.lineup .r.below { color: #b4b9b1; }
-.lineup .r.below i { background: #6d3a33; }
+.lineup .r { display: grid; grid-template-columns: 8px 32px auto; gap: 7px; align-items: center; padding: 1px 0; font-size: 13px; }
+.lineup .r i { width: 8px; height: 8px; border-radius: 50%; background: ${C.red}; }
+.lineup .r .fig { font-size: 14px; text-align: right; }
+.lineup .r.below { color: ${C.ink2}; }
+.lineup .r.below i { background: none; box-shadow: inset 0 0 0 1.5px ${C.red}; }
 .w.chat { max-width: 460px; white-space: normal; display: grid; gap: 3px; }
 .spots .r { display: flex; gap: 14px; margin-top: 4px; align-items: baseline; }
-.spots .fig { font-size: 20px; line-height: 1; margin-right: 4px; }
-.spots .fig.sub { font-size: 16px; }
+.spots .fig { font-size: 19px; line-height: 1.1; margin-right: 4px; }
+.spots .fig.sub { font-size: 15px; }
 .spots .r .lab { min-width: 44px; }
-.spots .you { color: #f2c230; }
-.spots .foe { color: #e5533f; }
+.spots .you { color: ${C.yellow}; }
+.spots .foe { color: #ff8080; }
 .chat .l { font-size: 13px; }
-.chat .s { color: #f2c230; font-weight: 600; }
+.chat .s { color: ${C.blue}; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .alert.critical { animation: none; } }
 `;
 const style = document.createElement("style");
@@ -140,7 +151,7 @@ function widget(id: string, html: string, edit: boolean, state?: string, cls = "
   if (el.className !== className) el.className = className;
   place(id, el);
   if (state && el.dataset.state !== state) el.dataset.state = state;
-  const h = html || `<span class="lab">${id}</span>`;
+  const h = html || `<span class="lab">${id[0].toUpperCase()}${id.slice(1)}</span>`;
   if (last.get(id) !== h) { last.set(id, h); el.innerHTML = h; }
 }
 
@@ -160,7 +171,9 @@ function render(s: Snapshot) {
   col.classList.toggle("right", right);
   col.style.left = right ? "" : "20px";
   col.style.right = right ? "20px" : "";
-  col.style.top = `${Math.min(85, Math.max(0, o.top_pct ?? 38))}vh`;
+  // The flight instruments and the chat share this edge, so each HUD has its own height.
+  const topPct = s.flying ? o.top_pct_air ?? 60 : o.top_pct ?? 50;
+  col.style.top = `${Math.min(85, Math.max(0, topPct))}vh`;
   const show = s.in_battle || edit;
   if (!show) { clearWidgets(); tierKey = ""; return; }
 
@@ -213,7 +226,7 @@ function render(s: Snapshot) {
   // Each side's top 3 squares, best first: a row for yours, a row for the enemy's.
   const spots = o.show_spots && sp && sp.teams.length && s.battle_time_s < SPOTS_FOR_S
     ? `<div class="lab">${esc(sp.name)}${sp.side_label ? ` · you: ${esc(sp.side_label)}` : ""}</div>${sp.teams.map((t) =>
-        `<div class="r"><span class="lab">${t.yours == null ? esc(t.label) : t.yours ? "yours" : "enemy"}</span>${t.spots.map((r) =>
+        `<div class="r"><span class="lab">${t.yours == null ? esc(t.label) : t.yours ? "Yours" : "Enemy"}</span>${t.spots.map((r) =>
           `<span class="fig ${t.yours == null ? "" : t.yours ? "you" : "foe"}${r.rank > 1 ? " sub" : ""}">${esc(r.sq)}</span>`).join("")}</div>`).join("")}`
     : "";
 

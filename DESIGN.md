@@ -1,189 +1,202 @@
 ---
 name: WT Companion
-description: A War Thunder telemetry companion read as a vehicle data plate with a live timing tower.
+description: A War Thunder telemetry companion in the visual system of cxmxrgo.com, where the matchmaking verdict is the one lit panel.
 colors:
-  ground: "#111315"
-  plate: "#1a1d21"
-  plate-2: "#22262b"
-  plate-3: "#2b3036"
-  rule: "#2c3137"
-  ink: "#e4e6df"
-  ink-2: "#b4b9b1"
-  ink-3: "#8b918a"
-  unknown-grey: "#8b918a"
-  rescue-yellow: "#f2c230"
-  on-yellow: "#15130b"
-  friendly-blue: "#4a95e6"
-  enemy-red: "#e5533f"
-  on-red: "#160604"
-  downtier-green: "#4cc77f"
-  on-green: "#06140c"
-  half-friendly: "#1c2e44"
-  half-friendly-ink: "#8bbcf2"
-  half-enemy: "#3e201b"
-  half-enemy-ink: "#f3947f"
-  map-neutral: "#d4d6cf"
-  overlay-ground: "rgba(17, 19, 21, 0.82)"
-  overlay-plate: "rgba(34, 38, 43, 0.9)"
-  overlay-ink-3: "#9aa099"
+  canvas: "#010102"
+  surface-1: "#0f1011"
+  surface-2: "#141516"
+  surface-3: "#191a1b"
+  surface-4: "#1f2022"
+  hairline: "#23252a"
+  hairline-strong: "#34343a"
+  ink: "#f7f8f8"
+  ink-2: "#d0d6e0"
+  ink-3: "#8a8f98"
+  dim: "#62666d"
+  lavender: "#5e6ad2"
+  lavender-hover: "#6b77de"
+  lavender-press: "#525dc2"
+  lavender-ink: "#a4adff"
+  on-lavender: "#ffffff"
+  yellow: "#f2c94c"
+  blue: "#4ea7fc"
+  red: "#eb5757"
+  red-ink: "#ff8080"
+  green: "#27a644"
+  green-ink: "#4cc26a"
+  green-headline: "#6bdc88"
+  on-color: "#0b0b0c"
+  overlay-panel: "rgba(15, 16, 17, 0.8)"
+  overlay-edge: "rgba(255, 255, 255, 0.14)"
 typography:
   display:
-    fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
-    fontSize: "44px"
-    fontWeight: 700
-    lineHeight: 0.92
-    letterSpacing: "0em"
-  headline:
-    fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
-    fontSize: "30px"
-    fontWeight: 700
-    lineHeight: 1
-    fontFeature: "tnum"
-  figure:
-    fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
-    fontSize: "30px"
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "48px"
     fontWeight: 600
-    lineHeight: 1
-    letterSpacing: "0.01em"
-    fontFeature: "tnum"
-  title:
-    fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
-    fontSize: "19px"
+    lineHeight: 1.05
+    letterSpacing: "-0.035em"
+  figure-large:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "36px"
     fontWeight: 600
     lineHeight: 1.1
-    letterSpacing: "0.05em"
-  tab:
-    fontFamily: "Barlow Condensed, Barlow, Segoe UI, sans-serif"
+    letterSpacing: "-0.025em"
+    fontFeature: "tnum"
+  figure:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "26px"
+    fontWeight: 600
+    lineHeight: 1.1
+    letterSpacing: "-0.025em"
+    fontFeature: "tnum"
+  alert:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "19px"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.015em"
+  view-title:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
     fontSize: "17px"
     fontWeight: 600
     lineHeight: 1
-    letterSpacing: "0.06em"
-  proof:
-    fontFamily: "Barlow, Segoe UI, system-ui, sans-serif"
-    fontSize: "18px"
+    letterSpacing: "-0.015em"
+  title:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "15px"
     fontWeight: 500
-    lineHeight: 1.4
+    lineHeight: 1.3
   body:
-    fontFamily: "Barlow, Segoe UI, system-ui, sans-serif"
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
     fontSize: "15px"
     fontWeight: 400
-    lineHeight: 1.45
+    lineHeight: 1.5
+  control:
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 500
+    lineHeight: 1
   label:
-    fontFamily: "Barlow, Segoe UI, system-ui, sans-serif"
+    fontFamily: "SF Pro Display, -apple-system, Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.3
+  mono:
+    fontFamily: "Cascadia Mono, ui-monospace, Menlo, monospace"
     fontSize: "12px"
-    fontWeight: 600
-    lineHeight: 1.2
-    letterSpacing: "0.12em"
+    fontWeight: 400
+    lineHeight: 1
 rounded:
-  none: "0px"
-  control: "2px"
+  item: "6px"
+  control: "8px"
+  overlay: "10px"
+  panel: "12px"
+  verdict: "16px"
+  pill: "999px"
 spacing:
   xs: "8px"
   sm: "12px"
   md: "16px"
   lg: "24px"
-  xl: "32px"
+  xl: "48px"
 components:
   button-primary:
-    backgroundColor: "{colors.rescue-yellow}"
-    textColor: "{colors.on-yellow}"
+    backgroundColor: "{colors.lavender}"
+    textColor: "{colors.on-lavender}"
+    typography: "{typography.control}"
     rounded: "{rounded.control}"
     height: "36px"
-    padding: "0 16px"
+    padding: "0 14px"
   button-primary-hover:
-    backgroundColor: "#f7cf4f"
-    textColor: "{colors.on-yellow}"
+    backgroundColor: "{colors.lavender-hover}"
+    textColor: "{colors.on-lavender}"
   button-secondary:
-    backgroundColor: "{colors.plate-3}"
+    backgroundColor: "{colors.surface-2}"
     textColor: "{colors.ink}"
+    typography: "{typography.control}"
     rounded: "{rounded.control}"
     height: "36px"
-    padding: "0 16px"
+    padding: "0 14px"
   button-secondary-hover:
-    backgroundColor: "#353b42"
+    backgroundColor: "{colors.surface-4}"
     textColor: "{colors.ink}"
   button-danger:
     backgroundColor: "transparent"
-    textColor: "{colors.enemy-red}"
+    textColor: "{colors.red}"
     rounded: "{rounded.control}"
     height: "36px"
-    padding: "0 16px"
-  tab:
+    padding: "0 14px"
+  nav-item:
     backgroundColor: "transparent"
     textColor: "{colors.ink-3}"
-    typography: "{typography.tab}"
-    rounded: "{rounded.none}"
-    padding: "0 18px"
-  tab-active:
-    backgroundColor: "{colors.rescue-yellow}"
-    textColor: "{colors.on-yellow}"
-    typography: "{typography.tab}"
+    typography: "{typography.control}"
+    rounded: "{rounded.item}"
+    height: "34px"
+    padding: "0 8px"
+  nav-item-active:
+    backgroundColor: "{colors.surface-4}"
+    textColor: "{colors.ink}"
   segmented-option-on:
-    backgroundColor: "{colors.plate-3}"
+    backgroundColor: "{colors.surface-4}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    height: "30px"
+    rounded: "{rounded.item}"
+    height: "28px"
     padding: "0 12px"
-  plate:
-    backgroundColor: "{colors.plate}"
+  panel:
+    backgroundColor: "{colors.surface-1}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "22px 24px"
-  verdict-wait:
-    backgroundColor: "{colors.plate-2}"
+    rounded: "{rounded.panel}"
+    padding: "16px"
+  verdict:
+    backgroundColor: "{colors.surface-1}"
     textColor: "{colors.ink}"
     typography: "{typography.display}"
-    padding: "28px 32px 30px"
-  verdict-up:
-    backgroundColor: "{colors.rescue-yellow}"
-    textColor: "{colors.on-yellow}"
-  verdict-full:
-    backgroundColor: "{colors.enemy-red}"
-    textColor: "{colors.on-red}"
-  verdict-down:
-    backgroundColor: "{colors.downtier-green}"
-    textColor: "{colors.on-green}"
-  chip:
-    backgroundColor: "{colors.plate-3}"
+    rounded: "{rounded.verdict}"
+    padding: "20px 20px 18px"
+  group-row:
+    backgroundColor: "{colors.surface-2}"
     textColor: "{colors.ink-2}"
-    rounded: "{rounded.none}"
-    padding: "4px 8px"
-  tower-row-you:
-    backgroundColor: "{colors.rescue-yellow}"
-    textColor: "{colors.on-yellow}"
-    padding: "7px 12px"
-  half-friendly:
-    backgroundColor: "{colors.half-friendly}"
-    textColor: "{colors.half-friendly-ink}"
-    padding: "10px 16px"
-  half-enemy:
-    backgroundColor: "{colors.half-enemy}"
-    textColor: "{colors.half-enemy-ink}"
-    padding: "10px 16px"
+    typography: "{typography.label}"
+    height: "34px"
+    padding: "0 16px"
+  chip:
+    backgroundColor: "transparent"
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.pill}"
+    padding: "3px 10px 3px 8px"
   alert:
-    backgroundColor: "{colors.plate-3}"
+    backgroundColor: "{colors.surface-3}"
     textColor: "{colors.ink}"
-    padding: "11px 14px"
+    typography: "{typography.alert}"
+    rounded: "{rounded.panel}"
+    padding: "12px 16px"
   alert-warn:
-    backgroundColor: "{colors.rescue-yellow}"
-    textColor: "{colors.on-yellow}"
+    backgroundColor: "{colors.yellow}"
+    textColor: "{colors.on-color}"
   alert-critical:
-    backgroundColor: "{colors.enemy-red}"
-    textColor: "{colors.on-red}"
+    backgroundColor: "{colors.red}"
+    textColor: "{colors.on-color}"
   input:
-    backgroundColor: "{colors.ground}"
+    backgroundColor: "{colors.canvas}"
     textColor: "{colors.ink}"
     rounded: "{rounded.control}"
-    height: "38px"
+    height: "36px"
     padding: "0 12px"
-  notice:
-    backgroundColor: "{colors.plate}"
+  switch-on:
+    backgroundColor: "{colors.lavender}"
+    textColor: "{colors.on-lavender}"
+    rounded: "{rounded.pill}"
+    height: "20px"
+    width: "36px"
+  toast:
+    backgroundColor: "{colors.surface-4}"
     textColor: "{colors.ink}"
-    padding: "16px 20px"
+    rounded: "{rounded.panel}"
+    padding: "12px 16px"
   overlay-widget:
-    backgroundColor: "{colors.overlay-ground}"
+    backgroundColor: "{colors.overlay-panel}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
+    rounded: "{rounded.overlay}"
     padding: "8px 11px"
 ---
 
@@ -191,209 +204,177 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Data Plate and the Timing Tower"**
+**Creative North Star: "The Lit Verdict"**
 
-The match is a live timing tower stamped on the vehicle's data plate. Every vehicle the kill feed proves is a row ranked by BR with its gap to yours, and the matchmaking verdict is the plate's stencilled headline, drenched in its state colour and readable from across the desk. The system is built for a second monitor at arm's length and an overlay glanced at mid-fight: one reading dominates each view, and type, not chrome, carries the hierarchy.
+The app shares the visual system of cxmxrgo.com's home page: a near-black canvas, charcoal panels with hairline borders, quiet system type and one lavender accent. On that calm ground exactly one thing lights up. When the kill feed proves what the matchmaker did, the verdict panel takes the colour of the answer, in its fill, its border and a soft light underneath it.
 
-The material is gunmetal and bone: a near-black ground, flat plates one step lighter, warm off-white ink. Colour is never decoration; each hue is a job. Rescue yellow is you and attention, blue is your team, red is the enemy and anything critical, green is a downtier. Everything else stays neutral until the telemetry proves otherwise. Depth comes from tone and space, never from shadow. Motion is mechanical: states snap in two hard frames like a split-flap board, not a fade.
-
-It deliberately refuses the dark card-grid companion dashboard with a sidebar and a single blue accent.
+It is built for a second monitor read at arm's length and an overlay glanced at in the middle of a fight. The shell stays out of the way: a side bar for the views, a slim header for the connection, lists in groups with a status ring on each group.
 
 **Key Characteristics:**
-- Gunmetal ground, flat square plates, 1px rules; no shadows, no nested boxes.
-- Every number and heading in Barlow Condensed with tabular figures; Barlow for running text.
-- Colour by job: yellow you/attention/uptier, blue friendly, red enemy/critical/full uptier, green downtier, neutral waiting.
-- The verdict plate takes the whole tier state colour; your tower row is a solid yellow bar that stays pinned in view.
-- State changes step in two 90 ms frames; hovers are 120 ms on one ease.
+- Near-black canvas, four charcoal steps, 1px hairlines, 12px panels.
+- Lavender means the interface: what you can press, what is switched on, where focus is. It never carries match data.
+- Data colours have one job each: yellow you and uptier, blue friendly, red enemy and critical, green downtier.
+- Sentence case everywhere, in the system sans; Cascadia Mono for times and positions.
+- One lit panel per view at most: the verdict.
 
 ## Colors
 
-A neutral gunmetal scale carrying four job colours, each used at full saturation only where it means something.
+### Surfaces and ink
+- **Canvas** (`canvas`): the page, and anything sunk into a panel: inputs, charts, map pictures, the filter track.
+- **Surface 1 to 4**: `surface-1` panels and the side bar; `surface-2` group rows, secondary buttons, hover; `surface-3` neutral alerts, pressed buttons; `surface-4` the selected item, toasts, map buttons.
+- **Hairline** (`hairline`): panel borders and every divider inside a panel. **Strong hairline** (`hairline-strong`): the border of anything you can operate, pills and dial tracks.
+- **Ink** (`ink`) for headings, figures and vehicles; **Ink 2** for running text and player names; **Ink 3** for labels, units, hints and times. **Dim** is for rings and icons only: at 3.3:1 it is too faint for text.
 
-### Primary
-- **Rescue Yellow** (`rescue-yellow`): You and attention. Your row in the timing tower, the primary button, the uptier verdict and chip (filled from +0.5, outlined below that), warning alerts, WEP active figures, the focus outline, text selection, the caret, notice and toast borders, the player arrow on the map, the "Translated" marker on chat. Text on it is always **Yellow-Plate Ink** (`on-yellow`), never white.
+### Accent
+- **Lavender** (`lavender`): primary buttons, switches that are on, the connected ring, input focus, text selection, notice borders, the flash on a new row. White text on it.
+- **Lavender ink** (`lavender-ink`): lavender as a line or icon on a panel: the focus ring, the active view's icon, widget outlines in overlay layout mode.
 
-### Secondary
-- **Friendly Blue** (`friendly-blue`): Your team. Side ticks in the tower, friendly names in the kill feed, friendly map markers, the altitude series in charts. On the team half it drops to a deep **Friendly Field** (`half-friendly`) with a light **Friendly Count** numeral (`half-friendly-ink`).
-- **Enemy Red** (`enemy-red`): Enemy and critical. Enemy ticks and names, kills on you in the feed, critical alerts, the full-uptier verdict and chip, the danger button outline, negative energy rate, the REC marker, a disconnected status square, gauge needles past their critical limit. On the team half it drops to **Enemy Field** (`half-enemy`) with **Enemy Count** (`half-enemy-ink`). Text on solid red is **Red-Plate Ink** (`on-red`).
-
-### Tertiary
-- **Downtier Green** (`downtier-green`): Good news from the matchmaker. The downtier/likely-top-tier verdict and chip, the connected status square, energy series in charts, and the squad marker on the phone map. Text on solid green is **Green-Plate Ink** (`on-green`).
-
-### Neutral
-- **Gunmetal Ground** (`ground`): The page, chart canvases, inputs, the segmented filter's track.
-- **Plate** (`plate`): Every section field, the sticky header, settings fieldsets, notices.
-- **Raised Plate** (`plate-2`): The verdict plate while waiting, row hover, the save bar.
-- **Control Plate** (`plate-3`): Secondary buttons, the selected segment, neutral chips and alerts, the selected table row, the toast.
-- **Rule** (`rule`): 1px dividers under headers, table rows, feed items and settings fields; input borders.
-- **Bone Ink** (`ink`): Primary text and figures.
-- **Worn Ink** (`ink-2`): Player names, rows below your BR, intro and empty-state text.
-- **Stencil Grey** (`ink-3`): Data labels, units, positions, timestamps, inactive tabs. The **Unknown** side tick (`unknown-grey`) uses the same value for players not yet placed on a side.
-- **Map Neutral** (`map-neutral`): Neutral objects on the phone map.
+### Data
+- **Yellow**: you (your row, your kills, your arrow, your side's best squares), an uptier, warnings, WEP while it runs, unsaved changes.
+- **Blue**: your team; the altitude line in charts.
+- **Red**: the enemy, a full uptier, anything critical, deaths, a lost connection, the recording dot, destructive buttons.
+- **Green**: a downtier or likely top tier, the battle-running ring, squad markers, and (as `green-ink`) the energy line in charts.
+- On a tinted or translucent panel, red and green text lighten to `red-ink` and `green-headline` so they stay readable (the overlay's headline goes one step lighter still). Text on a solid yellow or red is `on-color`, never white.
 
 ### Named Rules
-**The Colour-Is-A-Job Rule.** Yellow, blue, red and green each mean exactly one family of things (above). A new surface may not use any of them for decoration, branding or emphasis that does not carry that meaning.
+**The Colour-Is-A-Job Rule.** Lavender is for the interface, the four data colours are for the match, and neither does the other's work. None of them decorates.
 
-**The Ink-On-Colour Rule.** Solid state colours never carry white text. Each has its own near-black ink tinted to its hue (`on-yellow`, `on-red`, `on-green`).
+**The Neutral-Until-Proven Rule.** While the verdict is waiting or unknown, the panel, the pills and the overlay widget stay neutral. Colour arrives only with proof from the kill feed.
 
-**The Neutral-Until-Proven Rule.** A verdict, chip or overlay tier widget stays on the neutral plate while the state is waiting or unknown. Colour arrives only with proof.
-
-**The Graded-Alarm Rule.** Alarm size follows what the matchmaker actually did. An uptier of +0.1 to +0.4 is a partial uptier: the neutral plate with a 3px Rescue Yellow outline (2px on the overlay) and a yellow headline. From +0.5 the whole plate fills yellow. A full uptier (+1.0) fills red. A hedged verdict keeps its hedge everywhere it appears ("LIKELY DOWNTIER" in a chip too, never shortened to "DOWNTIER").
+**The Graded-Alarm Rule.** The alarm is as big as what the matchmaker did. An uptier of +0.1 to +0.4 is framed: a yellow border and headline, no fill, a hollow dot. From +0.5 the panel is tinted and lit yellow. A full uptier (+1.0) is tinted and lit red. A hedged verdict keeps its hedge everywhere ("Likely downtier" is never shortened to "Downtier").
 
 ## Typography
 
-**Display Font:** Barlow Condensed (with Barlow, Segoe UI, sans-serif), self-hosted at 500/600/700.
-**Body Font:** Barlow (with Segoe UI, system-ui, sans-serif), self-hosted at 400/500/600.
+**UI:** the system sans (SF Pro Display, Segoe UI Variable, Segoe UI). **Times and positions:** Cascadia Mono, self-hosted (SIL OFL), so it looks the same offline.
 
-**Character:** A narrow, industrial grotesque for every figure and heading, like stencilled plate lettering, paired with its wider sibling for readable running text. Both are SIL OFL and served from the app, so they render the same offline.
-
-### Hierarchy
-- **Display** (700, 44px, 0.92, uppercase; 36px at 900px and below): The verdict headline only ("UPTIER +1.0", "IN HANGAR"). Sized for a 1080p second monitor beside the game: one glance, not a billboard.
-- **Headline** (700, 24px, 1, tabular): Figures in the verdict's data block (your BR, match top, counted); the vehicle-name cell drops to 20px/1.05 and wraps.
-- **Figure** (600, 30px, 1, tabular; 44px in the large variant; 18px in table cells): Every live number. Units sit after it in a 14px small set in Stencil Grey.
-- **Title** (600, 19px, 1.1, 0.05em, uppercase, Barlow Condensed): Plate headings ("Players", "Kill feed"), with an optional count beside it in Stencil Grey.
-- **Tab** (600, 17px, 1, 0.06em, uppercase, Barlow Condensed): Header tabs; 14px in the segmented filter; 15px for the header status text.
-- **Proof** (500, 14px, 1.35, max 70ch): The one sentence under the verdict that says what proved it.
-- **Body** (400, 15px, 1.45): Running text, notices, feed items (14px), hints (13px).
-- **Label** (600, 12px, 0.12em, uppercase, Barlow): Data labels and table column heads only, in Stencil Grey. 12px is the floor for any text in the app, overlay and canvases included.
+- **Display** (600, 48px, −0.035em; 38px at 900px and below): the verdict headline only.
+- **Figure** (600, 26px, tabular): live numbers. 36px for the battle's three main ones, 22px in the verdict block, 19px for supporting ones, 16px in table cells. Units follow at 13px in Ink 3.
+- **Alert** (600, 19px): the strip under the verdict.
+- **View title** (600, 17px): the header. **Title** (500, 15px): panel headings, with the count beside them in Ink 3.
+- **Body** (400, 15px/1.5): running text; 14px in feeds and proof lines, up to 68 characters a line.
+- **Label** (400, 13px, Ink 3): what a figure is, table heads, hints.
+- **Mono** (400, 12–13px, Ink 3): row positions, spot ranks, feed and match times, chart axes.
 
 ### Named Rules
-**The Every-Number-Is-Condensed Rule.** Any figure, BR, gap, count, time or K/D is set in Barlow Condensed with tabular numerals, so columns align and values do not jitter as they tick.
+**The Sentence-Case Rule.** Nothing is set in capitals or tracked out. Size, weight and ink level carry the hierarchy.
 
-**The Caps-Are-For-Data Rule.** Small tracked capitals label a datum or a column. They are never used as decorative kickers above headings or sections.
+**The Steady-Figures Rule.** Every number that ticks or sits in a column uses tabular figures.
+
+**The 12px Floor.** No text goes below 12px, in the overlay and on canvases too.
 
 ## Layout
 
-A single centred field (max 1680px; padding 24px 32px 48px) under a sticky 60px header. Plates are separated by 24px of ground and nothing else. Spacing runs on 8 / 12 / 16 / 24 / 32px; plate padding is 22px 24px, plate heads sit 16px above their content.
+**Shell.** A 208px side bar and the page. The side bar holds the mark and name, the five views with 16px line icons (Live, Stats, Matches, Test flights, Settings) and, under "Windows", the overlay, map and gauges that open on their own. The 56px header is sticky: view title on the left; update button, recording pill, status text and status ring on the right.
 
-The Live view is a two-column grid: the left two thirds (`2fr`) stacks the verdict plate, the alert strip and the timing tower; the right third (`minmax(340px, 1fr)`) stacks This battle, Map, Kill feed, Flight or Vehicle figures and Chat. Devices show only in the hangar.
+**Page.** 24px padding, 1680px at most, 16px between panels. Panel heads are 48px high over a hairline; panel content is padded 16px.
 
-**Battle order.** Every Live region carries an order class (`o1`–`o10`) so a one-column layout reads in priority order, not source order: verdict, alerts, This battle, map (for the whole battle), players, kill feed, flight or vehicle, chat, devices. At 1100px and below `.stack` becomes `display: contents` so the two columns interleave by those orders. Figures sit in an auto-fill grid of 118px minimum cells; This battle's three (kills, deaths, time) always share one row so the map stays high. Stats use three equal columns (or two), match detail a 1:2 split, settings a 260px label column beside its field, capped at 980px.
+**Live.** Two columns: the left (`2fr`) has the verdict, the alerts and the players; the right (`minmax(340px, 1fr)`) has this battle, the map, the kill feed, flight or vehicle, and chat. Devices show only in the hangar. Every region has an order class (`o1` to `o10`), so in one column it reads by priority: verdict, alerts, this battle, map, players, kill feed, flight or vehicle, chat, devices.
 
-Responsive rules, from the shipped breakpoints:
-- **1100px and below:** Live and stats columns collapse to one.
-- **1240px and below:** the header wraps into a brand + status row and a full-width tab row (pinned-row offset 97px), so a half-screen window never overflows sideways.
-- **900px and below:** the header wraps into a 48px brand + status row with the tabs on their own scrollable 48px row below a rule; pop-out links hide; the verdict drops to 44px and its data block becomes three columns with the vehicle cell spanning the row; main padding becomes 16px; match detail stacks; the pinned-row offset grows to 97px.
-- **760px and below:** settings labels stack above their fields.
-- **700px and below:** the tower drops the Player and K/D columns, the wordmark hides (mark only), plates pad 18px 16px and table cells 10px 8px.
+**Breakpoints.**
+- **1240px:** Live, Stats and Test flights become one column.
+- **900px:** the side bar becomes a strip on top (mark and views, no window links), the header is 52px, padding 16px, the verdict 38px with its vehicle on a row of its own, match detail stacks.
+- **760px:** two-column panels stack.
+- **700px:** view icons, the Player column and K/D go; settings labels sit above their fields.
+- **520px:** the date column of Your maps goes.
 
-**The One-Reading Rule.** Each view has one dominant reading (on Live, the verdict) and everything else is subordinate in size; no second element competes with it at display size.
+**The One-Reading Rule.** Each view has one dominant reading. On Live it is the verdict, and nothing else comes near its size.
 
 ## Elevation & Depth
 
-The system is flat. There is no `box-shadow` anywhere in the shipped UI, inset ones included: an inner edge is an `outline` with a negative offset. Depth is tonal: ground, plate, raised plate and control plate step lighter in that order, and 1px rules divide content inside a plate. The only "lift" is a 1px translate on button hover. The overlay floats over the game with translucent gunmetal (82–90% opaque) rather than shadow.
+Depth is the surface ladder plus hairlines. Three things may cast light or shadow: the verdict panel, in its state colour (`0 32px 90px -34px`); and the toast and the settings save bar, which float over content and take a black shadow. Blur is only for bars that content passes under: the sticky header, the save bar and the phone map's bar.
 
-**The Flat-Plate Rule.** Plates are flat fields separated by space and 1px rules. No shadows, no nested boxes, no plate inside a plate.
+**The One-Light Rule.** Only a live, proven verdict glows. A finished battle doesn't, and a partial uptier doesn't.
 
 ## Shapes
 
-Square by default. Plates, the verdict, chips, tower rows, alerts, team halves and notices have no radius at all. A barely-softened 2px corner (`control`) is reserved for interactive controls (buttons, segmented options, inputs) and for floating overlay and map widgets and gauge tiles. Status lights and feed markers are hard squares (9px and 7px), side ticks are 4px-wide bars. The verdict data block opens with a 2px rule in the current ink colour. Icons are 16px inline stroked SVG with square caps.
+Radii grow with the object: 6px for items inside a control or list, 8px for controls and pictures, 10px for overlay widgets, 12px for panels, 16px for the verdict, full for pills, switches, dots and rings. Icons are 16px, 1.5px stroke, round caps. The mark is a light rounded tile with three bars of decreasing length: a ranked list.
 
 ## Components
 
 ### Buttons
-Tactile and few: one pair plus a danger variant.
-- **Shape:** 2px corners, 36px tall, 0 16px padding (small: 30px, 0 12px, 13px text); 600 14px Barlow, 0.02em.
-- **Primary:** Rescue Yellow with Yellow-Plate Ink; one per view.
-- **Secondary:** Control Plate with Bone Ink.
-- **Danger:** transparent with an Enemy Red label and a 55% red border; hover fills with 12% red.
-- **Hover / Focus / Active:** hover lightens the fill and lifts 1px; active presses 1px down; all 120 ms on the system ease. Focus is a 2px yellow outline offset 2px. Disabled is 45% opacity with no lift.
+One pair plus a danger variant, 36px high (30px small). Primary is lavender with white text, one per view. Secondary is Surface 2 with a strong hairline. Danger is red text in a faint red border, tinted on hover. Hover and press change the fill only; nothing moves. Focus is a 2px lavender-ink outline, 2px out. Disabled is 50%.
 
-### Chips
-- **Style:** square, 4px 8px, 700 13px Barlow Condensed uppercase; neutral on Control Plate with Worn Ink.
-- **State:** take the tier state colour exactly as the verdict does (outlined yellow for a partial uptier, yellow up, red full, green down, neutral waiting). Used in match history, gauges and the phone map. Wording is shared: "NO PROOF YET" while waiting in battle, "NO VERDICT" for a finished battle that never got proof, "IN PROGRESS" for the battle being recorded, and the "LIKELY" hedge is kept.
+### Status rings
+A 14px ring says what state something is in, and its shape differs as well as its colour.
+- **Connection:** hollow red when the game is not running, lavender with a check when connected, green with a halo in battle. The words are always beside it.
+- **Groups:** three-quarter yellow above your BR, lavender with a check at your BR, quarter green below it, empty for not counted.
 
-### Cards / Containers
-- **Corner Style:** square.
-- **Background:** Plate; the verdict uses its state colour or Raised Plate while waiting.
-- **Shadow Strategy:** none (see Elevation & Depth).
-- **Border:** none; inner content divided by 1px rules.
-- **Internal Padding:** 22px 24px (verdict 14px 22px 16px).
+### Pills
+A verdict in a list is a pill: strong hairline, 13px, an 8px dot in the state colour, hollow for a partial uptier. The text stays Ink 2. The words are the same everywhere: "No proof yet" while waiting in battle, "No verdict" for a battle that never got proof, "In progress" for the one being recorded.
 
-### Inputs / Fields
-- **Style:** Gunmetal Ground fill, 1px Rule border, 2px corners, 38px tall, max 520px. Checkboxes are 20px with a yellow accent.
-- **Focus:** the border turns Rescue Yellow; hover steps the border to Control Plate.
+### The Verdict (signature)
+Headline and proof sentence on the left, four figures on the right behind a hairline (under them when the panel is narrower than 760px): your vehicle, your BR with the mode, match top, counted. The BR says where it comes from when you didn't spawn it (", from lineup" or ", set by you").
 
-### Navigation
-- **Tabs:** uppercase Barlow Condensed in Stencil Grey on the header plate. Hover turns the text Bone Ink and draws a 2px ink underline from the left (200 ms). The active tab is neutral: a Raised Plate cell, full header height, Bone Ink text and a 3px ink underline. Yellow stays free to mean you and uptier.
-- **Status:** a 9px square (red disconnected, green connected, yellow pulsing in battle) beside uppercase status text, plus a red REC marker when recording.
-- **Pop-out links:** Worn Ink with an external-link icon; a 1px yellow underline wipes in on hover.
-- **Segmented filter (All / Your team / Enemy):** 30px options on a Ground track with 3px inset; the selected option is Control Plate with Bone Ink.
+| State | Panel | Headline |
+|---|---|---|
+| Waiting, hangar, test drive | neutral | white to grey |
+| Uptier +0.1 to +0.4 | yellow border, no fill | yellow |
+| Uptier +0.5 and up | yellow tint (24% fading to 7%), border and light | yellow |
+| Full uptier | red tint (24% fading to 7%), border and light | light red |
+| Downtier, likely top tier | green tint (24% fading to 7%), border and light | light green |
 
-### The Verdict Plate (signature)
-The plate's stencilled headline, kept to one band so it never crowds the rest of the view: where the plate is 760px or wider (a container query), the display verdict and the proof sentence sit on the left and the four-cell data block on the right behind a 2px vertical rule in the current ink; narrower, the data block drops under the verdict behind a 2px horizontal rule. The data block holds four cells (your vehicle, your BR with mode, match top, counted: the vehicles of your branch whose BR is known; "· from lineup" after the mode when your BR comes from your remembered lineup rather than what you spawned, "· set by you" for the override). The entire plate takes the tier state: neutral Raised Plate while waiting, in a test drive or with nothing to show, a yellow outline for a partial uptier (+0.1 to +0.4), Rescue Yellow from +0.5, Enemy Red for a full uptier, Downtier Green for a downtier or likely top tier. In the hangar it keeps showing the battle that just ended (with "Last battle, ended N minutes ago") until the next one starts, but quieted: the Plate background with a 1px rule outline and only the headline in the state colour, so a finished result never looks like a live alarm. Directly under it in battle sits the alert strip: full-width 22px Condensed uppercase bars (warn yellow, critical red), hidden when empty. It changes state in two hard 90 ms frames.
-
-### The Timing Tower (signature)
-Every vehicle the kill feed proves, ranked by BR, as a dense table: position, side tick, vehicle, player, BR, gap to your BR (+0.3, =, −0.7), K, D. Column heads are Labels over a 1px rule; cells are 7px 12px with 1px rules; figures are 18px.
-- **Side ticks:** a 4px by 20px bar per row, blue friendly, red enemy, grey unknown.
-- **Below you:** rows under your BR fade to Worn Ink.
-- **Your row:** a solid Rescue Yellow bar with Yellow-Plate Ink, sticky to the viewport edge under the header (and to the bottom) so it never scrolls out of view. Anything above it proves an uptier.
-- **New rows:** slide in 10px from the left over 360 ms, and their vehicle and figure cells flash yellow in two 90 ms frames.
-- **Clickable rows** (match lists) take Raised Plate on hover in 120 ms; the selected row is Control Plate.
-
-### Team Halves
-Two hard halves above the tower, one per side, showing only the seen count (never an invented team size): "Your team" on Friendly Field with a 32px light-blue count, the count on the inside edge, and "Enemy" mirrored on Enemy Field. Players not yet placed get a quiet 13px line below.
-
-### Map Panel (ThunderSpots)
-A plate in the Live tab's right column. In battle it always shows the map picture; with no ThunderSpots match it is just the "Map" header with an "Open full map ↗" link and the picture, plus one `dim` line saying why there are no spots once the lookup gives up (Conquest's single zone, a map the site doesn't cover, a near match that didn't line up, the site unreachable). When the map is recognised: the map name as a 24px Condensed uppercase headline with mode and your spawn beside it, then each side's top 3 squares in two columns (yours in Rescue Yellow headed "Your side · North", the enemy's in Enemy Red headed "Enemy · South"; both in ink headed "North spawn" / "South spawn" with a `dim` line while your spawn isn't recognised). Each row: the rank in `ink-3`, the square as a Condensed figure (30px for #1, 22px for #2 and #3) with its "+N%" gain as a 14px `ink-3` unit, and under it the site's "where" ("200 m south-east of B") at 12px `ink-3`. Then a 12px `ink-3` credit line. The header link "Open on ThunderSpots ↗" opens the site in the user's browser. In battle, under the figures, a square map picture (`TacMap` in `ui/src/tacmap.ts`, shared with the phone map): the game's own map image, fitted to the battle grid, with grid labels, markers, your arrow and both squares outlined; clicking it opens the full tactical map. On every map view each side's top 3 squares get a dashed outline in the same colours (#1 2.5px, #2 and #3 1.5px; ink with "N"/"S" tags while your side is unknown) and a solid label tab with the rank ("1 E4"), placed above the square, else below, else just inside its top, whichever misses the tabs already placed (#1 squares are placed first), drawn over the markers. A square in both lists gets the enemy outline further in. The full map's credit line doubles as the legend ("ThunderSpots top 3: yellow yours, red enemy") and gets shorter on a narrow screen.
-
-### Your Maps (Stats)
-A full-width plate under By vehicle: the list of maps you have played on the left (name from ThunderSpots, else "Map N" in first-seen order, with the battle area's size; the selected row on `plate-3`), the heatmap on the right, stacked below 900px. The heatmap is `TacMap` over the saved map picture: where you went as a blurred Rescue Yellow haze (you), your kills as 8px Rescue Yellow squares and your deaths as Enemy Red crosses, both with a Gunmetal Ground edge, matching the kill feed's yellow and red squares. A one-line legend and a plain-text summary sit under it.
-
-### Update Button
-When the desktop app has found a newer release, a quiet `plate-3` button "Update X.Y.Z" sits beside the connection status in the header (13px Condensed uppercase). Never yellow or red: an update must not compete with the verdict. Clicking it downloads and installs; the app restarts by itself.
+After a battle it keeps the result until the next one starts, as a plain panel with the colour only in the headline, and says how long ago the battle ended.
 
 ### Alerts
-Full-width bars in the strip under the verdict, 14px 18px, 700 22px Barlow Condensed uppercase, readable from the game at a glance. Neutral on Control Plate; warn on Rescue Yellow; critical on Enemy Red, blinking in two steps every 0.9 s. The strip is hidden when there is nothing to say; no "No alerts" placeholder. A water or oil alert ends with what to do when there is something: "· ease off WEP" on WEP, else "· open radiator (N%)" when a radiator is under 50 % and not already opening.
+A strip under the verdict, hidden when empty. Neutral on Surface 3, warnings solid yellow, critical solid red, blinking in two steps every 0.9 s. They stay solid because they have to be caught out of the corner of an eye. A temperature alert ends with what to do when there is something to do.
 
-### Feed
-Kill feed and chat as a list of 14px rows divided by 1px rules, max 360px tall with its own scroll. Timestamps in tabular Condensed Stencil Grey; actor names blue or red by side. Your kills read in Bone Ink behind a 7px yellow square; kills on you read red behind a red square. Translated chat sits under the original in Bone Ink, marked by a small yellow "Translated" label.
+### Players (signature)
+Every player the kill feed has shown, in a table grouped the way the verdict reasons: **Above your BR**, **Your BR**, **Below your BR**, **Not counted**. Each group row has its ring, name and count on Surface 2. Rows are 40px: position, side dot (blue, red, grey for unknown), vehicle, player, BR, gap to yours, K, D. Rows below you and rows that don't count step down in ink. Your row is tinted yellow and stays in view at the top or bottom edge as the list scrolls. A new row flashes lavender once.
+
+Above the table, two halves count the players seen on each side, labelled "seen": the API doesn't give team sizes, so the app never states one.
+
+### Other lists
+Matches are grouped by day with the same group rows. Clickable rows go to Surface 2 on hover; the selected row is Surface 4. Feeds are 14px lines with a mono time: your kills in yellow, kills on you in red, other names in their side's colour, AI kills and disconnects smaller in Ink 3. A translation sits under its original, marked "Translated".
+
+### Map and best squares
+The map picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, and both are plain ink until your side is known. On every map the top three squares per side get a dashed outline (heavier for the first) and a small rounded tab with rank and square, placed clear of the others and drawn over the markers. The panel credits ThunderSpots, and says why when there is nothing to show. Your maps in Stats lays a yellow haze where you went, yellow squares for kills and red crosses for deaths on the same picture.
 
 ### Settings
-Every field has a `name`, `autocomplete="off"` and no spellcheck (nothing here is a login), URLs are `type="url"`, and a missing nickname is shown inline under the field with `aria-invalid`, not only in a toast. The fields people need first stay open (You, Overlay, App, Alerts). Optional extras (Discord, lights, chat translation) and Connection and troubleshooting sit in folded `details` plates with a 19px Condensed title and a one-line Worn Ink reason. Number fields carry min, max and step and a hint linked by `aria-describedby`. The save bar is sticky, shows "Unsaved changes" in yellow when the form differs from what was loaded, and leaving the tab with unsaved changes asks first. The nickname is required and saving without it is refused.
+Panels of rows: label and hint on the left, control on the right. On and off is a 36 by 20px switch, lavender when on. What people need first stays open; optional extras and troubleshooting fold away with a one-line reason. Errors show in red under their field, not only in a toast. The save bar floats at the bottom and says "Unsaved changes" in yellow.
 
-### Notices, Toasts and Empty States
-- **Notice:** a Plate bar with a 1px yellow border, text plus an action, above the view.
-- **Toast:** bottom-right, Control Plate with a 1px yellow border, rising 8px in 220 ms.
-- **Empty state:** plain Worn Ink text, max 60ch, leading with a short bold sentence in Bone Ink that names the state, then one sentence on what will fill it and how.
-- **Loading:** a 120px skeleton sweeping Plate to Raised Plate.
+### Messages
+- **Notice:** a panel with a lavender border, above the view.
+- **Toast:** Surface 4, bottom right, rising 8px in 220 ms.
+- **Update:** a small primary button in the header when a new version is ready. It never takes a data colour.
+- **Empty state:** a short sentence in ink that names the state, then one in Ink 3 on what fills it.
 
 ### Overlay Variant
-The transparent click-through overlay runs as its own window with its own inline styles; it reuses the palette and the type pair but not the dashboard stylesheet. Widgets stack in one column on the left or right edge, starting at 38% of the screen height by default: clear of the game's corners (minimap, chat, kill log, crew and damage panels), the top-centre score and the bottom-centre weapons. They are 2px-cornered on translucent gunmetal (`overlay-ground`; the tier widget and neutral alerts on `overlay-plate`) whose opacity the player sets (0.6–1; anything lower lets bright sky through the labels), with labels lightened to `overlay-ink-3` at 12px and a 1px text shadow for legibility over the game. Alerts are the first widget in the column, above the verdict: a new warning outranks a verdict already read. Nothing ever attaches to a vehicle in the 3D view.
-- **Tier widget:** 24px Condensed verdict with a 14px "You · top · counted" line, taking the same state colours as the verdict plate in the same two-step change (partial uptier: 2px yellow outline, yellow headline). While waiting for proof it reads "NO PROOF YET" over "You 9.3 · top 9.3–10.3 · 12 counted". 40 s after it last changed it shrinks to a 16px chip with no sub-line. Hidden in test drives and when your BR is unknown.
-- **Alerts:** 700 16px uppercase Condensed bars, warn yellow, critical red with a two-step blink (disabled under reduced motion), plus a short beep on a new critical.
-- **Flight and fuel:** a two-column label/figure grid at 18px (Energy, Energy rate, Climb at, Turn, Full turn; WEP only while it runs); WEP active in yellow, negative energy rate in red. "Climb at" is the best climb IAS learned for this altitude ("Climb at (learning)" until slower and faster speeds have both been flown), its unit line adding "· speed up" or "· slow down" in yellow while you climb at full power more than 15 km/h off it; the Live Flight plate carries the same figure. Labels are written out, never "E-height".
-- **Enemy list (off by default):** the top 8 enemies by BR with a 3px red tick; those below your BR dim and their tick darkens.
-- **Best spots:** under the tier widget for the first 90 s of a recognised ThunderSpots map: a label line ("FLANDERS · YOU: SOUTH") over two rows, "yours" then "enemy", each the side's top 3 squares in Condensed figures (#1 20px, #2 and #3 16px), yours in Rescue Yellow, the enemy's in Enemy Red.
-- **Layout mode:** every widget gets a 2px dashed yellow outline and the screen a yellow instruction bar. A dragged widget leaves the column and keeps its own place; double-clicking puts it back.
+A click-through window over the game, with its own styles and the same tokens. Widgets stack in one column on the left edge (or the right), starting at 50% of the screen height in tanks and ships and at 60% while flying. Each height is a setting of its own: the first clears the chat, the second the flight instruments. A dragged widget leaves the column and keeps its place.
+
+Widgets are near-black at an opacity the player sets (0.6 to 1), with a faint light edge, 10px corners and a text shadow so they read over bright sky. Labels use Ink 2 here, because Ink 3 is too faint over a game.
+
+- **Order:** alerts first, since a new warning outranks a verdict already read; then verdict, best squares, flight, fuel, enemies, chat.
+- **Verdict:** a dot and a 22px headline in the state colour over "You · top · counted", tinted and framed by the same grades as the panel. 40 seconds after it last changed it shrinks to a pill. Hidden in test drives and while your BR is unknown.
+- **Alerts:** solid yellow or red as in the dashboard, with a short beep on a new critical one.
+- **Best squares:** the first 90 seconds of a recognised map.
+- **Enemies (off by default):** the top eight seen, by BR.
+- **Layout mode:** a dashed lavender outline on every widget and a lavender instruction bar.
+
+**The No-ESP Rule.** The overlay shows only what the game's own API says about you and the kill feed. Nothing is ever attached to a vehicle in the 3D view.
 
 ### Phone Map and Gauges
-- **Map:** opens fitted to the battle grid (the game's image often has a wide margin around it); +, − and Fit buttons (48px) and the keys + − 0 and arrows zoom and pan without gestures; page pinch-zoom is allowed and the bar and hint respect the safe-area insets. The map sits directly under the status bar on a portrait phone; the status bar shows the BR the verdict is measured from, and in the hangar the last battle's chip and K/D. Grid letters and numbers are drawn on the grid's own edge (where the game's grid starts), 14px Condensed with a 3px dark edge, on top of every marker. Best-spot squares get their label tab outside the square: yours above, the enemy side's below, so neighbouring squares never collide.
-- **Gauges:** dial tiles fill the screen width (`auto-fit`). Limits are thin 4px marks just outside the track in the job colours (yellow warn, red critical), never tinted bands; fuel has low-side limits (yellow at 5 min, red at 2 min). The value and its arc take the limit colour; a tile past its critical limit gets a 2px red outline. Crew is a count ("3 / 3 alive"), not a dial.
+- **Map:** opens fitted to the battle grid, with zoom buttons for every gesture. The bar on top has the BR, the verdict pill and the time. Grid labels and tabs carry a dark edge so they read over terrain.
+- **Gauges:** panels with 10px round-capped dials that fill the screen. Limits are thin yellow and red marks outside the track; the value and its arc take the colour of the limit they pass, and a critical gauge tints red.
 
 ### Motion
-One ease for everything continuous (`cubic-bezier(0.16, 1, 0.3, 1)`): 120 ms for hover colour and lift, 200 ms for underline wipes, 220 ms for the toast, 360 ms for a row sliding in. Every change of state is stepped, never faded: the verdict, chips and the overlay tier widget change colour over 180 ms in `steps(2)` (two 90 ms frames); the new-row flash is the same two frames; the battle light pulses in two steps every 1.6 s, REC every 1.2 s, critical alerts every 0.9 s. Under `prefers-reduced-motion` all animations and transitions collapse to 1 ms and run once.
-
-**The Two-Frame Rule.** A change of meaning (state, new evidence, alarm) snaps in two hard steps; only physical feedback (hover, press, reveal) eases.
+Hover and selection ease in 150 ms. A new row flashes for 0.9 s, a toast rises in 220 ms, the recording dot breathes, critical alerts blink. A verdict changes at once, with no crossfade. Under `prefers-reduced-motion` everything collapses to 1 ms and the overlay alert stops blinking.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** give each job colour only its job: yellow for you and attention, blue friendly, red enemy and critical, green downtier.
-- **Do** set every number in Barlow Condensed with tabular numerals.
-- **Do** keep plates square and flat, separated by 24px of ground and divided inside by 1px rules.
-- **Do** reserve the 2px corner for controls and floating widgets.
-- **Do** paint the verdict plate, chips and the overlay tier widget with the same tier state colours, and keep them neutral while waiting.
-- **Do** keep your own row solid yellow and pinned in view.
-- **Do** step state changes in two 90 ms frames (`180ms steps(2)`) and keep hovers at 120 ms on the system ease.
-- **Do** write empty states as a bold sentence naming the state plus one sentence on what fills it.
+- **Do** keep lavender for the interface and the four data colours for the match.
+- **Do** keep everything neutral until the kill feed proves it, and keep the hedge in hedged verdicts.
+- **Do** size the alarm to the uptier: framed below +0.5, tinted from +0.5, red at +1.0.
+- **Do** pair every state colour with words or a different shape.
+- **Do** group long lists with a group row, its ring and its count.
+- **Do** use tabular figures for numbers, and mono only for times, positions and axes.
+- **Do** write empty states that name the state and say what fills it.
 
 ### Don't:
-- **Don't** use shadows, glows or nested boxes for depth.
-- **Don't** put white text on a solid state colour; use its matching ink.
-- **Don't** use tracked small caps as kickers or eyebrows above headings; they label data only.
-- **Don't** fade a state change or crossfade a verdict.
-- **Don't** invent a team size or colour a tier before the kill feed proves it.
-- **Don't** shout a partial uptier: below +0.5 the plate stays neutral with a yellow outline.
+- **Don't** light a second panel, or let a finished battle glow.
+- **Don't** put white text on yellow or red, or use Dim for text.
+- **Don't** set capitals, tracked labels or kickers above headings.
+- **Don't** state a team size, or any claim the feed doesn't prove.
 - **Don't** set any text below 12px.
-- **Don't** use the job colours as decoration or as a brand accent.
+- **Don't** put panels inside panels, or add a radius or surface outside the scale.
+- **Don't** draw anything on enemies in the game view.

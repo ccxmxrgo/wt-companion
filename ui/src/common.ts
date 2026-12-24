@@ -117,8 +117,8 @@ export interface OverlayCfg {
   /** Widget background opacity, 0.3 to 1. */
   opacity: number;
   anchor: "left" | "right";
-  /** Where the widget column starts, % of screen height. */
-  top_pct: number;
+  /** Where the widget column starts, % of screen height: in a tank or ship, and while flying. */
+  top_pct: number; top_pct_air: number;
   show_spots: boolean;
 }
 
@@ -144,6 +144,8 @@ export interface Snapshot {
   chat: { id: number; sender: string; text: string; translated: string | null; enemy: boolean; mode: string }[];
   my_kills: number; my_deaths: number; match_id: number | null;
   test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg;
+  /** Your current vehicle is an aircraft, also in a ground battle. */
+  flying: boolean;
   map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
   db_generated: string; db_vehicles: number;
   /** Folder of the raw 8111 capture being written, or null. */
@@ -246,11 +248,11 @@ export const tierStateOfLabel = (label: string | null | undefined): TierState =>
 /** The one wording of each verdict, used by every page (dashboard, overlay, map, gauges). */
 export const tierShort = (t: Tier): string => {
   switch (t.status) {
-    case "full_uptier": return "FULL UPTIER +1.0";
-    case "uptier": return `UPTIER +${t.uptier.toFixed(1)}`;
-    case "likely_top_tier": return t.seen_far_below > 0 ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
-    case "too_early": return "NO PROOF YET";
-    default: return "BR UNKNOWN";
+    case "full_uptier": return "Full uptier +1.0";
+    case "uptier": return `Uptier +${t.uptier.toFixed(1)}`;
+    case "likely_top_tier": return t.seen_far_below > 0 ? "Likely downtier" : "Likely top tier";
+    case "too_early": return "No proof yet";
+    default: return "BR unknown";
   }
 };
 
@@ -258,10 +260,10 @@ export const tierShort = (t: Tier): string => {
 export const tierChip = (label: string | null | undefined): string => {
   const l = label ?? "";
   const st = tierStateOfLabel(l);
-  if (st === "full") return "FULL UPTIER +1.0";
-  if (st === "up" || st === "part") return `UPTIER ${l.match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
-  if (st === "down") return /downtier/i.test(l) ? "LIKELY DOWNTIER" : "LIKELY TOP TIER";
-  return "NO VERDICT";
+  if (st === "full") return "Full uptier +1.0";
+  if (st === "up" || st === "part") return `Uptier ${l.match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
+  if (st === "down") return /downtier/i.test(l) ? "Likely downtier" : "Likely top tier";
+  return "No verdict";
 };
 
 /** Convert a map marker colour to a side. Mirrors the Rust logic. */
@@ -280,10 +282,21 @@ export function sideOf(o: MapObj): Side {
   return "neutral";
 }
 
+/** The palette of style.css, for canvases and the overlay (no stylesheet there). */
+export const C = {
+  canvas: "#010102", s1: "#0f1011", s2: "#141516", s3: "#191a1b", s4: "#1f2022",
+  hair: "#23252a", hair2: "#34343a", ink: "#f7f8f8", ink2: "#d0d6e0", ink3: "#8a8f98", dim: "#62666d",
+  lav: "#5e6ad2", lavInk: "#a4adff",
+  yellow: "#f2c94c", blue: "#4ea7fc", red: "#eb5757", green: "#27a644", greenInk: "#4cc26a",
+  onColor: "#0b0b0c",
+} as const;
+export const FONT = '"SF Pro Display", -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif';
+export const MONO = '"Cascadia Mono", ui-monospace, Menlo, monospace';
+
 export const SIDE_COLORS: Record<Side, string> = {
-  player: "#f2c230",
-  friendly: "#4a95e6",
-  squad: "#4cc77f",
-  enemy: "#e5533f",
-  neutral: "#d4d6cf",
+  player: C.yellow,
+  friendly: C.blue,
+  squad: C.green,
+  enemy: C.red,
+  neutral: C.ink2,
 };
