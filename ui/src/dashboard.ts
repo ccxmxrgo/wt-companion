@@ -1,7 +1,7 @@
 import "./style.css";
 import { lineChart } from "./chart";
 import {
-  api, br, C, clean, climbText, esc, gameText, kd, live, mmss, nth, num, plural, readyLow, stillUp, tierChip, tierShort, tierState, tierStateOfLabel, tierWord, vname, wrongWith,
+  api, br, C, clean, climbText, esc, gameText, kd, live, mapPicture, mmss, nth, num, plural, readyLow, stillUp, tierChip, tierShort, tierState, tierStateOfLabel, tierWord, vname, wrongWith,
   type FeedLine, type Heat, type Lineup, type LineupEntry, type MapFrame, type MapSummary, type Medal, type MedalStat, type Note, type Perf, type Result,
   type Snapshot, type SpotsView, type TeamTop, type Threat, type Tier, type UpdateInfo,
 } from "./common";
@@ -237,7 +237,7 @@ async function nameMaps() {
     // Not while a battle needs the computer.
     if (snap?.in_battle) return;
     const img = new Image();
-    img.src = `/api/maps/${m.key}/img`;
+    img.src = mapPicture(m.key);
     try { await img.decode(); } catch { continue; }
     const found = recognise(img, { ...m.frame, key: m.key, generation: null, objects: [] });
     if (found) await api(`/api/maps/${m.key}/describe`, { method: "POST", body: JSON.stringify({ found: found.name }) });
@@ -1004,7 +1004,7 @@ async function renderMapsPlate(first?: string) {
     if (!cv) return;
     const heatMap = new TacMap(cv, {
       compact: true, lockFit: true, emptyText: () => "",
-      imageUrl: () => `/api/maps/${key}/img`,
+      imageUrl: () => mapPicture(key),
       overlay: (ctx, P, S) => drawHeat(h, ctx, P, S),
     });
     const fake = { connected: true, spots: null, map: { ...h.map.frame, generation: parseInt(key.slice(-6), 16), objects: [] } } as unknown as Snapshot;
@@ -1355,10 +1355,10 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("overlay.show_tank", "Tank damage and repairs", "check", "Only while something is wrong: parts out, repair time, lost crew, ready ammo running low."),
     field("overlay.show_flight", "Energy, turn and WEP", "check"),
     field("overlay.show_fuel", "Fuel and time to base", "check"),
-    field("overlay.show_lineup", "Enemy lineup", "check"),
+    field("overlay.show_lineup", "Enemy lineup", "check", "The strongest enemies seen, beside the column so they stay off the game's chat."),
     field("overlay.show_chat", "Translated chat", "check"),
     field("overlay.show_spots", "Best spots (first 90 seconds)", "check"),
-    field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge. Ctrl+Shift+O hides or shows the overlay; to place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
+    field("overlay.anchor", "Screen edge", "select", "The widgets stack in one column on this edge, with the enemy lineup beside it. Ctrl+Shift+O hides or shows the overlay; to place a widget anywhere, choose Move overlay widgets in the tray menu.", [["left", "Left"], ["right", "Right"]]),
     field("overlay.top_pct", "Column height in tanks and ships (% from top)", "number", "Where the column starts. 50 keeps it above the chat.", [], { min: 0, max: 85, step: 1 }),
     field("overlay.top_pct_air", "Column height in aircraft (% from top)", "number", "Used whenever you fly, also in ground battles. 60 keeps it below the flight instruments.", [], { min: 0, max: 85, step: 1 }),
     field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger.", [], { min: 0.5, max: 2, step: 0.05 }),

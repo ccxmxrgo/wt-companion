@@ -1,7 +1,7 @@
 // A finished battle on its map: your track, where you scored and died, and a clock
 // that runs through it with the kill feed. Only your own recorded positions.
 
-import { C, mmss, type MapFrame, type Snapshot } from "./common";
+import { C, mapPicture, mmss, type MapFrame, type Snapshot } from "./common";
 import { drawDeath, drawKill, TacMap } from "./tacmap";
 
 export interface TrackPoint { t: number; x: number | null; y: number | null; map: string | null }
@@ -44,7 +44,12 @@ export class Replay {
     private main: string | null,
     private onTime: (t: number, whole: boolean) => void,
   ) {
-    this.pts = samples.filter((p): p is Placed => p.x != null && p.y != null);
+    // The same ground can be kept twice, when its zones changed in the battle: one map
+    // here, the battle's own when it is one of them.
+    const keys = [...new Set([main, ...samples.map((p) => p.map)])].filter((k): k is string => !!k && k in maps);
+    const ground = (k: string) => JSON.stringify(maps[k]);
+    const one = new Map(keys.map((k) => [k, keys.find((o) => ground(o) === ground(k))!]));
+    this.pts = samples.filter((p): p is Placed => p.x != null && p.y != null).map((p) => ({ ...p, map: (p.map && one.get(p.map)) ?? p.map }));
     this.t0 = 0;
     this.t1 = Math.max(end, this.pts.at(-1)?.t ?? 0, 1);
     this.t = this.t1;
@@ -64,7 +69,7 @@ export class Replay {
     cv.setAttribute("aria-label", `Your track on the map, with ${this.marks.filter((m) => m.kill).length} kills and ${this.marks.filter((m) => !m.kill).length} deaths marked`);
     this.map = new TacMap(cv, {
       compact: true, lockFit: true, emptyText: () => "",
-      imageUrl: () => (this.shown ? `/api/maps/${this.shown}/img` : ""),
+      imageUrl: () => (this.shown ? mapPicture(this.shown) : ""),
       overlay: (ctx, P) => this.draw(ctx, P),
     });
     root.addEventListener("click", (e) => {
@@ -166,7 +171,9 @@ export class Replay {
     if (!name) return;
     const cap = this.root.querySelector<HTMLElement>(".mapcap")!;
     const here = this.at()?.map ?? null, there = here && this.names.get(here);
-    const text = this.whole || here === this.shown || !there ? `${name} map` : `${name} map · you are on the ${there.toLowerCase()} map now`;
+    const called = (n: string) => (n.startsWith("Map ") ? n.toLowerCase() : `the ${n.toLowerCase()} map`);
+    const title = name.startsWith("Map ") ? name : `${name} map`;
+    const text = this.whole || here === this.shown || !there ? title : `${title} · you are on ${called(there)} now`;
     if (cap.textContent === text) return;
     // A new element plays its entrance again, so the switch is noticed.
     const next = cap.cloneNode(false) as HTMLElement;

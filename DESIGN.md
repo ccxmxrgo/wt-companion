@@ -216,7 +216,7 @@ The picture is the game's own, fitted to the battle grid. Yours are the yellow s
 A click-through window over the game with the same tokens: square black plates with a thin edge, stacked on the left (or right) from 50% of the screen height in tanks and ships and from 60% while flying. The first clears the chat, the second the flight instruments. A dragged widget leaves the column.
 
 - The verdict plate is solid black with its edge in the state colour. 40 seconds after its last change it shrinks to one line. The other plates are nearly so: the opacity the player sets (0.6 to 1) counts from halfway to solid.
-- Order: alerts, tank, verdict, best squares, flight, fuel, enemies, chat.
+- Order: alerts, tank, verdict, best squares, flight, fuel, chat. The enemy list, the only long one, stands beside the verdict and reaches at most a tenth of the screen height down, with the strongest enemies that fit (3 to 8): under the column it ran into the game's chat.
 - A plate is only there while it says something: the tank's while something is wrong, the turn time while turning, the climb speed while climbing at full power.
 - Labels are lighter than on the page, because `muted` is too faint over a game.
 

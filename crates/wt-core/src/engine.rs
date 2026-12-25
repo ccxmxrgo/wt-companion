@@ -1341,10 +1341,20 @@ impl Runner {
         let (e, key) = (self.e.clone(), key.to_string());
         tokio::spawn(async move {
             // Straight from the game: the copy kept for the live map may be too early.
-            let bytes = match e.client().map_image(Some(id)).await {
+            // And only while the game still shows this map, before and after: you may be
+            // changing to a plane right now, and then the picture is another map's.
+            let client = e.client();
+            let still_here = async || client.map_info().await.is_ok_and(|i| i.valid && crate::maps::screen_id(&i) == id);
+            if !still_here().await {
+                return;
+            }
+            let bytes = match client.map_image(Some(id)).await {
                 Ok(b) => b,
                 Err(err) => return tracing::warn!("map image: {err}"),
             };
+            if !still_here().await {
+                return;
+            }
             let _ = std::fs::create_dir_all(crate::maps::maps_dir());
             if let Err(err) = std::fs::write(&path, &bytes) {
                 return tracing::warn!("saving map image: {err}");

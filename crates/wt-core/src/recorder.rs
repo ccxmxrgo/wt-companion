@@ -115,10 +115,10 @@ pub struct Stats {
 }
 
 /// A row of `maps`.
-struct MapRow {
-    key: String,
+pub(crate) struct MapRow {
+    pub(crate) key: String,
     name: Option<String>,
-    frame: MapFrame,
+    pub(crate) frame: MapFrame,
     last_seen: String,
     number: i64,
     my_name: Option<String>,
@@ -470,7 +470,7 @@ impl Recorder {
     }
 
     /// Map keys grouped by place, each group and the list newest first.
-    fn places(&self) -> Result<Vec<Vec<MapRow>>> {
+    pub(crate) fn places(&self) -> Result<Vec<Vec<MapRow>>> {
         let mut q = self.db.prepare(
             "SELECT key, name, frame, last_seen, rowid, my_name, note, picture FROM maps ORDER BY last_seen DESC, rowid DESC",
         )?;

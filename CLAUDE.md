@@ -246,6 +246,13 @@ Done on Windows since then (2026-12-11):
   - `SpotsView.zones` are the capture zones with their letters. `local_only` in `wt-server` also checks who is asking, so that no
     website can reach the endpoints that change things.
   - `voice.ts` speaks an alert again when it gets worse, not when it calms down.
+- Map pictures (0.3.3): `/map.img` is the picture of whatever is on screen right now, so one saved while you change to a
+  plane is the air map's under the ground map's key. `keep_picture` asks for `/map_info.json` before and after; `check_pictures` in
+  `repair.rs` (user_version 2) replaced the old ones, told by a file saved over a minute into a battle, and kept them as `<key>.img.aside`.
+  Pages use `mapPicture()` from `common.ts`, whose number gets past pictures the web view has cached.
+- Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
+  starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the
+  instruments. So the list stands beside the column and ends by 60 %.
 
 Still unverified against the real game:
 - The fuel RTB alert firing for real; voice callouts heard in a battle.

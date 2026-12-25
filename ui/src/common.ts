@@ -274,6 +274,10 @@ export const num = (v: number | null | undefined, d = 0, unit = ""): string =>
 
 export const br = (v: number | null | undefined): string => (v == null ? "?" : v.toFixed(1));
 
+/** The saved picture of a map. The number changes when old copies in the browser's
+ *  cache may be of the wrong map. */
+export const mapPicture = (key: string): string => `/api/maps/${key}/img?v=2`;
+
 export const mmss = (s: number): string => {
   const m = Math.floor(s / 60);
   const r = Math.floor(s % 60);

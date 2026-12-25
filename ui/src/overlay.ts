@@ -4,7 +4,9 @@
 //
 // Layout: the widgets stack in one column on a screen edge (Settings → Overlay),
 // away from the game's own HUD in the corners, the top-centre score and the
-// bottom-centre weapons. A widget dragged in layout mode keeps its own place.
+// bottom-centre weapons. The enemy list, the only long one, stands beside the
+// column: under it, it would run into the game's chat. A widget dragged in layout
+// mode keeps its own place.
 
 import "./fonts.css";
 import { br, C, FONT, MONO, esc, gameText, live, mmss, num, readyLow, tierShort, tierState, vname, wrongWith, type Snapshot, climbText } from "./common";
@@ -15,6 +17,11 @@ const css = `
 body.overlay { margin: 0; font: 400 13px/18px ${MONO}; color: ${C.fg}; --bg: .8; }
 .col { position: absolute; display: grid; gap: 4px; justify-items: start; }
 .col.right { justify-items: end; }
+.col .part { display: grid; gap: 4px; justify-items: start; }
+.col.right .part { justify-items: end; }
+.col .beside { display: flex; gap: 4px; align-items: flex-start; }
+.col.right .beside { flex-direction: row-reverse; }
+.col .part:empty { display: none; }
 /* Square black plates with a hairline, light enough to find their edge over
    dark ground too. */
 .w { padding: 8px 12px; border: 1px solid rgb(245 245 245 / .22); background: rgb(${PLATE} / var(--bg)); white-space: nowrap; user-select: none; text-shadow: 0 1px 2px rgb(0 0 0 / .75); }
@@ -78,12 +85,27 @@ style.textContent = css;
 document.head.append(style);
 
 const root = document.getElementById("root")!;
-const col = document.createElement("div");
-col.className = "col";
-root.append(col);
+const box = (cls: string, parent: HTMLElement) => {
+  const el = document.createElement("div");
+  el.className = cls;
+  parent.append(el);
+  return el;
+};
+const col = box("col", root);
+// What is wrong right now, over the whole width; then the column with the enemy
+// list beside it; then the chat.
+const above = box("part", col), beside = box("beside", col), stack = box("part", beside), below = box("part", col);
 
 // Alerts first: a new engine or fuel warning outranks a verdict you have already read.
 const ORDER = ["alerts", "tank", "tier", "spots", "flight", "fuel", "lineup", "chat"] as const;
+const HOME: Record<typeof ORDER[number], HTMLElement> = {
+  alerts: above, tank: above, tier: stack, spots: stack, flight: stack, fuel: stack, lineup: beside, chat: below,
+};
+/** How far down the enemy list may reach, in screen heights from where the column
+ *  starts: the game's chat begins a little under that. */
+const LIST_REACH = 0.1;
+/** Its frame and heading, and one row (px). */
+const LIST_HEAD = 38, LIST_ROW = 20;
 /** Below this the plates let bright sky through the labels. */
 const MIN_OPACITY = 0.6;
 /** The setting, moved halfway to solid: the plates are black first, and only the
@@ -135,14 +157,15 @@ function place(id: string, el: HTMLDivElement) {
     el.classList.add("free");
     el.style.left = `${p.x}px`;
     el.style.top = `${p.y}px`;
-  } else if (el.parentElement !== col) {
+  } else if (el.parentElement !== HOME[id as typeof ORDER[number]]) {
+    const home = HOME[id as typeof ORDER[number]];
     el.classList.remove("free");
     el.style.left = el.style.top = "";
     // Keep the column in ORDER without moving widgets that are already in place
     // (moving a node restarts its animations).
     const after = ORDER.slice(ORDER.indexOf(id as typeof ORDER[number]) + 1);
-    const next = [...col.children].find((c) => after.includes((c as HTMLElement).dataset.id as typeof ORDER[number]));
-    col.insertBefore(el, next ?? null);
+    const next = [...home.children].find((c) => after.includes((c as HTMLElement).dataset.id as typeof ORDER[number]));
+    home.insertBefore(el, next ?? null);
   }
 }
 
@@ -172,7 +195,8 @@ function render(s: Snapshot) {
   const o = s.overlay;
   const edit = s.overlay_edit;
   document.body.classList.toggle("edit", edit);
-  document.body.style.zoom = String(o.scale || 1);
+  const scale = o.scale || 1;
+  document.body.style.zoom = String(scale);
   document.body.style.setProperty("--bg", String(plateAlpha(o.opacity ?? 0.8)));
   const right = o.anchor === "right";
   col.classList.toggle("right", right);
@@ -180,7 +204,8 @@ function render(s: Snapshot) {
   col.style.right = right ? "20px" : "";
   // The flight instruments and the chat share this edge, so each HUD has its own height.
   const topPct = s.flying ? o.top_pct_air ?? 60 : o.top_pct ?? 50;
-  col.style.top = `${Math.min(85, Math.max(0, topPct))}vh`;
+  // The zoom above also stretches vh.
+  col.style.top = `${Math.min(85, Math.max(0, topPct)) / scale}vh`;
   const show = s.in_battle || edit;
   if (!show) { clearWidgets(); tierKey = ""; callouts.update(s, s.voice); return; }
 
@@ -228,8 +253,14 @@ function render(s: Snapshot) {
   const fuel = o.show_fuel && f && (f.fuel_minutes != null || f.time_to_base_min != null)
     ? `<div class="grid2"><span class="lab">Fuel</span>${v(num(f.fuel_minutes, 1), "min")}<span class="lab">Base · ${num(f.base_distance_km, 1)} km</span>${v(num(f.time_to_base_min, 1), "min")}</div>`
     : "";
+  widget("alerts", alerts, edit && o.show_alerts);
+  widget("tank", tank, edit && o.show_tank);
+  // The strongest first, as many as fit above the chat. A list you dragged somewhere
+  // else has the room for all eight.
   const mine = t.my_br;
-  const enemies = s.lineup.enemy.slice().sort((a, b) => (b.br ?? -1) - (a.br ?? -1)).slice(0, 8);
+  const room = (window.innerHeight * LIST_REACH) / scale - above.offsetHeight - LIST_HEAD;
+  const fit = pos.lineup ? 8 : Math.min(8, Math.max(3, Math.floor(room / LIST_ROW)));
+  const enemies = s.lineup.enemy.slice().sort((a, b) => (b.br ?? -1) - (a.br ?? -1)).slice(0, fit);
   const lineup = o.show_lineup && !testDrive && enemies.length
     ? `<div class="hd"><span class="lab">Enemy</span><span class="lab">${s.lineup.enemy.length} seen</span></div>${enemies.map((e) => `<div class="r ${mine != null && e.br != null && e.br < mine - 0.05 ? "below" : ""}"><i></i><span class="fig">${br(e.br)}</span><span>${vname(e.vehicle)}</span></div>`).join("")}`
     : "";
@@ -245,8 +276,6 @@ function render(s: Snapshot) {
           `<span class="fig ${t.yours == null ? "" : t.yours ? "you" : "foe"}${r.rank > 1 ? " sub" : ""}">${esc(r.sq)}</span>`).join("")}</div>`).join("")}`
     : "";
 
-  widget("alerts", alerts, edit && o.show_alerts);
-  widget("tank", tank, edit && o.show_tank);
   widget("tier", tierHtml, edit && o.show_tier, state, mini ? "mini" : "");
   widget("spots", spots, edit && o.show_spots);
   widget("flight", flight, edit && o.show_flight);

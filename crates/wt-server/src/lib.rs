@@ -399,7 +399,7 @@ async fn map_heat(State(e): State<Engine>, Path(key): Path<String>, Query(q): Qu
 async fn saved_map_img(Path(key): Path<String>) -> ApiResult {
     let p = wt_core::maps::image_path(&key).ok_or((StatusCode::BAD_REQUEST, "bad map key".into()))?;
     let bytes = tokio::fs::read(&p).await.map_err(|_| (StatusCode::NOT_FOUND, "no saved picture".into()))?;
-    Ok(([(header::CONTENT_TYPE, image_type(&bytes)), (header::CACHE_CONTROL, "max-age=86400")], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, image_type(&bytes)), (header::CACHE_CONTROL, "no-cache")], bytes).into_response())
 }
 
 fn image_type(b: &[u8]) -> &'static str {

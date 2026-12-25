@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::Result;
 use rusqlite::params;
 
-use crate::maps::MapFrame;
+use crate::maps::{picture_id, MapFrame};
 use crate::recorder::{add_column, Recorder, MAIN_MAP};
 
 /// Kill-feed lines from this early all came in the first read: the feed as the game
@@ -17,8 +17,13 @@ use crate::recorder::{add_column, Recorder, MAIN_MAP};
 const FIRST_READ_S: f64 = 3.0;
 /// Wider than any map you drive on (4 km); the maps planes fly over start at 16 km.
 const AIR_MAP_M: f64 = 10_000.0;
-/// Set once the maps of old samples have been checked.
+/// What the database has been through (`PRAGMA user_version`): the maps of old
+/// samples, then the saved map pictures.
 const MAPS_CHECKED: i64 = 1;
+const PICTURES_CHECKED: i64 = 2;
+/// The first map of a battle has its picture saved at once. One saved later than this
+/// into a battle was asked for when you changed to a plane.
+const AT_THE_START_S: i64 = 60;
 
 /// Another player had a part in it.
 const SOMEONE_ELSE: &str = "((by_me = 0 AND actor NOT LIKE '[ai]%') OR (on_me = 0 AND target_vehicle IS NOT NULL))";
@@ -26,7 +31,7 @@ const SOMEONE_ELSE: &str = "((by_me = 0 AND actor NOT LIKE '[ai]%') OR (on_me = 
 impl Recorder {
     pub(crate) fn repair(&self) -> Result<()> {
         let version: i64 = self.db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < MAPS_CHECKED {
+        if version < PICTURES_CHECKED {
             if let Err(e) = self.back_up() {
                 tracing::warn!("old battles stay as they are: no copy could be made first: {e:#}");
                 return Ok(());
@@ -45,6 +50,13 @@ impl Recorder {
         if version < MAPS_CHECKED {
             self.check_maps()?;
             tx.execute_batch(&format!("PRAGMA user_version = {MAPS_CHECKED}"))?;
+        }
+        if version < PICTURES_CHECKED {
+            // Files can be locked: then the pictures wait for the next start.
+            match self.check_pictures() {
+                Ok(()) => tx.execute_batch(&format!("PRAGMA user_version = {PICTURES_CHECKED}"))?,
+                Err(e) => tracing::warn!("map pictures not checked: {e:#}"),
+            }
         }
         tx.commit()?;
         Ok(())
@@ -180,6 +192,44 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Older versions could save the picture of the map planes fly over for the map you
+    /// drive on, when you changed to a plane. Such a picture is put aside
+    /// (`<key>.img.aside`) and the one the same place has from the start of a battle
+    /// takes over; without one it is asked of the game again next time.
+    fn check_pictures(&self) -> Result<()> {
+        let Some(dir) = self.db.path().filter(|p| !p.is_empty()).and_then(|p| Some(Path::new(p).parent()?.join("maps"))) else { return Ok(()) };
+        let file = |key: &str| dir.join(format!("{key}.img"));
+        let places = self.places()?;
+        let mut wrong = HashSet::new();
+        for m in places.iter().flatten().filter(|m| m.frame.map_max[0] - m.frame.map_min[0] < AIR_MAP_M) {
+            let saved = std::fs::metadata(file(&m.key)).and_then(|f| f.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+            let Some(saved) = saved.map(|s| s.as_secs() as i64) else { continue };
+            let late: bool = self.db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM matches WHERE ?1 > strftime('%s', started_at) + ?2 AND ?1 <= strftime('%s', started_at) + duration_s)",
+                params![saved, AT_THE_START_S],
+                |r| r.get(0),
+            )?;
+            if late {
+                wrong.insert(m.key.clone());
+            }
+        }
+        for m in places.iter().flatten().filter(|m| wrong.contains(&m.key)) {
+            let path = file(&m.key);
+            std::fs::rename(&path, path.with_extension("img.aside"))?;
+            let twin = places.iter().find(|p| p.iter().any(|o| o.key == m.key)).into_iter().flatten().find(|o| {
+                o.frame == m.frame && !wrong.contains(&o.key) && file(&o.key).exists()
+            });
+            if let Some(twin) = twin {
+                std::fs::copy(file(&twin.key), &path)?;
+            }
+            self.set_picture(&m.key, std::fs::read(&path).ok().and_then(|b| picture_id(&b)).as_deref())?;
+            tracing::info!("map {}: its picture was of the map planes fly over{}", m.key, if twin.is_some() { ", replaced" } else { "" });
+        }
+        Ok(())
+    }
+}
+
 struct Point {
     row: i64,
     t: f64,
@@ -287,6 +337,44 @@ mod tests {
         // Made once: later repairs don't replace it.
         drop(Recorder::open(&file).unwrap());
         assert_eq!(kept(&copy), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_of_the_air_map_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("wtc-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("maps")).unwrap();
+        let file = dir.join("recorder.sqlite");
+        let r = Recorder::open(&file).unwrap();
+        let m = battle(&r, Some("m1"), 600.0, &[]);
+        let start = 1_700_000_000u64;
+        r.db.execute("UPDATE matches SET started_at = '2023-11-14T22:13:20.123456789+00:00' WHERE id = ?1", [m]).unwrap();
+        let frame = |w: f64| MapFrame { map_min: [0.0; 2], map_max: [w; 2], grid_zero: None, grid_steps: None, grid_size: None };
+        let (ground, again, alone, air) = ("00000000000000a1", "00000000000000a2", "00000000000000a3", "00000000000000a4");
+        for (key, name, width, after, byte) in [
+            (ground, Some("Mozdok"), 4096.0, 1, 1u8),
+            (again, Some("Mozdok"), 4096.0, 300, 2),
+            (alone, None, 2048.0, 300, 3),
+            (air, None, 65536.0, 300, 2),
+        ] {
+            r.save_map(key, &frame(width), name).unwrap();
+            let p = dir.join("maps").join(format!("{key}.img"));
+            std::fs::write(&p, vec![byte; 30_000]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(start + after)).unwrap();
+            r.set_picture(key, Some(&format!("p{byte}"))).unwrap();
+        }
+        r.db.execute_batch("PRAGMA user_version = 1").unwrap();
+        drop(r);
+        let r = Recorder::open(&file).unwrap();
+        let first = |name: String| std::fs::read(dir.join("maps").join(name)).ok().map(|b| b[0]);
+        let now = [ground, again, alone, air].map(|k| first(format!("{k}.img")));
+        assert_eq!(now, [Some(1), Some(1), None, Some(2)]);
+        // Kept, only out of the way.
+        assert_eq!([again, alone].map(|k| first(format!("{k}.img.aside"))), [Some(2), Some(3)]);
+        assert_eq!(r.db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), PICTURES_CHECKED);
+        drop(r);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
