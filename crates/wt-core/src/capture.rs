@@ -24,6 +24,29 @@ pub fn captures_dir() -> PathBuf {
     app_dir().join("captures")
 }
 
+/// The capture folders in `root`, without the one being written.
+fn finished(root: &Path, active: Option<&Path>) -> Vec<PathBuf> {
+    let dirs = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path());
+    // Only what this app wrote: a folder with a capture file in it.
+    dirs.filter(|d| d.join(FILE_NAME).is_file() && Some(d.as_path()) != active).collect()
+}
+
+/// How many finished captures there are and the space they take, in bytes.
+pub fn usage(root: &Path, active: Option<&Path>) -> (usize, u64) {
+    let dirs = finished(root, active);
+    let size = |d: &PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
+    (dirs.len(), dirs.iter().map(size).sum())
+}
+
+/// Delete every finished capture. Gives back how many went.
+pub fn clear(root: &Path, active: Option<&Path>) -> Result<usize> {
+    let dirs = finished(root, active);
+    for d in &dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(dirs.len())
+}
+
 #[derive(Default)]
 pub struct RawCapture {
     session: Mutex<Option<Session>>,
@@ -163,6 +186,25 @@ mod tests {
         assert_eq!(entries[2].path, "/hudmsg?lastEvt=0&lastDmg=0");
         assert!(entries.windows(2).all(|w| w[0].t <= w[1].t));
         assert_eq!(std::fs::read(dir.join(MAP_IMAGE)).unwrap(), b"\x89PNG fake");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clears_only_finished_captures() {
+        let root = std::env::temp_dir().join(format!("wtc-capture-clear-{}", std::process::id()));
+        let cap = RawCapture::new();
+        let old = cap.begin(&root).unwrap();
+        cap.record("/state", b"{}");
+        let running = cap.begin(&root).unwrap();
+        // Something of yours in there is not the app's to delete.
+        std::fs::create_dir_all(root.join("mine")).unwrap();
+        std::fs::write(root.join("mine").join("notes.txt"), "keep").unwrap();
+        let active = cap.active_dir();
+        let (n, bytes) = usage(&root, active.as_deref());
+        assert!(n == 1 && bytes > 0);
+        assert_eq!(clear(&root, active.as_deref()).unwrap(), 1);
+        assert!(!old.exists() && running.exists() && root.join("mine").join("notes.txt").exists());
+        cap.end();
         let _ = std::fs::remove_dir_all(&root);
     }
 }

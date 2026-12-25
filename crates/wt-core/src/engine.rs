@@ -14,19 +14,24 @@ use wt_api::{Client, Indicators, MapInfo, MapObj, State};
 use crate::capture::{captures_dir, RawCapture};
 use crate::brdb::{BrDb, Domain, GameMode};
 use crate::climb::ClimbLearner;
-use crate::config::{strip_tag, Config, OverlayConfig};
+use crate::config::{AlertConfig, strip_tag, Config, OverlayConfig, VoiceConfig};
 use crate::flight::{Alert, FlightInfo, FlightTracker, Level, VehicleLimits};
 use crate::integrations::{looks_foreign, post_discord, LightState, Lights, MatchSummary, Translator};
-use crate::killfeed::{self, FeedEvent};
+use crate::killfeed::{self, FeedEvent, Medal};
+use crate::met::{Met, Regulars};
 use crate::recorder::{Recorder, Sample};
+use crate::tank::{TankInfo, TankTracker};
 use crate::teams::{Team, TeamGraph};
 use crate::testflight::{Perf, TestFlight};
+use crate::threats::{Sightings, Threat};
 use crate::thunderspots::{MapFacts, SpotsView, ThunderSpots};
 use crate::tier::{self, TierEstimate, TierStatus};
 use crate::update::UpdateInfo;
 
 const TICK: Duration = Duration::from_millis(200);
 const END_GRACE: Duration = Duration::from_secs(4);
+/// How far below the usual limit an engine's own overheat temperature can be.
+const LEARNED_BELOW_C: f64 = 15.0;
 const HIT_FLASH: Duration = Duration::from_millis(1500);
 /// Kill-feed lines are stamped with seconds since the mission started, 5-8 s
 /// before we see the map. A line stamped well after our own start is from earlier.
@@ -36,6 +41,9 @@ const STALE_WINDOW_S: f64 = 60.0;
 /// With no spawn points, airfields, capture zones or teammates on the map after this
 /// long, the session is a test drive (or a hangar test flight), not a battle.
 const TEST_DRIVE_AFTER: Duration = Duration::from_secs(12);
+/// A map has to stay this long before its picture is kept: while a new one loads,
+/// the game still hands out the last one's.
+const PICTURE_AFTER: Duration = Duration::from_secs(6);
 
 /// What the current map is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -67,6 +75,7 @@ pub struct LastBattle {
     pub killed_by: Vec<String>,
     /// ThunderSpots view of the map, when it was recognised.
     pub spots: Option<SpotsView>,
+    pub medals: Vec<Medal>,
 }
 
 /// Running totals since the app started (test drives excluded).
@@ -91,14 +100,6 @@ pub struct VehicleView {
     pub br: Option<f32>,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
-pub struct TankInfo {
-    pub speed_kmh: Option<f64>,
-    pub rpm: Option<f64>,
-    pub crew_total: Option<f64>,
-    pub crew_current: Option<f64>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct LineupEntry {
     pub player: String,
@@ -112,6 +113,8 @@ pub struct LineupEntry {
     /// Whether this vehicle counts towards the verdict: only vehicles of your
     /// battle's own type do (an aircraft in a ground battle doesn't).
     pub counted: bool,
+    /// You were in earlier battles together.
+    pub met: Option<Met>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -148,6 +151,8 @@ pub struct MapView {
     pub grid_steps: Option<[f64; 2]>,
     pub grid_zero: Option<[f64; 2]>,
     pub grid_size: Option<[f64; 2]>,
+    /// Which map it is, for `/api/maps/<key>` (see [`crate::maps`]).
+    pub key: Option<String>,
     pub objects: Vec<MapObj>,
 }
 
@@ -165,10 +170,14 @@ pub struct Snapshot {
     pub alerts: Vec<Alert>,
     pub tier: TierEstimate,
     pub lineup: Lineup,
+    /// The enemy's planes, helicopters and anti-air in a ground battle.
+    pub threats: Vec<Threat>,
     pub killfeed: Vec<FeedLine>,
     pub chat: Vec<ChatLine>,
     pub my_kills: u32,
     pub my_deaths: u32,
+    /// Medals you got in this battle, in order.
+    pub medals: Vec<Medal>,
     pub match_id: Option<i64>,
     pub test_mode: bool,
     pub test_perf: Option<Perf>,
@@ -177,6 +186,7 @@ pub struct Snapshot {
     /// flight HUD, so the overlay uses its flying height.
     pub flying: bool,
     pub overlay: OverlayConfig,
+    pub voice: VoiceConfig,
     pub map: Option<MapView>,
     pub lights: serde_json::Value,
     pub db_generated: String,
@@ -224,9 +234,16 @@ struct Battle {
     my_deaths: u32,
     killed_by: Vec<String>,
     victims: Vec<String>,
+    medals: Vec<Medal>,
     last_hit: Option<Instant>,
     last_sample: Option<Instant>,
     flight: FlightTracker,
+    tank: TankTracker,
+    sightings: Sightings,
+    /// Everyone in your earlier battles.
+    regulars: Regulars,
+    /// The mission status saved last (see [`Recorder::set_game_status`]).
+    game_status: String,
     tier: TierEstimate,
     kind: SessionKind,
     /// The battle began while we were watching the hangar, so kill-feed times can
@@ -431,6 +448,9 @@ struct Runner {
     map_image_asked: bool,
     /// Key of the map on screen and the map generation it was worked out for.
     map_key: Option<(Option<i64>, String)>,
+    map_since: Instant,
+    /// Its picture is kept, or was already.
+    map_pictured: bool,
     /// The current key is saved to the recorder (and named, when ThunderSpots
     /// knew the map).
     map_saved: bool,
@@ -470,6 +490,8 @@ impl Runner {
             totals: SessionTotals::default(),
             map_image_asked: false,
             map_key: None,
+            map_since: Instant::now(),
+            map_pictured: false,
             map_saved: false,
             map_named: false,
             climb: None,
@@ -543,6 +565,9 @@ impl Runner {
                 self.poll_hud(&client, &cfg).await;
                 self.poll_chat(&client, &cfg).await;
             }
+            if self.tick_n.is_multiple_of(25) {
+                self.poll_mission(&client).await;
+            }
             self.update_flight(&cfg);
             self.record_sample();
             self.update_test_flight();
@@ -556,13 +581,65 @@ impl Runner {
             }
         }
 
+        let threats = self.threats(&cfg);
         let alerts = if self.is_air() && self.state.valid() {
             self.battle.flight.alerts(&cfg.alerts)
         } else {
-            vec![]
+            self.tank_alerts(&cfg, &threats)
         };
         self.update_lights(&cfg, &alerts).await;
-        self.publish(&cfg, alerts);
+        self.publish(&cfg, alerts, threats);
+    }
+
+    /// Seconds into this battle.
+    fn battle_s(&self) -> f64 {
+        self.battle.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0)
+    }
+
+    fn in_tank(&self) -> bool {
+        self.ind.valid() && self.ind.army() == Some("tank")
+    }
+
+    /// The enemy's aircraft and anti-air, in a ground battle.
+    fn threats(&mut self, cfg: &Config) -> Vec<Threat> {
+        if !self.in_battle || self.battle.kind == SessionKind::TestDrive || self.domain() != Some(Domain::Ground) {
+            return vec![];
+        }
+        let now = self.battle_s();
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
+        let Battle { sightings, teams, .. } = &mut self.battle;
+        sightings.threats(now, &db, cfg.mode, |p| teams.team_of(p) == Team::Enemy)
+    }
+
+    fn tank_alerts(&mut self, cfg: &Config, threats: &[Threat]) -> Vec<Alert> {
+        if !self.in_battle || !self.in_tank() {
+            return vec![];
+        }
+        let now = self.battle_s();
+        self.battle.tank.update(now, &self.ind);
+        let mut out = if cfg.alerts.tank { self.battle.tank.alerts(now) } else { vec![] };
+        if cfg.alerts.enemy_air && !self.battle.tank.info.out {
+            out.extend(self.battle.sightings.alerts(now, threats));
+        }
+        out
+    }
+
+    /// Keep what the game says about the mission. Nobody documents the words for a
+    /// win and a loss, and in the hangar it says "fail" too, so it is only stored.
+    async fn poll_mission(&mut self, client: &Client) {
+        if self.battle.kind != SessionKind::Battle || !self.map_info.valid {
+            return;
+        }
+        let Ok(m) = client.mission().await else { return };
+        let status = m.get("status").and_then(|s| s.as_str()).unwrap_or_default();
+        if status.is_empty() || status == self.battle.game_status {
+            return;
+        }
+        self.battle.game_status = status.to_string();
+        tracing::info!("mission status: {status}");
+        if let Some(id) = self.battle.match_id {
+            let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_game_status(id, status);
+        }
     }
 
     fn is_air(&self) -> bool {
@@ -605,9 +682,16 @@ impl Runner {
         self.sync_anchors(cfg);
         let army = self.ind.army().map(str::to_string);
         self.battle.army = army.clone();
-        match self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).start_match(army.as_deref(), &cfg.player_name) {
-            Ok(id) => self.battle.match_id = Some(id),
-            Err(e) => tracing::warn!("recorder: {e}"),
+        {
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            match rec.start_match(army.as_deref(), &cfg.player_name) {
+                Ok(id) => self.battle.match_id = Some(id),
+                Err(e) => tracing::warn!("recorder: {e}"),
+            }
+            match rec.regulars(self.battle.match_id) {
+                Ok(r) => self.battle.regulars = r,
+                Err(e) => tracing::warn!("reading earlier battles: {e}"),
+            }
         }
         self.e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).clear();
         tracing::info!("battle started");
@@ -671,6 +755,7 @@ impl Runner {
                 my_deaths: b.my_deaths,
                 killed_by: b.killed_by.clone(),
                 spots,
+                medals: b.medals.clone(),
             });
         }
         if !b.my_vehicles.is_empty() {
@@ -877,7 +962,10 @@ impl Runner {
                 if !by_me && !ev.actor.player.starts_with("[ai]") {
                     self.battle.kind = SessionKind::Battle;
                 }
-                self.apply_event(ev, by_me, on_me, &me);
+                self.apply_event(now, ev, by_me, on_me, &me);
+                if by_me && ev.action == killfeed::Action::Achievement {
+                    self.battle.medals.extend(killfeed::medal(&d.msg));
+                }
                 if let Some(id) = self.battle.match_id {
                     let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_event(id, now, ev, &d.msg, by_me, on_me);
                 }
@@ -895,9 +983,10 @@ impl Runner {
         }
     }
 
-    fn apply_event(&mut self, ev: &FeedEvent, by_me: bool, on_me: bool, me: &str) {
+    fn apply_event(&mut self, t: f64, ev: &FeedEvent, by_me: bool, on_me: bool, me: &str) {
         let key = |p: &str, is_me: bool| if is_me { me.to_string() } else { strip_tag(p).to_string() };
         let a = key(&ev.actor.player, by_me);
+        self.battle.sightings.add(t, ev, &a, ev.target.as_ref().map(|x| key(&x.player, on_me)).as_deref());
         let pa = self.battle.players.entry(a.clone()).or_default();
         if pa.vehicles.last() != Some(&ev.actor.vehicle) {
             pa.vehicles.retain(|v| v != &ev.actor.vehicle);
@@ -924,7 +1013,7 @@ impl Runner {
             self.battle.teams.opposed(&a, &b);
         }
 
-        if by_me && ev.action.is_kill() {
+        if by_me && !on_me && ev.action.is_kill() {
             if let Some(t) = &ev.target {
                 self.battle.my_kills += 1;
                 self.battle.victims.push(format!("{} ({})", strip_tag(&t.player), t.vehicle));
@@ -994,22 +1083,14 @@ impl Runner {
     /// `perf` is this aircraft's: the longest WEP from test flights and the
     /// temperatures at which the game said it overheated.
     fn limits(&self, cfg: &Config, perf: &Perf) -> VehicleLimits {
-        let id = self.vehicle_id();
-        let pv = id.as_ref().and_then(|i| cfg.alerts.per_vehicle.get(i));
-        VehicleLimits {
-            water_warn_c: pv
-                .and_then(|p| p.water_temp_warn_c)
-                .or(perf.water_overheat_c)
-                .unwrap_or(cfg.alerts.water_temp_warn_c),
-            oil_warn_c: pv.and_then(|p| p.oil_temp_warn_c).or(perf.oil_overheat_c).unwrap_or(cfg.alerts.oil_temp_warn_c),
-            wep_limit_s: pv.and_then(|p| p.wep_limit_s).or(perf.wep_longest_s),
-        }
+        limits_of(&cfg.alerts, self.vehicle_id().as_deref(), self.state.piston(), perf)
     }
 
     /// The game said this engine overheated: remember the temperature as this
     /// aircraft's limit (lowest seen), so the alert fires there from now on.
     fn learn_overheat(&mut self, o: killfeed::Overheat) {
-        if !self.is_air() {
+        // In a jet or helicopter the game only says it when the engine is hit.
+        if !(self.is_air() && self.state.piston()) {
             return;
         }
         let temp = match o {
@@ -1017,8 +1098,13 @@ impl Runner {
             killfeed::Overheat::Oil => self.state.oil_temp_c(),
         };
         let (Some(vid), Some(temp)) = (self.vehicle_id(), temp) else { return };
-        // A warning in a cold engine would be a stale line, not a limit.
-        if temp < 60.0 {
+        // Far below the usual limit it was a hit or a stale line, not the heat.
+        let alerts = self.e.config().alerts;
+        let usual = match o {
+            killfeed::Overheat::Water => alerts.water_temp_warn_c,
+            killfeed::Overheat::Oil => alerts.oil_temp_warn_c,
+        };
+        if temp < usual - LEARNED_BELOW_C {
             return;
         }
         let mut perf = self.load_perf(&vid);
@@ -1091,8 +1177,10 @@ impl Runner {
         if self.map_key.as_ref().is_none_or(|(g, _)| *g != gen) {
             if let Some(k) = crate::maps::map_key(&self.map_info, &self.map_objs) {
                 self.map_key = Some((gen, k));
+                self.map_since = Instant::now();
                 self.map_saved = false;
                 self.map_named = false;
+                self.map_pictured = false;
             } else if self.map_key.is_some() {
                 self.map_key = None;
             }
@@ -1101,6 +1189,7 @@ impl Runner {
             return;
         }
         let Some((_, key)) = self.map_key.clone() else { return };
+        self.keep_picture(&key, gen);
         let Some(frame) = crate::maps::MapFrame::from_info(&self.map_info) else { return };
         // ThunderSpots' name, only when its squares belong to this map's grid.
         let name = self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|sp| {
@@ -1118,24 +1207,34 @@ impl Runner {
         }
         drop(rec);
         self.map_named |= name.is_some();
-        if !self.map_saved {
-            self.map_saved = true;
-            let Some(path) = crate::maps::image_path(&key) else { return };
-            if !path.exists() {
-                let e = self.e.clone();
-                tokio::spawn(async move {
-                    match e.map_image(gen).await {
-                        Ok(bytes) => {
-                            let _ = std::fs::create_dir_all(crate::maps::maps_dir());
-                            if let Err(err) = std::fs::write(&path, bytes.as_slice()) {
-                                tracing::warn!("saving map image: {err}");
-                            }
-                        }
-                        Err(err) => tracing::warn!("map image: {err}"),
-                    }
-                });
-            }
+        self.map_saved = true;
+    }
+
+    /// Save the map's picture once, for the heatmap and the replays.
+    fn keep_picture(&mut self, key: &str, gen: Option<i64>) {
+        if self.map_pictured || !self.map_saved || self.map_since.elapsed() < PICTURE_AFTER {
+            return;
         }
+        self.map_pictured = true;
+        let Some(path) = crate::maps::image_path(key) else { return };
+        let again = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).picture_is_doubtful(key).unwrap_or(false);
+        if path.exists() && !again {
+            return;
+        }
+        let (e, key) = (self.e.clone(), key.to_string());
+        tokio::spawn(async move {
+            // Straight from the game: the copy kept for the live map may be too early.
+            let bytes = match e.client().map_image(gen).await {
+                Ok(b) => b,
+                Err(err) => return tracing::warn!("map image: {err}"),
+            };
+            let _ = std::fs::create_dir_all(crate::maps::maps_dir());
+            if let Err(err) = std::fs::write(&path, &bytes) {
+                return tracing::warn!("saving map image: {err}");
+            }
+            let id = crate::maps::picture_id(&bytes);
+            let _ = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_picture(&key, id.as_deref());
+        });
     }
 
     fn record_sample(&mut self) {
@@ -1160,12 +1259,12 @@ impl Runner {
             water: if air { f.water_c } else { None },
             oil: if air { f.oil_c } else { None },
             energy: if air { f.energy_height_m } else { None },
+            map: self.map_key.as_ref().filter(|(g, _)| *g == self.map_info.map_generation).map(|(_, k)| k.clone()),
         };
         if me.is_none() && !air && s.tas.is_none() {
             return; // dead / spectating, nothing to record
         }
-        let map = self.map_key.as_ref().filter(|(g, _)| *g == self.map_info.map_generation).map(|(_, k)| k.as_str());
-        let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_sample(id, &s, map);
+        let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_sample(id, &s);
     }
 
     fn update_test_flight(&mut self) {
@@ -1299,6 +1398,7 @@ impl Runner {
         let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
         let mut out = Lineup::default();
         let names: Vec<String> = self.battle.players.keys().cloned().collect();
+        let same = self.battle.regulars.same_battle(names.iter().map(String::as_str));
         for name in names {
             let team = self.battle.teams.team_of(&name);
             let info = &self.battle.players[&name];
@@ -1314,6 +1414,7 @@ impl Runner {
                 kills: info.kills,
                 deaths: info.deaths,
                 is_me: name == me,
+                met: if name == me { None } else { self.battle.regulars.met(&name, same) },
             };
             match team {
                 Team::Friendly => out.friendly.push(e),
@@ -1349,7 +1450,7 @@ impl Runner {
         self.lights.apply(&cfg.lights, state, blink_on).await;
     }
 
-    fn publish(&mut self, cfg: &Config, alerts: Vec<Alert>) {
+    fn publish(&mut self, cfg: &Config, alerts: Vec<Alert>, threats: Vec<Threat>) {
         let lineup = if self.in_battle { self.lineup(cfg) } else { Lineup::default() };
         let translations = self.e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let chat = self
@@ -1375,19 +1476,25 @@ impl Runner {
             player_name_set: !cfg.player_name.trim().is_empty(),
             vehicle: if self.in_battle { self.current_vehicle(cfg) } else { None },
             flight: if air { Some(self.battle.flight.info.clone()) } else { None },
-            tank: if self.ind.army() == Some("tank") && self.ind.valid() {
+            tank: if !self.in_tank() {
+                None
+            } else if self.in_battle {
+                Some(self.battle.tank.info.clone())
+            } else {
+                // In the hangar: the vehicle you picked, with nothing wrong with it.
                 Some(TankInfo {
                     speed_kmh: self.ind.speed(),
                     rpm: self.ind.rpm(),
                     crew_total: self.ind.crew_total(),
                     crew_current: self.ind.crew_current(),
+                    ..Default::default()
                 })
-            } else {
-                None
             },
             alerts,
             tier: self.battle.tier.clone(),
             lineup,
+            threats,
+            medals: self.battle.medals.clone(),
             killfeed: self.battle.feed.iter().rev().take(15).cloned().collect(),
             chat,
             my_kills: self.battle.my_kills,
@@ -1398,6 +1505,7 @@ impl Runner {
             overlay_edit: self.e.overlay_edit(),
             flying: self.battle.flying,
             overlay: cfg.overlay.clone(),
+            voice: cfg.voice.clone(),
             map: if self.in_battle && self.map_info.valid {
                 Some(MapView {
                     generation: self.map_info.map_generation,
@@ -1406,6 +1514,7 @@ impl Runner {
                     grid_steps: self.map_info.grid_steps,
                     grid_zero: self.map_info.grid_zero,
                     grid_size: self.map_info.grid_size,
+                    key: self.map_key.as_ref().filter(|(g, _)| *g == self.map_info.map_generation).map(|(_, k)| k.clone()),
                     objects: self.map_objs.clone(),
                 })
             } else {
@@ -1502,9 +1611,36 @@ fn learn_lineup(rec: &Recorder, db: &BrDb, mode: GameMode, domain: Option<Domain
     (last, before)
 }
 
+fn limits_of(cfg: &AlertConfig, vehicle: Option<&str>, piston: bool, perf: &Perf) -> VehicleLimits {
+    let own = vehicle.and_then(|id| cfg.per_vehicle.get(id));
+    // Jets and helicopters have no limit of their own: they cruise with oil at 90 to
+    // 125 °C, and an afterburner runs until the fuel does.
+    let or_default = |learned: Option<f64>, default: f64| {
+        piston.then(|| learned.filter(|t| *t >= default - LEARNED_BELOW_C).unwrap_or(default))
+    };
+    VehicleLimits {
+        water_warn_c: own.and_then(|p| p.water_temp_warn_c).or(or_default(perf.water_overheat_c, cfg.water_temp_warn_c)),
+        oil_warn_c: own.and_then(|p| p.oil_temp_warn_c).or(or_default(perf.oil_overheat_c, cfg.oil_temp_warn_c)),
+        wep_limit_s: own.and_then(|p| p.wep_limit_s).or(perf.wep_longest_s.filter(|_| piston)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_piston_engines_have_a_temperature_limit() {
+        let cfg = AlertConfig::default();
+        let oil = |piston, learned| {
+            limits_of(&cfg, Some("x"), piston, &Perf { oil_overheat_c: learned, ..Default::default() }).oil_warn_c
+        };
+        assert_eq!(oil(true, None), Some(cfg.oil_temp_warn_c));
+        assert_eq!(oil(true, Some(88.0)), Some(88.0));
+        // Learned from a hit, before the app knew better.
+        assert_eq!(oil(true, Some(65.0)), Some(cfg.oil_temp_warn_c));
+        assert_eq!(oil(false, Some(75.0)), None);
+    }
 
     #[test]
     fn a_vehicle_taken_out_of_the_lineup_stops_setting_its_br() {

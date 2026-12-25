@@ -164,7 +164,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.primary:hover { background: #d4d4d4; border-color: #d4d4d4; }
 .btn.danger { color: var(--red); }
 .btn.danger:hover { background: var(--red); border-color: var(--red); color: var(--bg); }
-.btn:disabled { opacity: .4; pointer-events: none; }
+.btn:is(:disabled, [aria-disabled]) { opacity: .4; pointer-events: none; }
 .btn.small { min-height: 30px; }
 
 /* ---------- page and sections ---------- */
@@ -227,7 +227,7 @@ main:focus { outline: none; }
 .verdict .proof { margin-top: 18px; max-width: 88ch; color: var(--mu); text-wrap: pretty; }
 /* Figures in cells, with a line between them. */
 .verdict .block, .figs.three { display: grid; border-block: 1px solid var(--ln); }
-.verdict .block { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); margin-top: 28px; }
+.verdict .block { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); margin-top: 28px; }
 .verdict .block > div, .figs.three > div { min-width: 0; padding: 14px 20px 16px; border-left: 1px solid var(--ln); }
 .verdict .block > :first-child, .figs.three > :first-child { padding-left: 0; border-left: 0; }
 .verdict .block > :last-child, .figs.three > :last-child { padding-right: 0; }
@@ -282,6 +282,30 @@ main:focus { outline: none; }
 .spots .spotmap .open { position: absolute; right: 0; bottom: 0; padding: 8px 12px; background: var(--fg); color: var(--bg); text-transform: lowercase; opacity: 0; transition: opacity .15s ease; }
 .spots .spotmap:hover .open, .spots .spotmap:focus-visible .open { opacity: 1; }
 .spots .credit, .bigshot .credit { margin-top: 16px; font-size: 12px; line-height: 18px; color: var(--mu); }
+
+/* Your past on this map */
+.past:not(:empty) { margin-top: 32px; }
+.shead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 30px; margin-bottom: 8px; }
+.shead .h { font: 700 18px/24px var(--sans); letter-spacing: -.01em; text-transform: none; color: var(--fg); }
+.squares { margin-top: 12px; padding: 0; list-style: none; border-top: 1px solid var(--ln); }
+.squares li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; padding: 8px 0; border-bottom: 1px solid var(--ln); }
+.squares .lab { width: 13ch; }
+.squares .fig { font-size: 18px; line-height: 24px; }
+.squares .fig small { margin-left: 4px; font: 400 12px/18px var(--mono); color: var(--mu); }
+.ownnote { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--ln2); white-space: pre-line; overflow-wrap: anywhere; }
+
+/* What is wrong with your tank */
+.cond { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; padding: 0; list-style: none; }
+.cond li { padding: 5px 10px; border: 1px solid currentColor; font: 600 14px/20px var(--sans); font-variant-numeric: tabular-nums; }
+
+/* What stood out in a battle: a square says good, bad or neither. */
+.notes { margin-top: 16px; padding: 0; list-style: none; }
+.notes li { position: relative; padding: 6px 0 6px 20px; text-wrap: pretty; }
+.notes li::before { content: ""; position: absolute; left: 0; top: 12px; width: 8px; height: 8px; border: 1px solid var(--mu); }
+.notes li[data-tone="good"]::before { background: var(--green); border-color: var(--green); }
+.notes li[data-tone="bad"]::before { background: var(--red); border-color: var(--red); }
+.outcome { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.outcome .lab { margin-right: 8px; }
 
 /* WarDevOps' in-game pictures: shown whole and untouched, with their place's number */
 .prints:not(:empty) { margin-top: 32px; }
@@ -352,13 +376,18 @@ tr.new td { animation: rowin 1.6s ease-out backwards; }
 @keyframes rowin { 0% { opacity: 0; } 15% { opacity: 1; } 0%, 50% { border-bottom-color: var(--fg); } }
 tr.click { cursor: pointer; }
 a.rowlink { text-decoration: none; }
-.tr-name { display: inline-block; transition: translate .2s var(--out); }
+.tr-name { display: block; overflow: hidden; text-overflow: ellipsis; transition: translate .2s var(--out); }
 tr.click:hover td, tr.sel td { color: var(--fg); }
 tr.click:hover .tr-name { translate: 6px 0; }
 tr.sel { background: var(--ghost); }
 /* The vehicles take what the other columns leave, and shorten first. */
-table.battles { min-width: 720px; }
-table.battles td.veh { width: 100%; max-width: 0; }
+table.battles { min-width: 860px; }
+table.battles td.map { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+td.res.good { color: var(--green); }
+td.res.bad { color: var(--red); }
+#mt-q { width: 200px; height: 34px; }
+#mt-army { margin-left: auto; }
+table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
 .empty { padding-top: 16px; color: var(--mu); max-width: 72ch; text-wrap: pretty; }
 .empty b { font-weight: 400; color: var(--fg); }
 
@@ -391,11 +420,51 @@ table.battles td.veh { width: 100%; max-width: 0; }
 canvas.chart { width: 100%; height: 280px; margin-top: 16px; display: block; border: 1px solid var(--ln); }
 canvas.track { width: 100%; aspect-ratio: 1; display: block; border: 1px solid var(--ln); }
 .in > .session:first-child { margin: 0; }
-.detail { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 24px; margin-top: 24px; }
-.detail .feed { padding: 0; }
-@media (max-width: 900px) { .detail { grid-template-columns: 1fr; } }
+.detail { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 32px; }
+.detail .feed { position: relative; padding: 0; height: 0; min-height: 100%; max-height: none; }
+@container page (max-width: 760px) {
+  .detail { grid-template-columns: 1fr; gap: 20px; }
+  .detail .feed { height: auto; min-height: 0; max-height: 380px; }
+}
+/* The replay: play, the clock on a line, the time and the speed. */
+.player { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 12px; }
+.player [data-play] { width: 84px; }
+.player input[type="range"] { flex: 1 1 140px; }
+.player .clock { font-size: 14px; }
+.player .modes { display: flex; flex: 1 0 auto; justify-content: space-between; margin: 0 -10px; }
+.player .seg { margin: 0; }
+input[type="range"] { appearance: none; height: 24px; padding: 0; border: 0; background: linear-gradient(var(--fg), var(--fg)) 0 50% / var(--p, 0%) 2px no-repeat, linear-gradient(var(--ln2), var(--ln2)) 0 50% / 100% 2px no-repeat; cursor: pointer; }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 20px; border: 0; background: var(--fg); }
+input[type="range"]::-moz-range-thumb { width: 12px; height: 20px; border: 0; background: var(--fg); }
+.feed button.t { padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline; text-decoration-color: var(--ln2); text-underline-offset: 4px; }
+.feed button.t:hover { color: var(--fg); text-decoration-color: currentColor; }
+.feed li.later { opacity: .35; }
+.chartbox { position: relative; margin-top: 16px; }
+.chartbox canvas.chart { margin-top: 0; }
+canvas.seekable { cursor: crosshair; }
+.playhead { position: absolute; left: 0; top: 38px; bottom: 28px; width: 1px; background: var(--fg); pointer-events: none; }
+.playhead[hidden] { display: none; }
+
+/* Your form: a column per battle, kills up and deaths down from the line. */
+.form { display: flex; gap: 2px; height: 240px; margin-top: 20px; }
+.form a { flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: var(--top) var(--low); }
+.form a:hover, .form a:focus-visible { background: var(--in); }
+.form i { display: block; min-width: 0; }
+.form .k { align-self: end; background: var(--yellow); }
+.form .d { background: var(--red); border-top: 0; }
+.form a:not(:hover, :focus-visible) { background: linear-gradient(var(--ln2), var(--ln2)) 0 calc(100% * var(--at)) / 100% 1px no-repeat; }
+.records { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); column-gap: 40px; padding: 0; list-style: none; }
+.records a { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 16px 0; border-bottom: 1px solid var(--ln); text-decoration: none; }
+.records .fig { grid-row: 1 / 3; grid-column: 2; align-self: center; font-size: 32px; line-height: 36px; letter-spacing: -.02em; }
+.records .fig small { margin-left: 6px; font: 400 12px/18px var(--mono); letter-spacing: 0; color: var(--mu); }
+.records .who { font: 600 14px/20px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.records .dim { grid-column: 1; }
+.records a:hover .who { text-decoration: underline; text-underline-offset: 4px; }
 .intro { max-width: 88ch; color: var(--mu); text-wrap: pretty; }
-#detail { scroll-margin-top: calc(var(--top) - 24px); }
+.crumbs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+.crumbs + .stack > .plate:first-child { margin-top: 44px; }
+.crumbs.end { margin-top: 76px; padding-top: 16px; border-top: 1px solid var(--ln); }
+.wide { overflow-x: auto; overflow-y: hidden; }
 
 /* Your maps (Stats): the map list beside the heatmap. */
 .heat .heatgrid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.4fr); gap: 40px; }
@@ -404,12 +473,17 @@ canvas.track { width: 100%; aspect-ratio: 1; display: block; border: 1px solid v
 .heat .maplist .muted { font-size: 12px; }
 .heat .heatview { position: sticky; top: calc(var(--top) + 16px); align-self: start; padding-top: 16px; }
 .heat .heatview canvas { display: block; width: 100%; aspect-ratio: 1; max-height: 640px; border: 1px solid var(--ln); }
-.heat .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
-.heat .legend .li { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.heat .legend .k { width: 8px; height: 8px; flex: none; }
-.heat .legend .k.you { background: rgb(242 201 76 / .45); }
-.heat .legend .k.kill { background: var(--yellow); }
-.heat .legend .k.death { background: linear-gradient(45deg, transparent 38%, var(--red) 38% 62%, transparent 62%), linear-gradient(-45deg, transparent 38%, var(--red) 38% 62%, transparent 62%); }
+.legend:has(.li) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.legend .li { display: inline-flex; align-items: center; gap: 8px; }
+.legend .k { width: 8px; height: 8px; flex: none; }
+.legend .k.you { background: rgb(242 201 76 / .45); }
+.legend .k.kill { background: var(--yellow); }
+.legend .k.lost { background: var(--red); }
+.legend .k.death { background: linear-gradient(45deg, transparent 38%, var(--red) 38% 62%, transparent 62%), linear-gradient(-45deg, transparent 38%, var(--red) 38% 62%, transparent 62%); }
+
+.mapnote { display: grid; gap: 6px; margin-top: 20px; }
+.mapnote label { margin-top: 8px; font: 600 14px/20px var(--sans); }
+.mapnote .btn { justify-self: start; margin-top: 8px; }
 
 /* ---------- settings ---------- */
 form.settings fieldset { margin-inline: 0; padding: 0; border: 0; min-width: 0; }
@@ -418,6 +492,7 @@ form.settings .fld { clear: both; display: grid; grid-template-columns: minmax(0
 form.settings .fld > label { font: 600 14px/20px var(--sans); }
 form.settings .fld > div:not(.hint) { grid-column: 2; grid-row: 1 / span 2; justify-self: end; width: 100%; display: flex; justify-content: flex-end; }
 form.settings .fld:not(:has(.hint)) > div { grid-row: 1; }
+form.settings #vtest { margin-left: 8px; min-height: 36px; }
 
 form.settings .hint { grid-column: 1; max-width: 64ch; color: var(--mu); font-size: 12px; line-height: 18px; text-wrap: pretty; }
 form.settings .hint.err { color: var(--red); }
@@ -428,11 +503,13 @@ details.fold > summary::after { content: "+"; margin-left: auto; font-size: 18px
 details.fold[open] > summary::after { content: "−"; }
 details.fold > summary:hover .h { color: var(--fg); }
 details.fold fieldset legend { padding: 28px 0 8px; border-bottom: 1px solid var(--ln); }
-input, select, textarea { height: 36px; width: 100%; padding: 0 12px; background: var(--in); border: 1px solid var(--ln2); transition: border-color .15s ease; }
-input:hover, select:hover { border-color: var(--mu); }
-input:not([type="checkbox"]):focus, select:focus { outline: 1px solid var(--fg); outline-offset: 0; border-color: var(--fg); }
+textarea { min-height: 76px; padding-block: 8px; resize: vertical; }
+input, select { height: 36px; }
+input, select, textarea { width: 100%; padding: 0 12px; background: var(--in); border: 1px solid var(--ln2); transition: border-color .15s ease; }
+input:hover, select:hover, textarea:hover { border-color: var(--mu); }
+input:not([type="checkbox"], [type="range"]):focus, select:focus, textarea:focus { outline: 1px solid var(--fg); outline-offset: 0; border-color: var(--fg); }
 input[aria-invalid="true"] { border-color: var(--red); }
-input::placeholder { color: var(--mu); }
+input::placeholder, textarea::placeholder { color: var(--mu); }
 /* on/off: a square switch */
 input[type="checkbox"] { appearance: none; position: relative; flex: none; width: 44px; height: 24px; padding: 0; background: var(--bg); border-color: #6a6a6a; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
 input[type="checkbox"]::before { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; background: var(--mu); transition: transform .16s var(--out), background-color .15s ease; }
@@ -457,6 +534,17 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); background
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* ---------- narrow ---------- */
+@container page (max-width: 880px) {
+  table.battles { min-width: 0; }
+  table.battles :is(.md, .len) { display: none; }
+}
+@container page (max-width: 600px) {
+  table.battles :is(.map, .res) { display: none; }
+  /* Only the verdict's colour; its words are one tap away. */
+  table.battles :is(th.mm, .chip) { font-size: 0; letter-spacing: 0; }
+  table.battles .chip { gap: 0; }
+  .medals .best { display: none; }
+}
 @container page (max-width: 760px) {
   .heat .heatgrid { grid-template-columns: 1fr; gap: 24px; }
   .heat .heatview { position: static; grid-row: 1; }
@@ -465,7 +553,7 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); background
   :root { --edge: 16px; }
   html { scroll-padding-bottom: 200px; }
   .hero h1 { font-size: min(56px, 13vw); }
-  .verdict .block { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .verdict .block { grid-template-columns: minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); }
   .verdict .block > :first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--ln); }
   .verdict .block > :nth-child(2) { padding-left: 0; border-left: 0; }
   .verdict .block > div, .figs.three > div { padding-inline: 14px; }

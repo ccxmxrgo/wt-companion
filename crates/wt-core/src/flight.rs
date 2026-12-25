@@ -32,8 +32,9 @@ pub struct FlightInfo {
     pub oil_c: Option<f64>,
     /// The most closed radiator, in percent (one per engine).
     pub radiator_pct: Option<f64>,
-    pub water_warn_c: f64,
-    pub oil_warn_c: f64,
+    /// `None`: this engine has no temperature limit.
+    pub water_warn_c: Option<f64>,
+    pub oil_warn_c: Option<f64>,
     pub fuel_kg: Option<f64>,
     pub fuel_max_kg: Option<f64>,
     pub fuel_burn_kg_min: Option<f64>,
@@ -98,12 +99,14 @@ pub struct FlightTracker {
     wep_start: Option<f64>,
     wep_total: f64,
     last_wep_tick: Option<f64>,
+    piston: bool,
     pub info: FlightInfo,
 }
 
 pub struct VehicleLimits {
-    pub water_warn_c: f64,
-    pub oil_warn_c: f64,
+    /// `None`: this engine has no temperature limit.
+    pub water_warn_c: Option<f64>,
+    pub oil_warn_c: Option<f64>,
     pub wep_limit_s: Option<f64>,
 }
 
@@ -122,6 +125,7 @@ impl FlightTracker {
         limits: &VehicleLimits,
     ) {
         let dt = self.last_t.map(|l| (t - l).max(1e-3)).unwrap_or(0.0);
+        self.piston = st.piston();
         let i = &mut self.info;
         i.tas_kmh = st.tas_kmh();
         i.ias_kmh = st.ias_kmh();
@@ -237,22 +241,21 @@ impl FlightTracker {
             Some(r) if r < RADIATOR_OPEN_PCT && !self.radiator_opening => format!(" · open radiator ({r:.0}%)"),
             _ => String::new(),
         };
-        if let Some(w) = i.water_c {
-            if w >= i.water_warn_c {
+        if let (Some(w), Some(limit)) = (i.water_c, i.water_warn_c) {
+            if w >= limit {
                 out.push(Alert { level: Level::Critical, code: "water", text: format!("Water {w:.0}°C — overheating{fix}") });
-            } else if w >= i.water_warn_c - 5.0 {
+            } else if w >= limit - 5.0 {
                 out.push(Alert { level: Level::Warn, code: "water", text: format!("Water {w:.0}°C — near limit{fix}") });
             }
         }
-        if let Some(o) = i.oil_c {
-            if o >= i.oil_warn_c {
+        if let (Some(o), Some(limit)) = (i.oil_c, i.oil_warn_c) {
+            if o >= limit {
                 out.push(Alert { level: Level::Critical, code: "oil", text: format!("Oil {o:.0}°C — overheating{fix}") });
-            } else if o >= i.oil_warn_c - 5.0 {
+            } else if o >= limit - 5.0 {
                 out.push(Alert { level: Level::Warn, code: "oil", text: format!("Oil {o:.0}°C — near limit{fix}") });
             }
         }
-        if i.wep_active {
-            let limit = i.wep_limit_s.unwrap_or(cfg.wep_warn_s);
+        if let (true, Some(limit)) = (i.wep_active, i.wep_limit_s.or(self.piston.then_some(cfg.wep_warn_s))) {
             let left = limit - i.wep_elapsed_s;
             if left <= 0.0 {
                 out.push(Alert { level: Level::Critical, code: "wep", text: format!("WEP {:.0}s — past limit", i.wep_elapsed_s) });
@@ -303,7 +306,7 @@ mod tests {
     #[test]
     fn wep_timer_and_turn_rate() {
         let mut f = FlightTracker::default();
-        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: Some(20.0) };
+        let lim = VehicleLimits { water_warn_c: Some(110.0), oil_warn_c: Some(95.0), wep_limit_s: Some(20.0) };
         for k in 0..30 {
             let t = k as f64;
             f.update(
@@ -326,8 +329,22 @@ mod tests {
     }
 
     #[test]
+    fn afterburner_has_no_default_limit() {
+        let lim = VehicleLimits { water_warn_c: None, oil_warn_c: None, wep_limit_s: None };
+        for (magneto, alarms) in [(json!({}), 0), (json!({"magneto 1": 3}), 1)] {
+            let mut f = FlightTracker::default();
+            let mut s = json!({"valid":true,"H, m":1000,"TAS, km/h":900,"throttle 1, %":110,"oil temp 1, C":121});
+            s.as_object_mut().unwrap().extend(magneto.as_object().unwrap().clone());
+            for k in 0..=300 {
+                f.update(k as f64, &st(s.clone()), &ind(json!({"valid":true})), None, &lim);
+            }
+            assert_eq!(f.alerts(&AlertConfig::default()).len(), alarms);
+        }
+    }
+
+    #[test]
     fn overheat_says_what_to_do() {
-        let lim = VehicleLimits { water_warn_c: 98.0, oil_warn_c: 88.0, wep_limit_s: None };
+        let lim = VehicleLimits { water_warn_c: Some(98.0), oil_warn_c: Some(88.0), wep_limit_s: None };
         let text = |state: serde_json::Value| {
             let mut f = FlightTracker::default();
             f.update(0.0, &st(state), &ind(json!({"valid":true})), None, &lim);
@@ -362,7 +379,7 @@ mod tests {
         // A real Bf 109 F-4: heading in "compass1"; shot down, it lost 10 kg of
         // fuel every 0.2 s, then respawned with a full load.
         let mut f = FlightTracker::default();
-        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: None };
+        let lim = VehicleLimits { water_warn_c: Some(110.0), oil_warn_c: Some(95.0), wep_limit_s: None };
         let mut fuel = 80.0;
         for k in 0..100 {
             let t = k as f64 * 0.2;
@@ -387,7 +404,7 @@ mod tests {
     #[test]
     fn heading_jump_is_not_a_turn() {
         let mut f = FlightTracker::default();
-        let lim = VehicleLimits { water_warn_c: 110.0, oil_warn_c: 95.0, wep_limit_s: None };
+        let lim = VehicleLimits { water_warn_c: Some(110.0), oil_warn_c: Some(95.0), wep_limit_s: None };
         let s = st(json!({"valid":true,"H, m":1000,"TAS, km/h":360}));
         // 0.2 s ticks, flying straight at 90°, then the heading snaps to 270°.
         for k in 0..20 {

@@ -13,7 +13,7 @@ export interface FlightInfo {
   turn_rate_dps: number | null; turn_time_s: number | null;
   throttle_pct: number | null; wep_active: boolean; wep_elapsed_s: number; wep_total_s: number;
   wep_limit_s: number | null;
-  water_c: number | null; oil_c: number | null; water_warn_c: number; oil_warn_c: number;
+  water_c: number | null; oil_c: number | null; water_warn_c: number | null; oil_warn_c: number | null;
   /** The most closed radiator, in percent (one per engine). */
   radiator_pct: number | null;
   fuel_kg: number | null; fuel_max_kg: number | null; fuel_burn_kg_min: number | null;
@@ -32,7 +32,36 @@ export function climbText(c: ClimbAdvice): { label: string; unit: string; off: b
   return { label: c.sure ? "Climb at" : "Climb at (learning)", unit: `km/h IAS${hint}`, off: c.hint === "faster" || c.hint === "slower" };
 }
 
-export interface TankInfo { speed_kmh: number | null; rpm: number | null; crew_total: number | null; crew_current: number | null }
+export interface TankInfo {
+  speed_kmh: number | null; rpm: number | null; crew_total: number | null; crew_current: number | null;
+  /** Rounds in the first stage, and the most this vehicle has shown. */
+  ready: number | null; ready_max: number | null;
+  burning: boolean;
+  /** Seconds until the running repair is done. */
+  repair_s: number | null;
+  /** `dead`: out of action, not just damaged. */
+  broken: { name: string; dead: boolean }[];
+  /** Someone else is taking over this position. */
+  crew_swap: { role: string; seconds: number } | null;
+  /** Knocked out. */
+  out: boolean;
+}
+
+/** An enemy aircraft or anti-air vehicle, as the kill feed shows it in a ground battle. */
+export interface Threat {
+  kind: "plane" | "heli" | "anti_air"; player: string; vehicle: string; br: number | null; kills: number;
+  /** Battle second of its last line in the feed. */
+  t: number;
+  down: boolean;
+}
+
+/** What you and another player did to each other in earlier battles. */
+export interface Met { battles: number; killed_you: number; you_killed: number; last: string; vehicle: string }
+export interface Medal { name: string; times: number }
+/** One line about a finished battle. */
+export interface Note { tone: "good" | "bad" | "plain"; text: string }
+export interface MedalStat { name: string; count: number; best: number; match_id: number; at: string }
+export type Result = "won" | "lost" | null;
 
 export interface Tier {
   status: TierStatus; my_br: number | null; top_min: number | null; top_max: number | null;
@@ -48,18 +77,26 @@ export type VehicleView = { id: string; name: string; br: number | null };
 
 /** A ThunderSpots spot (thunderspots.com): a grid square and how well first lives through it score. */
 export interface SpotView { sq: string; points: number; gain_pct: number; uv: [number, number] }
-/** ThunderSpots view of the battle's map. side is "north"/"south" in the site's terms. */
 /** The map frame saved with a map in your history (same fields as MapView). */
 export interface MapFrame {
   map_min: [number, number]; map_max: [number, number];
   grid_zero: [number, number] | null; grid_steps: [number, number] | null; grid_size: [number, number] | null;
 }
+/** One place: the same map in every mode you played it in. */
 export interface MapSummary {
   key: string; name: string | null; number: number; frame: MapFrame; battles: number; minutes: number; last_seen: string; has_image: boolean;
+  /** The name is one you gave it. */
+  named_by_you: boolean; note: string; won: number; lost: number;
 }
+export interface SquareCount { sq: string; count: number }
 /** Your positions on one map (row-major counts, n per row), and where your kills and deaths were. */
-export interface Heat { map: MapSummary; cells: number[]; n: number; kills: [number, number][]; deaths: [number, number][] }
+export interface Heat {
+  map: MapSummary; cells: number[]; n: number; kills: [number, number][]; deaths: [number, number][];
+  /** Squares with two or more of your kills / deaths, most first. */
+  best: SquareCount[]; worst: SquareCount[];
+}
 
+/** ThunderSpots view of the battle's map. side is "north"/"south" in the site's terms. */
 export interface SpotsView {
   /** The game grid the squares are named in (world metres). */
   grid_zero: [number, number];
@@ -88,7 +125,7 @@ export interface LastBattle {
   /** Unix seconds. */
   ended_at: number;
   tier: Tier; lineup: Lineup; killfeed: FeedLine[]; my_kills: number; my_deaths: number; killed_by: string[];
-  spots: SpotsView | null;
+  spots: SpotsView | null; medals: Medal[];
 }
 
 export interface LineupEntry {
@@ -96,6 +133,8 @@ export interface LineupEntry {
   vehicles_used: string[]; kills: number; deaths: number; is_me: boolean;
   /** False for a vehicle of another type (an aircraft in a ground battle): it doesn't count towards the verdict. */
   counted: boolean;
+  /** You were in earlier battles together. */
+  met: Met | null;
 }
 
 export interface MapObj {
@@ -109,6 +148,8 @@ export interface MapView {
   grid_steps: [number, number] | null; grid_zero: [number, number] | null;
   /** Battle grid size in metres from grid_zero; the map image is often bigger. */
   grid_size: [number, number] | null; objects: MapObj[];
+  /** Which map it is, for /api/maps/<key>. */
+  key: string | null;
 }
 
 export interface OverlayCfg {
@@ -121,6 +162,9 @@ export interface OverlayCfg {
   top_pct: number; top_pct_air: number;
   show_spots: boolean;
 }
+
+/** The overlay reads the verdict and the alerts out loud. */
+export interface VoiceCfg { enabled: boolean; volume: number; verdict: boolean; alerts: boolean }
 
 export interface Band { alt_m: number; max_tas_kmh: number | null; best_climb_ms: number | null }
 export interface Perf {
@@ -147,10 +191,12 @@ export interface Snapshot {
   vehicle: VehicleView | null;
   flight: FlightInfo | null; tank: TankInfo | null; alerts: Alert[]; tier: Tier;
   lineup: Lineup;
+  threats: Threat[];
+  medals: Medal[];
   killfeed: FeedLine[];
   chat: { id: number; sender: string; text: string; translated: string | null; enemy: boolean; mode: string }[];
   my_kills: number; my_deaths: number; match_id: number | null;
-  test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg;
+  test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg; voice: VoiceCfg;
   /** Your current vehicle is an aircraft, also in a ground battle. */
   flying: boolean;
   map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
@@ -206,7 +252,7 @@ export const esc = (s: unknown): string =>
 /** The game prefixes some vehicle names with icon glyphs from its own font
  *  (◊ ▄ ◌ ␗ ⋇ and private-use characters). Elsewhere they render as stray boxes. */
 const GLYPHS = /[←-⯿-]|[\u{1f000}-\u{1faff}]/gu;
-export const clean = (s: unknown): string => String(s ?? "").replace(GLYPHS, "").replace(/\s{2,}/g, " ").trim();
+export const clean = (s: unknown): string => String(s ?? "").replace(GLYPHS, "").replace(/\u00a0|\s{2,}/g, " ").trim();
 
 /** A vehicle or player name, cleaned and escaped. */
 export const vname = (s: unknown): string => esc(clean(s));
@@ -224,6 +270,9 @@ export const mmss = (s: number): string => {
   const r = Math.floor(s % 60);
   return `${m}:${r.toString().padStart(2, "0")}`;
 };
+
+export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+export const kd = (k: number, d: number): string => (d ? (k / d).toFixed(2) : k ? String(k) : "—");
 
 /** Colour state of a verdict. The alarm is graded: a partial uptier up to +0.4
  *  ("part") is outlined in yellow, +0.5 and more fills with yellow, a full uptier

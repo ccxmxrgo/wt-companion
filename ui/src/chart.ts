@@ -5,7 +5,8 @@ import { C, MONO } from "./common";
 export interface Series { name: string; color: string; values: (number | null)[]; unit?: string }
 export interface Marker { x: number; color: string; label: string }
 
-export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Series[], markers: Marker[] = []) {
+/** Gives back where a time is drawn, for the playhead of a replay (null without samples). */
+export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Series[], markers: Marker[] = []): { px: (t: number) => number; at: (px: number) => number } | null {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -17,8 +18,8 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   if (xs.length < 2) {
     c.fillStyle = C.mu;
     c.font = `400 13px ${MONO}`;
-    c.fillText("No samples recorded for this match.", 16, 28);
-    return;
+    c.fillText("No samples recorded for this battle.", 16, 28);
+    return null;
   }
   // A mono figure at 12px is 7px wide: 44px holds five digits and a gap.
   const AX = 44;
@@ -111,30 +112,9 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
     c.fillText(m.label.slice(0, 40), 0, 0);
     c.restore();
   }
-}
-
-/** Draw a top-down ground track from normalised map coordinates. */
-export function trackChart(canvas: HTMLCanvasElement, pts: { x: number | null; y: number | null; alt?: number | null }[], img?: HTMLImageElement) {
-  const dpr = window.devicePixelRatio || 1;
-  const S = canvas.clientWidth;
-  canvas.width = S * dpr;
-  canvas.height = S * dpr;
-  const c = canvas.getContext("2d")!;
-  c.scale(dpr, dpr);
-  c.fillStyle = C.bg;
-  c.fillRect(0, 0, S, S);
-  if (img && img.complete && img.naturalWidth) c.drawImage(img, 0, 0, S, S);
-  const p = pts.filter((q) => q.x != null && q.y != null) as { x: number; y: number }[];
-  if (p.length < 2) return;
-  c.strokeStyle = C.yellow;
-  c.lineWidth = 2;
-  c.lineJoin = "miter";
-  c.beginPath();
-  p.forEach((q, i) => (i ? c.lineTo(q.x * S, q.y * S) : c.moveTo(q.x * S, q.y * S)));
-  c.stroke();
-  c.fillStyle = C.green;
-  c.fillRect(p[0].x * S - 5, p[0].y * S - 5, 10, 10);
-  c.fillStyle = C.red;
-  const e = p[p.length - 1];
-  c.fillRect(e.x * S - 5, e.y * S - 5, 10, 10);
+  const clamp = (t: number) => Math.min(x1, Math.max(x0, t));
+  return {
+    px: (t) => px(clamp(t)),
+    at: (X) => clamp(x0 + ((X - pad.l) / (W - pad.l - pad.r)) * (x1 - x0)),
+  };
 }

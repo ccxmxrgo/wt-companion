@@ -1,13 +1,19 @@
 import "./style.css";
-import { lineChart, trackChart } from "./chart";
+import { lineChart } from "./chart";
 import {
-  api, br, C, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
-  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotsView, type TeamTop, type Tier, type UpdateInfo, climbText } from "./common";
+  api, br, C, clean, climbText, esc, gameText, kd, live, mmss, num, plural, tierChip, tierShort, tierState, tierStateOfLabel, vname,
+  type FeedLine, type Heat, type Lineup, type LineupEntry, type MapFrame, type MapSummary, type Medal, type MedalStat, type Note, type Perf, type Result,
+  type Snapshot, type SpotsView, type TankInfo, type TeamTop, type Threat, type Tier, type UpdateInfo,
+} from "./common";
+import { drawHeat, Past } from "./past";
+import { Prints, recognise } from "./prints";
+import { progressHtml, type Progress } from "./progress";
+import { Replay } from "./replay";
 import { TacMap } from "./tacmap";
-import { Prints } from "./prints";
+import { pickVoice, say } from "./voice";
 
 const app = document.getElementById("app")!;
-const TITLES: Record<string, string> = { live: "Live", stats: "Stats", matches: "Matches", perf: "Test flights", settings: "Settings" };
+const TITLES: Record<string, string> = { live: "Live", stats: "Stats", matches: "Matches", progress: "Progress", perf: "Test flights", settings: "Settings" };
 const TABS = Object.keys(TITLES);
 /** The URL hash names the tab (#stats) and an open battle (#matches/123), so a
  *  reload keeps your place and a phone can be sent a link to it. */
@@ -50,7 +56,13 @@ function setTab(t: string) {
 }
 function markTab() {
   document.querySelectorAll<HTMLButtonElement>("#rail [data-tab]").forEach((x) => {
-    if (x.dataset.tab === tab) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+    if (x.dataset.tab !== tab) { x.removeAttribute("aria-current"); return; }
+    x.setAttribute("aria-current", "page");
+    // On a phone the menu is one line that scrolls: keep the open tab in sight.
+    for (let row = x.parentElement; row; row = row.parentElement) {
+      const [r, b] = [row.getBoundingClientRect(), x.getBoundingClientRect()];
+      if (row.scrollWidth > row.clientWidth + 1 && getComputedStyle(row).overflowX === "auto") row.scrollLeft += b.left - r.left - (r.width - b.width) / 2;
+    }
   });
   // On Live the verdict is the headline.
   document.getElementById("hero")!.hidden = tab === "live";
@@ -72,14 +84,18 @@ window.addEventListener("hashchange", () => {
   if (t && !TABS.includes(t)) return;
   const h = fromHash();
   pendingMatch = h.match;
-  if (h.tab !== tab) { setTab(h.tab); return; }
-  if (tab === "matches" && h.match) openMatch(h.match);
+  if (h.tab !== tab) setTab(h.tab);
+  else if (tab === "matches") { window.scrollTo(0, 0); renderMatches(); }
 });
 // Closing or reloading the window with unsaved settings asks first too.
 window.addEventListener("beforeunload", (e) => { if (settingsDirty) e.preventDefault(); });
 document.getElementById("rail")!.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-tab]");
-  if (b) setTab(b.dataset.tab!);
+  if (!b) return;
+  // The menu leads to the list, also from an open battle.
+  if (b.dataset.tab === "matches" && tab === "matches" && pendingMatch) { location.hash = "matches"; return; }
+  if (b.dataset.tab !== tab) pendingMatch = null;
+  setTab(b.dataset.tab!);
 });
 
 // The menu can shrink to its drawings, whose names then show on the mouse.
@@ -130,6 +146,7 @@ const failed = (what: string, err: unknown) =>
 api<Info>("/api/info").then((i) => {
   info = i;
   if (snap) { renderUpdate(snap); renderVersion(snap); }
+  setTimeout(() => nameMaps().catch(() => {}), 2000);
   // Say once that it happened: the app updates while nobody is looking.
   try {
     const before = localStorage.getItem("version");
@@ -208,6 +225,27 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+/** Name the maps of your history that ThunderSpots didn't recognise, by their saved
+ *  picture. Once per map: what has no name today is not looked at again. */
+async function nameMaps() {
+  if (!info?.is_local) return;
+  const KEY = "unnamedMaps";
+  let tried: string[] = [];
+  try { tried = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch { /* start over */ }
+  const maps = await api<MapSummary[]>("/api/maps");
+  for (const m of maps.filter((x) => !x.name && x.has_image && !tried.includes(x.key))) {
+    // Not while a battle needs the computer.
+    if (snap?.in_battle) return;
+    const img = new Image();
+    img.src = `/api/maps/${m.key}/img`;
+    try { await img.decode(); } catch { continue; }
+    const found = recognise(img, { ...m.frame, key: m.key, generation: null, objects: [] });
+    if (found) await api(`/api/maps/${m.key}/describe`, { method: "POST", body: JSON.stringify({ found: found.name }) });
+    else tried.push(m.key);
+  }
+  try { localStorage.setItem(KEY, JSON.stringify(tried.slice(-500))); } catch { /* storage unavailable */ }
+}
+
 live(
   (s) => {
     snap = s;
@@ -229,6 +267,7 @@ function render() {
   if (tab === "live") { liveBuilt = false; renderLive(); }
   else if (tab === "stats") renderStats();
   else if (tab === "matches") renderMatches();
+  else if (tab === "progress") renderProgress();
   else if (tab === "perf") renderPerf();
   else renderSettings();
 }
@@ -252,17 +291,22 @@ function buildLive() {
   <section class="alertbar" id="lv-alerts" role="alert" hidden></section>
   <div class="live" id="lv">
     <div class="stack">
-    <section class="plate"><div class="head"><h2 class="h"><span id="lv-battle-h">This battle</span></h2></div><div class="in" id="lv-battle"></div></section>
+    <section class="plate"><div class="head"><h2 class="h"><span id="lv-battle-h">This battle</span></h2><span id="lv-battle-more"></span></div><div class="in" id="lv-battle"></div></section>
     <section class="plate spots" id="lv-spots" hidden>
       <div id="lv-spots-top"></div>
       <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
       <div class="below" id="lv-spots-below"></div>
+      <div class="past" id="lv-past"></div>
       <div class="prints" id="lv-prints"></div>
       <div class="guide" id="lv-guide"></div>
     </section>
     <section class="plate" id="lv-flight" hidden></section>
     </div>
     <div class="stack">
+    <section class="plate" id="lv-threats-s" hidden>
+      <div class="head"><h2 class="h">Enemy air and anti-air</h2><span class="count" id="lv-threats-n"></span></div>
+      <div id="lv-threats"></div>
+    </section>
     <section class="plate">
       <div class="head"><h2 class="h">Players</h2><span class="count" id="lv-count"></span>
         <div class="seg" id="lv-seg" role="group" aria-label="Filter by team">
@@ -272,10 +316,15 @@ function buildLive() {
       <div class="sides" id="lv-sides"></div>
       <div id="lv-tower"></div>
     </section>
+    <section class="plate" id="lv-met-s" hidden>
+      <div class="head"><h2 class="h">Met before</h2><span class="count" id="lv-met-n"></span></div>
+      <div id="lv-met"></div>
+    </section>
     <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
     <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
     </div>
   </div>`;
+  document.getElementById("lv-past")!.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("[data-past]")) past.toggle(); });
   const shots = document.getElementById("lv-prints")!;
   shots.addEventListener("click", (e) => prints.click(e.target as HTMLElement));
   const point = (t: EventTarget | null) => { if (prints.point(t as HTMLElement | null)) spotMap?.draw(); };
@@ -308,6 +357,7 @@ type LiveView = {
   tier: Tier; lineup: Lineup; killfeed: FeedLine[];
   kills: number; deaths: number; time: number; vehicle: string | null;
   matchId: number | null; endedAt: number | null; killedBy: string[]; spots: SpotsView | null;
+  threats: Threat[]; medals: Medal[];
 };
 
 function viewOf(s: Snapshot): LiveView {
@@ -315,7 +365,7 @@ function viewOf(s: Snapshot): LiveView {
     return {
       kind: s.session === "test_drive" ? "test" : "battle", tier: s.tier, lineup: s.lineup, killfeed: s.killfeed,
       kills: s.my_kills, deaths: s.my_deaths, time: s.battle_time_s, vehicle: s.vehicle?.name ?? null,
-      matchId: s.match_id, endedAt: null, killedBy: [], spots: s.spots,
+      matchId: s.match_id, endedAt: null, killedBy: [], spots: s.spots, threats: s.threats, medals: s.medals,
     };
   }
   const lb = s.last_battle;
@@ -323,12 +373,12 @@ function viewOf(s: Snapshot): LiveView {
     return {
       kind: "last", tier: lb.tier, lineup: lb.lineup, killfeed: lb.killfeed, kills: lb.my_kills, deaths: lb.my_deaths,
       time: lb.duration_s, vehicle: lb.vehicles.at(-1)?.name ?? null, matchId: lb.match_id, endedAt: lb.ended_at,
-      killedBy: lb.killed_by, spots: lb.spots,
+      killedBy: lb.killed_by, spots: lb.spots, threats: [], medals: lb.medals,
     };
   }
   return {
     kind: "idle", tier: s.tier, lineup: { friendly: [], enemy: [], unknown: [] }, killfeed: [], kills: 0, deaths: 0,
-    time: 0, vehicle: null, matchId: null, endedAt: null, killedBy: [], spots: null,
+    time: 0, vehicle: null, matchId: null, endedAt: null, killedBy: [], spots: null, threats: [], medals: [],
   };
 }
 
@@ -411,6 +461,19 @@ function renderAlerts(s: Snapshot) {
 const cell = (label: string, v: string, unit = "", cls = "") =>
   `<div><span class="lab">${label}</span><span class="fig ${cls}">${v}${unit ? `<small>${unit}</small>` : ""}</span></div>`;
 
+/** What is wrong with your tank, worst first. Nothing while all is well. */
+function condition(k: TankInfo): string {
+  if (k.out) return `<ul class="cond"><li class="bad">Knocked out</li></ul>`;
+  const li = (text: string, cls = "") => `<li class="${cls}">${text}</li>`;
+  const list = [
+    k.burning ? li("On fire", "bad") : "",
+    k.repair_s != null ? li(`Repaired in ${Math.ceil(k.repair_s)} s`) : "",
+    k.crew_swap ? li(`New ${k.crew_swap.role} in ${Math.ceil(k.crew_swap.seconds)} s`, "warn") : "",
+    ...k.broken.map((p) => li(`${esc(p.name)} ${p.dead ? "out" : "damaged"}`, p.dead ? "bad" : "warn")),
+  ].join("");
+  return list ? `<ul class="cond">${list}</ul>` : "";
+}
+
 function renderFlight(s: Snapshot) {
   const el = document.getElementById("lv-flight")!;
   const f = s.flight, k = s.tank;
@@ -435,10 +498,12 @@ function renderFlight(s: Snapshot) {
       ${cell(`To base · ${num(f.base_distance_km, 1)} km`, num(f.time_to_base_min, 1), "min")}
     </div></div>`);
   } else if (k) {
-    patch("lv-flight", `<div class="head"><h2 class="h">Vehicle</h2></div><div class="in"><div class="figs">
+    const low = k.ready != null && k.ready_max != null && k.ready_max >= 5 && k.ready <= Math.max(1, Math.floor(k.ready_max / 5));
+    patch("lv-flight", `<div class="head"><h2 class="h">Vehicle</h2></div><div class="in">${condition(k)}<div class="figs">
+      ${k.ready_max ? cell("First stage", String(k.ready), `/ ${k.ready_max}`, low ? "warn" : "") : ""}
+      ${cell("Crew", k.crew_current == null ? "—" : String(k.crew_current), k.crew_total ? `/ ${k.crew_total}` : "", k.crew_total && k.crew_current != null && k.crew_current < k.crew_total ? "warn" : "")}
       ${cell("Speed", num(k.speed_kmh), "km/h")}
       ${cell("Engine", num(k.rpm), "rpm")}
-      ${cell("Crew", k.crew_current == null ? "—" : `${k.crew_current}${k.crew_total ? ` / ${k.crew_total}` : ""}`)}
     </div></div>`);
   }
 }
@@ -523,7 +588,7 @@ function renderTower(v: LiveView) {
         <td class="num pos">${i + 1}</td>
         <td class="tk"><i class="tick ${r.side === "u" ? "" : r.side}" title="${sideName(r.side)}"></i><span class="sr">${sideName(r.side)}</span></td>
         <td class="veh" title="${esc(r.vehicles_used.map(clean).join(", "))}">${vname(r.vehicle)}${more}</td>
-        <td class="pl">${r.is_me ? "[you] " : ""}${vname(r.player)}</td>
+        <td class="pl">${r.is_me ? "[you] " : ""}${vname(r.player)}${r.met ? ` <span class="muted" title="${esc(metWords(r.met))}">met ${r.met.battles}×</span>` : ""}</td>
         <td class="fig num">${br(r.br)}${r.br_ambiguous ? `<span title="Several vehicles share this name; showing the lowest BR">*</span>` : ""}</td>
         <td class="fig num">${r.is_me || nc ? "—" : gap(r.br)}</td>
         <td class="fig num kd">${r.kills}</td><td class="fig num kd">${r.deaths}</td>
@@ -532,6 +597,80 @@ function renderTower(v: LiveView) {
     <p class="legend">Gap is their BR minus yours. Anyone above your BR proves an uptier.</p>`;
   patch("lv-tower", html);
 }
+
+/** What you and they did to each other in earlier battles. */
+const metWords = (m: NonNullable<LineupEntry["met"]>) => {
+  const did = [m.killed_you ? `killed you ${m.killed_you}×` : "", m.you_killed ? `you killed them ${m.you_killed}×` : ""].filter(Boolean).join(", ");
+  return `${plural(m.battles, "earlier battle")}${did ? `: ${did}` : ""}`;
+};
+
+/** Players of this battle you know from earlier ones; those who killed you lead. */
+function renderMet(v: LiveView) {
+  const shown = v.kind === "battle" || v.kind === "last";
+  const L = v.lineup;
+  const list = (shown ? [...L.enemy.map((r) => ({ ...r, side: "e" })), ...L.friendly.map((r) => ({ ...r, side: "f" })), ...L.unknown.map((r) => ({ ...r, side: "" }))] : [])
+    .flatMap((r) => (r.met ? [{ ...r, met: r.met }] : []))
+    .sort((a, b) => b.met.killed_you - a.met.killed_you || b.met.you_killed - a.met.you_killed || b.met.battles - a.met.battles);
+  document.getElementById("lv-met-s")!.hidden = !list.length;
+  patch("lv-met-n", String(list.length || ""));
+  patch("lv-met", list.length ? `<table><tbody>${list.map((r) => {
+    const did = r.met.killed_you || r.met.you_killed;
+    return `<tr><td class="tk"><i class="tick ${r.side}"></i><span class="sr">${r.side === "e" ? "Enemy" : r.side === "f" ? "Your team" : "Side unknown"}</span></td>
+      <td class="veh">${vname(r.player)} <span class="muted">now ${vname(r.vehicle)}</span></td>
+      <td class="num">${did ? `${r.met.killed_you ? `<span class="bad">killed you ${r.met.killed_you}×</span>` : ""}${r.met.killed_you && r.met.you_killed ? ", " : ""}${r.met.you_killed ? `you killed them ${r.met.you_killed}×` : ""}` : plural(r.met.battles, "battle")}</td></tr>`;
+  }).join("")}</tbody></table>` : "");
+}
+
+const KIND: Record<Threat["kind"], string> = { plane: "Plane", heli: "Helicopter", anti_air: "Anti-air" };
+/** What a tank looks up for (and a pilot dives away from), from the kill feed. */
+function renderThreats(v: LiveView) {
+  const list = v.kind === "battle" ? v.threats : [];
+  document.getElementById("lv-threats-s")!.hidden = !list.length;
+  const up = list.filter((t) => !t.down).length;
+  patch("lv-threats-n", list.length ? `${up} up` : "");
+  patch("lv-threats", list.length ? `<table><thead><tr><th>Type</th><th>Vehicle</th><th class="num">BR</th><th class="num">Kills</th><th class="num">Seen</th></tr></thead>
+    <tbody>${list.map((t) => `<tr class="${t.down ? "below" : ""}"><td class="${t.down ? "" : t.kind === "anti_air" ? "" : "bad"}">${KIND[t.kind]}</td>
+      <td class="veh" title="${vname(t.player)}">${vname(t.vehicle)}</td><td class="fig num">${br(t.br)}</td><td class="fig num">${t.kills}</td>
+      <td class="fig num">${t.down ? "down" : `${mmss(Math.max(0, v.time - t.t))} ago`}</td></tr>`).join("")}</tbody></table>
+    <p class="legend">Only what the kill feed has named. "Down" can come back.</p>` : "");
+}
+
+/** Notes, medals and result of a finished battle, asked for once. */
+type Finished = { result: Result; map_name: string | null; notes: Note[]; medals: MedalStat[] };
+const finished = new Map<number, Finished>();
+const asked = new Set<number>();
+function finishedOf(id: number | null): Finished | null {
+  if (id == null) return null;
+  const f = finished.get(id);
+  if (f) return f;
+  if (!asked.has(id)) {
+    asked.add(id);
+    api<Finished>(`/api/matches/${id}/notes`).then((x) => { finished.set(id, x); if (tab === "live") renderLive(); }).catch(() => {});
+  }
+  return null;
+}
+const notesHtml = (list: Note[]) => list.length ? `<ul class="notes">${list.map((n) => `<li data-tone="${n.tone}">${esc(clean(n.text))}</li>`).join("")}</ul>` : "";
+/** Won or lost is yours to say: the game doesn't tell. */
+const resultHtml = (id: number, r: Result) => info?.is_local
+  ? `<div class="outcome" role="group" aria-label="How the battle ended"><span class="lab">${r ? "Result" : "How did it end?"}</span>${(["won", "lost"] as const).map((x) =>
+      `<button type="button" class="btn small${r === x ? " primary" : ""}" data-result="${x}" data-id="${id}" aria-pressed="${r === x}">${x === "won" ? "Won" : "Lost"}</button>`).join("")}</div>`
+  : r ? `<p class="killed"><span class="lab">Result</span> ${r === "won" ? "Won" : "Lost"}</p>` : "";
+
+document.addEventListener("click", async (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-result]");
+  if (!b) return;
+  const id = Number(b.dataset.id);
+  // Pressing the marked one again takes the mark away.
+  const result = (b.getAttribute("aria-pressed") === "true" ? null : b.dataset.result) as Result;
+  try {
+    await api(`/api/matches/${id}/result`, { method: "POST", body: JSON.stringify({ result }) });
+    const f = finished.get(id);
+    if (f) f.result = result;
+    const box = document.getElementById("mt-result");
+    if (box) box.innerHTML = resultHtml(id, result);
+    if (tab === "live") renderLive();
+  } catch (err) { toast(`Couldn't save that (${(err as Error).message}). Check that WT Companion is still running, then try again.`, 6000); }
+});
 
 /** "A (T-72), A (T-72), B" → "A (T-72) ×2, B". */
 function collapse(names: string[]): string {
@@ -546,19 +685,21 @@ const minorLine = (text: string) => /\[ai\]|has disconnected|has left the game/i
 function renderSide(s: Snapshot, v: LiveView) {
   const has = v.kind !== "idle";
   patch("lv-battle-h", v.kind === "last" ? "Last battle" : v.kind === "test" ? "Test drive" : "This battle");
+  patch("lv-battle-more", v.kind === "last" && v.matchId != null ? `<a class="ext" href="#matches/${v.matchId}">Replay and kill feed</a>` : "");
   const killedBy = v.killedBy.length
     ? `<p class="killed"><span class="lab">Killed by</span> ${collapse(v.killedBy)}</p>`
     : "";
   const t = s.session_totals;
-  const kd = t.deaths ? (t.kills / t.deaths).toFixed(2) : t.kills ? String(t.kills) : "—";
   const totals = !s.in_battle && t.battles
-    ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D (K/D ${kd})${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
+    ? `<p class="session"><span class="lab">This session</span> ${t.battles} battle${t.battles === 1 ? "" : "s"} · ${t.kills} K / ${t.deaths} D (K/D ${kd(t.kills, t.deaths)})${t.uptiers ? ` · ${t.uptiers} uptier${t.uptiers === 1 ? "" : "s"}${t.full_uptiers ? ` (${t.full_uptiers} full)` : ""}` : ""}${t.top_or_down ? ` · ${t.top_or_down} top tier` : ""}</p>`
     : "";
+  const medals = v.medals.length ? `<p class="killed"><span class="lab">Medals</span> ${collapse(v.medals.map((m) => m.name))}</p>` : "";
+  const done = v.kind === "last" ? finishedOf(v.matchId) : null;
   patch("lv-battle", `<div class="figs big three">
       ${cell("Kills", has ? String(v.kills) : "—")}
       ${cell("Deaths", has ? String(v.deaths) : "—")}
       ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
-    </div>${killedBy}${totals}`);
+    </div>${done ? notesHtml(done.notes) : ""}${killedBy}${medals}${done && v.matchId != null ? resultHtml(v.matchId, done.result) : ""}${totals}`);
   renderSpots(s, v);
   const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
@@ -587,6 +728,7 @@ let spotMap: TacMap | null = null;
  *  pictures on some, which show under the map (prints.ts). */
 const GUIDE = "https://wardevops.github.io/";
 const prints = new Prints(() => { renderLive(); spotMap?.draw(); });
+const past = new Past(() => { if (tab === "live") { renderLive(); spotMap?.draw(); } });
 function renderPrints(s: Snapshot, v: LiveView, name: string | null) {
   // For tanks only: the site covers ground battles.
   const on = s.prints && (v.kind === "battle" ? !!s.map && s.army !== "air" : v.kind === "last" && prints.has(v.matchId));
@@ -609,17 +751,20 @@ function renderSpots(s: Snapshot, v: LiveView) {
   const link = document.getElementById("lv-spotmap-link")!;
   link.hidden = !showMap;
   if (showMap) {
+    past.update(s);
     const cv = document.getElementById("lv-spotmap") as HTMLCanvasElement;
-    if (spotMap?.canvas !== cv) spotMap = new TacMap(cv, { compact: true, lockFit: true, overlay: (ctx, P) => { if (snap?.prints) prints.draw(ctx, P); } });
+    if (spotMap?.canvas !== cv) spotMap = new TacMap(cv, { compact: true, lockFit: true, overlay: (ctx, P) => { past.draw(ctx, P); if (snap?.prints) prints.draw(ctx, P); } });
     spotMap.update(s);
     const d = spotMap.describe();
     if (cv.getAttribute("aria-label") !== d) cv.setAttribute("aria-label", d);
   }
   renderPrints(s, v, sp?.name ?? null);
+  patch("lv-past", showMap ? past.html() : "");
   if (!sp) {
+    const name = s.prints && prints.has(s.match_id) ? prints.name : past.name;
     patch("lv-spots-top", showMap
       ? `<div class="head"><h2 class="h">Map</h2><a class="ext" href="/map" target="_blank">Open full map <span aria-hidden="true">↗</span></a></div>
-        <div class="in">${s.prints && prints.has(s.match_id) ? `<p class="mapname"><b>${esc(prints.name!)}</b></p>` : ""}${s.spots_note ? `<p class="lab">${esc(s.spots_note)}</p>` : ""}</div>`
+        <div class="in">${name ? `<p class="mapname"><b>${esc(name)}</b></p>` : ""}${s.spots_note ? `<p class="lab">${esc(s.spots_note)}</p>` : ""}</div>`
       : "");
     patch("lv-spots-below", "");
     return;
@@ -650,11 +795,22 @@ function renderLive() {
   renderVerdict(s, v);
   renderAlerts(s);
   renderFlight(s);
+  renderThreats(v);
   renderTower(v);
+  renderMet(v);
   renderSide(s, v);
 }
 
 // ------------------------------------------------------------------ stats
+/** Rows after the first `n` start hidden, with this button after the table. */
+const moreRows = (n: number, all: number) => all > n ? `<p class="session"><button type="button" class="btn" data-rows>Show all ${all}</button></p>` : "";
+app.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-rows]");
+  if (!b) return;
+  b.closest(".plate")!.querySelectorAll<HTMLElement>("tr[hidden]").forEach((tr) => { tr.hidden = false; });
+  b.parentElement!.remove();
+});
+
 async function renderStats() {
   app.innerHTML = loading();
   type K = { name: string; count: number; vehicle: string | null };
@@ -666,17 +822,16 @@ async function renderStats() {
   };
   let ms: MatchRow[] = [];
   try {
-    [s, ms] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>("/api/matches?limit=200").catch(() => [])]);
+    [s, ms] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>(ALL_BATTLES).catch(() => [])]);
   } catch (e) { app.innerHTML = failed("your stats", e); return; }
   if (tab !== "stats") return;
   const junk = (n: string) => /dummy|^\w+_\w+$/i.test(n);
-  const kdOf = (k: number, d: number) => (d ? (k / d).toFixed(2) : k ? String(k) : "—");
   const ranked = (title: string, rows: K[], withVehicle = false) => {
     const r2 = rows.filter((r) => !junk(r.name));
     return `<section class="plate">
     <div class="head"><h2 class="h">${title}</h2></div>
     ${r2.length
-      ? `<table><tbody>${r2.slice(0, 10).map((r, i) => `<tr><td class="num pos">${i + 1}</td><td class="veh">${vname(r.name)}${withVehicle && r.vehicle ? ` <span class="muted">${vname(r.vehicle)}</span>` : ""}</td><td class="fig num">${r.count}</td></tr>`).join("")}</tbody></table>`
+      ? `<table class="ranked"><tbody>${r2.slice(0, 10).map((r, i) => `<tr><td class="num pos">${i + 1}</td><td class="veh">${vname(r.name)}${withVehicle && r.vehicle ? ` <span class="muted">${vname(r.vehicle)}</span>` : ""}</td><td class="fig num">${r.count}</td></tr>`).join("")}</tbody></table>`
       : `<p class="empty">Nothing yet. This fills in as you play.</p>`}
   </section>`;
   };
@@ -687,18 +842,19 @@ async function renderStats() {
   const called = states.filter((x) => x !== "wait").length;
   const pct = (k: number) => (called ? `${Math.round((k / called) * 100)}` : "—");
   const upAll = n("part") + n("up") + n("full");
-  const perVeh = new Map<string, { b: number; up: number }>();
+  const perVeh = new Map<string, { b: number; up: number; won: number; ended: number }>();
   ms.forEach((m, i) => {
-    if (states[i] === "wait") return;
-    for (const raw of (m.vehicles || "").split(",")) {
-      const v = clean(raw);
+    for (const v of new Set((m.vehicles || "").split(",").map(clean))) {
       if (!v) continue;
-      const e = perVeh.get(v) ?? { b: 0, up: 0 };
-      e.b++;
+      const e = perVeh.get(v) ?? { b: 0, up: 0, won: 0, ended: 0 };
+      if (states[i] !== "wait") e.b++;
       if (states[i] === "part" || states[i] === "up" || states[i] === "full") e.up++;
+      if (m.result) e.ended++;
+      if (m.result === "won") e.won++;
       perVeh.set(v, e);
     }
   });
+  const ended = ms.filter((m) => m.result), won = ended.filter((m) => m.result === "won").length;
   const vehicles = s.per_vehicle.filter((v) => v.matches > 0 && !junk(v.vehicle));
   caption(`${s.matches} battle${s.matches === 1 ? "" : "s"} on record`);
   app.innerHTML = `<div class="stack">
@@ -706,8 +862,8 @@ async function renderStats() {
       <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="in"><div class="figs big three">
         ${cell("Battles", String(s.matches))}
         ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
-        ${cell("K/D", kdOf(s.kills, s.deaths))}
-      </div><p class="session">${s.kills} kills, ${s.deaths} deaths.</p></div></section>
+        ${cell("K/D", kd(s.kills, s.deaths))}
+      </div><p class="session">${s.kills} kills, ${s.deaths} deaths. ${ended.length ? `Won ${won} of the ${plural(ended.length, "battle")} you marked (${Math.round((won / ended.length) * 100)}%).` : "Mark a battle won or lost when it ends and your win rate shows here."}</p></div></section>
       <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2></div>
         ${called
           ? `<div class="in"><div class="figs big three">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Top or down", pct(n("down")), "%", n("down") ? "good" : "")}</div>
@@ -728,11 +884,12 @@ async function renderStats() {
     </section>
     <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${vehicles.length || ""}</span></div>
       ${vehicles.length
-        ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th><th class="num">Uptiered</th></tr></thead>
-          <tbody>${vehicles.map((v) => {
+        ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th>${ended.length ? `<th class="num">Won</th>` : ""}<th class="num">Uptiered</th></tr></thead>
+          <tbody>${vehicles.map((v, i) => {
             const u = perVeh.get(clean(v.vehicle));
-            return `<tr><td class="veh">${vname(v.vehicle)}</td><td class="fig num">${v.matches}</td><td class="fig num">${v.kills}</td><td class="fig num">${v.deaths}</td><td class="fig num">${kdOf(v.kills, v.deaths)}</td><td class="fig num">${u?.b ? `${Math.round((u.up / u.b) * 100)}%<small class="muted"> of ${u.b}</small>` : "—"}</td></tr>`;
-          }).join("")}</tbody></table>`
+            return `<tr${i < 12 ? "" : " hidden"}><td class="veh">${vname(v.vehicle)}</td><td class="fig num">${v.matches}</td><td class="fig num">${v.kills}</td><td class="fig num">${v.deaths}</td><td class="fig num">${kd(v.kills, v.deaths)}</td>${ended.length ? `<td class="fig num">${u?.ended ? `${u.won}<small class="muted"> of ${u.ended}</small>` : "—"}</td>` : ""}<td class="fig num">${u?.b ? `${Math.round((u.up / u.b) * 100)}%<small class="muted"> of ${u.b}</small>` : "—"}</td></tr>`;
+          }).join("")}</tbody></table>
+          ${moreRows(12, vehicles.length)}`
         : `<p class="empty"><b>No battles recorded yet.</b> Play one with the companion running and your vehicles show up here.</p>`}
     </section>
     <section class="plate heat" id="st-maps"><div class="head"><h2 class="h">Your maps</h2></div><p class="empty">Loading…</p></section>
@@ -746,8 +903,8 @@ async function renderStats() {
 }
 
 // Your maps: where you drive, score and die on each map, from your own battles.
-async function renderMapsPlate() {
-  const el = document.getElementById("st-maps");
+async function renderMapsPlate(first?: string) {
+  let el = document.getElementById("st-maps");
   if (!el) return;
   let maps: MapSummary[];
   try { maps = await api<MapSummary[]>("/api/maps"); } catch { maps = []; }
@@ -757,72 +914,85 @@ async function renderMapsPlate() {
     el.innerHTML = `${head}<p class="empty"><b>No maps yet.</b> Battles you play from now on are placed on their map: where you drove, where you scored and where you died.</p>`;
     return;
   }
+  const won = maps.some((m) => m.won + m.lost);
   const km = (m: MapSummary) => `${Math.round((m.frame.grid_size?.[0] ?? m.frame.map_max[0] - m.frame.map_min[0]) / 100) / 10} km`;
   const title = (m: MapSummary) => m.name ? esc(m.name) : `Map ${m.number}`;
-  el.innerHTML = `${head}
+  // A fresh element: the listeners of the last list go with it.
+  const old = el;
+  el = old.cloneNode(false) as HTMLElement;
+  old.replaceWith(el);
+  const box = el;
+  box.innerHTML = `${head}
     <div class="heatgrid">
-      <table class="maplist"><thead><tr><th>Map</th><th class="num">Battles</th><th class="num">Hours</th></tr></thead><tbody>
-        ${maps.map((m) => `<tr data-key="${m.key}"><td><button class="rowlink" data-map="${m.key}" aria-controls="st-heat">${title(m)}</button> <span class="muted">${km(m)}${m.name ? "" : `<span class="when"> · last ${esc(new Date(m.last_seen).toLocaleDateString())}</span>`}</span></td><td class="fig num">${m.battles}</td><td class="fig num">${(m.minutes / 60).toFixed(1)}</td></tr>`).join("")}
-      </tbody></table>
+      <div><table class="maplist"><thead><tr><th>Map</th><th class="num">Battles</th>${won ? `<th class="num">Won</th>` : ""}<th class="num">Hours</th></tr></thead><tbody>
+        ${maps.map((m, i) => `<tr data-key="${m.key}"${i < 16 || m.key === first ? "" : " hidden"}><td><button class="rowlink" data-map="${m.key}" aria-controls="st-heat">${title(m)}</button> <span class="muted">${km(m)}${m.name ? "" : `<span class="when"> · last ${esc(new Date(m.last_seen).toLocaleDateString())}</span>`}</span></td><td class="fig num">${m.battles}</td>${won ? `<td class="fig num">${m.won + m.lost ? `${m.won} of ${m.won + m.lost}` : "—"}</td>` : ""}<td class="fig num">${(m.minutes / 60).toFixed(1)}</td></tr>`).join("")}
+      </tbody></table>${moreRows(16, maps.length)}</div>
       <div class="heatview">
         <canvas id="st-heat" role="img" aria-label="Heatmap"></canvas>
         <p class="legend"><span class="li"><span class="k you"></span>Where you went, brighter is longer</span><span class="li"><span class="k kill"></span>Your kills</span><span class="li"><span class="k death"></span>Where you died</span></p>
         <p class="session" id="st-heat-sum" aria-live="polite"></p>
+        ${info?.is_local ? `<form class="mapnote" id="st-note" autocomplete="off">
+          <label for="st-name">Name</label><input id="st-name" maxlength="60" spellcheck="false">
+          <label for="st-text">Note to yourself</label><textarea id="st-text" maxlength="2000" rows="3" placeholder="Shown under the map in your next battle here"></textarea>
+          <button class="btn" type="submit">Save</button>
+        </form>` : ""}
       </div>
     </div>`;
+  let open: MapSummary | null = null;
   const show = async (key: string) => {
-    el.querySelectorAll("tr[data-key]").forEach((r) => r.classList.toggle("on", (r as HTMLElement).dataset.key === key));
+    box.querySelectorAll("tr[data-key]").forEach((r) => r.classList.toggle("on", (r as HTMLElement).dataset.key === key));
     let h: Heat;
     try { h = await api<Heat>(`/api/maps/${key}`); } catch (e) { document.getElementById("st-heat-sum")!.textContent = `Couldn't load this map: ${(e as Error).message}`; return; }
     const cv = document.getElementById("st-heat") as HTMLCanvasElement | null;
     if (!cv) return;
-    const max = Math.max(1, ...h.cells);
     const heatMap = new TacMap(cv, {
-      compact: true, lockFit: true,
+      compact: true, lockFit: true, emptyText: () => "",
       imageUrl: () => `/api/maps/${key}/img`,
-      emptyText: () => "",
-      overlay: (ctx, P, S) => {
-        const cell = S / h.n;
-        ctx.save();
-        ctx.filter = `blur(${Math.max(2, cell * 0.6)}px)`;
-        h.cells.forEach((c, i) => {
-          if (!c) return;
-          const [X, Y] = P((i % h.n) / h.n, Math.floor(i / h.n) / h.n);
-          ctx.fillStyle = `rgba(242,201,76,${(0.18 + 0.6 * Math.sqrt(c / max)).toFixed(3)})`;
-          ctx.fillRect(X, Y, cell + 0.5, cell + 0.5);
-        });
-        ctx.restore();
-        ctx.lineWidth = 2;
-        for (const [x, y] of h.kills) {
-          const [X, Y] = P(x, y);
-          ctx.fillStyle = C.yellow; ctx.strokeStyle = C.bg;
-          ctx.fillRect(X - 4, Y - 4, 8, 8); ctx.strokeRect(X - 4, Y - 4, 8, 8);
-        }
-        for (const [x, y] of h.deaths) {
-          const [X, Y] = P(x, y);
-          ctx.strokeStyle = C.bg; ctx.lineWidth = 5;
-          ctx.beginPath(); ctx.moveTo(X - 5, Y - 5); ctx.lineTo(X + 5, Y + 5); ctx.moveTo(X + 5, Y - 5); ctx.lineTo(X - 5, Y + 5); ctx.stroke();
-          ctx.strokeStyle = C.red; ctx.lineWidth = 2.5; ctx.stroke();
-        }
-      },
+      overlay: (ctx, P, S) => drawHeat(h, ctx, P, S),
     });
     const fake = { connected: true, spots: null, map: { ...h.map.frame, generation: parseInt(key.slice(-6), 16), objects: [] } } as unknown as Snapshot;
     heatMap.update(fake);
     const i = maps.findIndex((m) => m.key === key);
     const name = maps[i] ? title(maps[i]).replace(/&amp;/g, "&") : "this map";
-    const sum = `${h.map.battles} battle${h.map.battles === 1 ? "" : "s"} on ${name}: ${h.kills.length} kill${h.kills.length === 1 ? "" : "s"} and ${h.deaths.length} death${h.deaths.length === 1 ? "" : "s"} placed on the map.`;
+    open = h.map;
+    const [nameIn, noteIn] = ["st-name", "st-text"].map((id) => document.getElementById(id) as HTMLInputElement | null);
+    if (nameIn) { nameIn.value = h.map.name ?? ""; nameIn.placeholder = `Map ${h.map.number}`; }
+    if (noteIn) noteIn.value = h.map.note;
+    const list = (word: string, q: Heat["best"]) => (q.length ? ` ${word} ${q.map((x) => `${x.sq} (${x.count})`).join(", ")}.` : "");
+    const sum = `${h.map.battles} battle${h.map.battles === 1 ? "" : "s"} on ${name}: ${h.kills.length} kill${h.kills.length === 1 ? "" : "s"} and ${h.deaths.length} death${h.deaths.length === 1 ? "" : "s"} placed on the map.${list("You die most in", h.worst)}${list("You score most in", h.best)}`;
     document.getElementById("st-heat-sum")!.textContent = sum + (h.map.has_image ? "" : " The map picture is saved in your next battle on it.");
     cv.setAttribute("aria-label", `Heatmap of ${name}. ${sum}`);
   };
-  el.addEventListener("click", (e) => {
+  box.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-map]");
     if (b) show(b.dataset.map!);
   });
-  show(maps[0].key);
+  document.getElementById("st-note")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!open) return;
+    const name = (document.getElementById("st-name") as HTMLInputElement).value.trim();
+    const note = (document.getElementById("st-text") as HTMLTextAreaElement).value.trim();
+    // The name that was already there stays the site's, not yours.
+    const renamed = name !== (open.name ?? "");
+    try {
+      await api(`/api/maps/${open.key}/describe`, { method: "POST", body: JSON.stringify({ note, ...(renamed ? { name } : {}) }) });
+      toast("Saved.");
+      if (renamed) await renderMapsPlate(open.key); else open.note = note;
+    } catch (err) { toast(`Couldn't save it (${(err as Error).message}). Check that WT Companion is still running, then try again.`, 6000); }
+  });
+  show(maps.some((m) => m.key === first) ? first! : maps[0].key);
 }
 
 // ------------------------------------------------------------------ matches
-type MatchRow = { id: number; started_at: string; duration_s: number | null; army: string | null; vehicles: string; kills: number; deaths: number; tier_label: string | null };
+type MatchRow = {
+  id: number; started_at: string; duration_s: number | null; army: string | null; vehicles: string; kills: number; deaths: number;
+  tier_label: string | null; result: Result; medals: number; map: string | null; map_name: string | null;
+};
+const ALL_BATTLES = "/api/matches?limit=5000";
+/** Battles listed before "Show all". */
+const FIRST_ROWS = 100;
+let battles: MatchRow[] = [];
+const shown = { army: "all", q: "", all: false };
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { timeStyle: "short" });
@@ -837,100 +1007,192 @@ const liveMatch = (id: number) => !!snap?.in_battle && snap.match_id === id;
 const chipOf = (m: MatchRow) => liveMatch(m.id)
   ? `<span class="chip" data-state="wait">In progress</span>`
   : `<span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(tierChip(m.tier_label))}</span>`;
+const resCell = (r: Result) => `<td class="res ${r === "won" ? "good" : r === "lost" ? "bad" : ""}">${r === "won" ? "Won" : r === "lost" ? "Lost" : "—"}</td>`;
+
+/** Where the list was scrolled to when a battle was opened from it. */
+let listTop = 0;
 
 async function renderMatches() {
+  if (pendingMatch) { showMatch(pendingMatch); return; }
+  openBattle?.abort();
+  document.getElementById("title")!.textContent = TITLES.matches;
   app.innerHTML = loading();
-  let rows: MatchRow[];
-  try { rows = await api<MatchRow[]>("/api/matches?limit=200"); } catch (e) { app.innerHTML = failed("your battles", e); return; }
-  if (tab !== "matches") return;
-  caption(rows.length ? `${rows.length} battle${rows.length === 1 ? "" : "s"}, newest first` : "");
+  try { battles = await api<MatchRow[]>(ALL_BATTLES); } catch (e) { app.innerHTML = failed("your battles", e); return; }
+  if (tab !== "matches" || pendingMatch) return;
+  if (!battles.length) {
+    caption("");
+    app.innerHTML = `<div class="stack"><section class="plate"><div class="head"><h2 class="h">Battles</h2></div>
+      <p class="empty"><b>No battles recorded yet.</b> Every battle you play with the companion running is saved here with its track, speed and kill feed.</p></section></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="stack">
+    <section class="plate"><div class="head"><h2 class="h">Battles</h2><span class="count" id="mt-n"></span>
+      <div class="seg" id="mt-army" role="group" aria-label="Filter by type"><button type="button" data-a="all">All</button><button type="button" data-a="tank">Tanks</button><button type="button" data-a="air">Planes</button></div>
+      <input id="mt-q" type="search" placeholder="Vehicle or map" aria-label="Find battles by vehicle or map" autocomplete="off" spellcheck="false" value="${esc(shown.q)}"></div>
+    <div id="mt-list" class="wide"></div>
+    </section></div>`;
+  listBattles();
+  document.getElementById("mt-army")!.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
+    if (b) { shown.army = b.dataset.a!; listBattles(); }
+  });
+  document.getElementById("mt-q")!.addEventListener("input", (e) => { shown.q = (e.target as HTMLInputElement).value; listBattles(); });
+  // The time is a real link (keyboard and screen readers); the rest of the row
+  // is a bigger mouse target for the same link.
+  document.getElementById("mt-list")!.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("[data-all]")) { shown.all = true; listBattles(); return; }
+    const tr = t.closest<HTMLElement>("tr.click");
+    if (!tr) return;
+    listTop = window.scrollY;
+    if (!t.closest("a")) location.hash = `matches/${tr.dataset.id}`;
+  });
+  if (listTop) { window.scrollTo(0, listTop); listTop = 0; }
+}
+
+function listBattles() {
+  document.querySelectorAll<HTMLElement>("#mt-army button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.a === shown.army);
+    b.setAttribute("aria-pressed", String(b.dataset.a === shown.army));
+  });
+  const words = shown.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = battles.filter((m) => {
+    if (shown.army !== "all" && m.army !== shown.army) return false;
+    const hay = `${clean(m.vehicles)} ${m.map_name ?? ""}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  const rows = shown.all ? hits : hits.slice(0, FIRST_ROWS);
+  const k = hits.reduce((n, m) => n + m.kills, 0), d = hits.reduce((n, m) => n + m.deaths, 0);
+  caption(`${plural(battles.length, "battle")} on record, newest first`);
+  document.getElementById("mt-n")!.textContent = hits.length === battles.length ? "" : `${hits.length} · K/D ${kd(k, d)}`;
   const days = rows.map((m) => dayOf(m.started_at));
   const dayRow = (i: number) => i > 0 && days[i - 1] === days[i] ? ""
-    : `<tr class="grp"><td colspan="7"><span class="g">${days[i]} <em>${days.filter((d) => d === days[i]).length}</em></span></td></tr>`;
-  app.innerHTML = `<div class="stack">
-    <section class="plate scrollx"><div class="head"><h2 class="h">Battles</h2></div>
-    ${rows.length
-      ? `<table class="battles"><thead><tr><th>Time</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr></thead>
+    : `<tr class="grp"><td colspan="9"><span class="g">${days[i]} <em>${days.filter((x) => x === days[i]).length}</em></span></td></tr>`;
+  document.getElementById("mt-list")!.innerHTML = rows.length
+    ? `<table class="battles"><thead><tr><th>Time</th><th>Vehicles</th><th class="map">Map</th><th class="num">K</th><th class="num">D</th><th class="num md">Medals</th><th class="num len">Length</th><th class="res">Result</th><th class="mm">Matchmaking</th></tr></thead>
         <tbody>${rows.map((m, i) => `${dayRow(i)}<tr class="click" data-id="${m.id}">
-          <td class="time"><a class="rowlink" href="#matches/${m.id}" aria-controls="detail" aria-label="Battle of ${when(m.started_at)}">${clock(m.started_at)}</a></td><td class="dim">${esc((m.army ?? "?").replace(/^./, (c) => c.toUpperCase()))}</td>
-          <td class="veh" title="${esc(clean(m.vehicles))}"><span class="tr-name">${m.vehicles ? vname(m.vehicles) : "—"}</span></td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
-          <td class="fig num">${m.duration_s ? mmss(m.duration_s) : liveMatch(m.id) ? "now" : "—"}</td>
-          <td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>`
-      : `<p class="empty"><b>No battles recorded yet.</b> Every battle you play with the companion running is saved here with its track, speed and kill feed.</p>`}
-    </section><div id="detail"></div></div>`;
-  // The date is a real link (keyboard and screen readers); the rest of the row
-  // is a bigger mouse target for the same link.
-  app.querySelectorAll<HTMLElement>("tr.click").forEach((tr) => {
-    tr.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("a")) return;
-      location.hash = `matches/${tr.dataset.id}`;
-    });
-  });
-  if (pendingMatch) openMatch(pendingMatch);
+          <td class="time"><a class="rowlink" href="#matches/${m.id}" aria-label="Battle of ${when(m.started_at)}">${clock(m.started_at)}</a></td>
+          <td class="veh" title="${esc(clean(m.vehicles))}"><span class="tr-name">${m.vehicles ? vname(m.vehicles) : "—"}</span></td>
+          <td class="map">${m.map_name ? esc(m.map_name) : "—"}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td><td class="fig num md">${m.medals || "—"}</td>
+          <td class="fig num len">${m.duration_s ? mmss(m.duration_s) : liveMatch(m.id) ? "now" : "—"}</td>
+          ${resCell(m.result)}<td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>
+        ${rows.length < hits.length ? `<p class="session"><button type="button" class="btn" data-all>Show all ${hits.length}</button></p>` : ""}`
+    : `<p class="empty"><b>No battle matches.</b> Try another vehicle or map name, or All.</p>`;
 }
 
-function openMatch(id: number) {
-  app.querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel"));
-  app.querySelectorAll("a.rowlink[aria-current]").forEach((x) => x.removeAttribute("aria-current"));
-  const tr = app.querySelector<HTMLElement>(`tr.click[data-id="${id}"]`);
-  if (!tr) return;
-  tr.classList.add("sel");
-  tr.querySelector("a.rowlink")?.setAttribute("aria-current", "true");
-  showMatch(id);
-}
+/** Ends the listeners of the battle that was open before. */
+let openBattle: AbortController | null = null;
 
 async function showMatch(id: number) {
-  type S = { t: number; x: number | null; y: number | null; alt: number | null; tas: number | null; energy: number | null; throttle: number | null };
+  type S = { t: number; x: number | null; y: number | null; alt: number | null; tas: number | null; energy: number | null; throttle: number | null; map: string | null };
   type E = { t: number; action: string; actor: string; actor_vehicle: string; target: string | null; target_vehicle: string | null; raw: string; by_me: boolean; on_me: boolean };
-  const el = document.getElementById("detail")!;
+  openBattle?.abort();
+  const gone = openBattle = new AbortController();
+  const el = app;
+  document.getElementById("title")!.textContent = "Battle";
+  caption("");
   el.innerHTML = loading();
-  let d: { match: MatchRow; samples: S[]; events: E[] };
-  try { d = await api(`/api/matches/${id}`); } catch (e) { el.innerHTML = failed("this battle", e); return; }
+  let d: { match: MatchRow; samples: S[]; events: E[]; maps: Record<string, MapFrame> }, f: Finished;
+  try {
+    [d, f, battles] = await Promise.all([api<typeof d>(`/api/matches/${id}`), api<Finished>(`/api/matches/${id}/notes`), api<MatchRow[]>(ALL_BATTLES)]);
+  } catch (e) {
+    if (gone.signal.aborted || tab !== "matches") return;
+    el.innerHTML = `<p class="crumbs"><a class="btn" href="#matches">All battles</a></p>${String(e).includes("404") ? `<div class="notice"><p>This battle isn't in your history any more.</p></div>` : failed("this battle", e)}`;
+    return;
+  }
+  if (gone.signal.aborted || tab !== "matches") return;
   const air = d.match.army === "air";
   const m = d.match;
-  el.innerHTML = `<section class="plate">
-    <div class="head"><h2 class="h">${when(m.started_at)}</h2>${chipOf(m)}<span class="dim">${m.vehicles ? vname(m.vehicles) : ""} · ${m.kills} K / ${m.deaths} D${m.duration_s ? ` · ${mmss(m.duration_s)}` : ""}</span>
-      <span class="grow"></span>${info?.is_local ? `<button class="btn danger small" id="del">Delete battle</button>` : ""}</div>
-    <div class="in">
-    ${m.tier_label ? `<p class="session">${esc(clean(m.tier_label))}</p>` : ""}
-    <canvas class="chart" id="ch" role="img" aria-label="${air ? "Altitude, speed and energy" : "Speed"} over the battle, with your kills and deaths marked"></canvas>
-    <div class="detail">
-      <canvas class="track" id="track" role="img" aria-label="The path you drove or flew on the map"></canvas>
-      <ul class="feed" style="max-height:none">${d.events.filter((e) => e.action !== "achievement").map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : minorLine(e.raw) ? "minor" : ""}"><span class="t">${mmss(e.t)}</span>${gameText(e.raw)}</li>`).join("") || `<li class="muted">No kill-feed events in this battle.</li>`}</ul>
-    </div></div></section>`;
-  const xs = d.samples.map((s) => s.t);
-  const markers = d.events
-    .filter((e) => (e.action === "destroyed" || e.action === "shot_down") && (e.by_me || e.on_me))
-    .map((e) => ({
-      x: e.t,
-      color: e.by_me ? C.yellow : C.red,
-      label: e.by_me ? `Kill: ${clean(e.target_vehicle ?? e.target)}` : `Killed by ${clean(e.actor_vehicle)}`,
-    }));
-  lineChart(
-    document.getElementById("ch") as HTMLCanvasElement,
-    xs,
-    air
+  const feed = d.events.filter((e) => e.action !== "achievement");
+  const track = d.samples.some((s) => s.x != null);
+  // The same counting as everywhere: players only, and a crash is a death.
+  const isKill = (e: E) => (e.action === "destroyed" || e.action === "shot_down") && e.by_me && !e.on_me && !!e.target_vehicle;
+  const isDeath = (e: E) => ((e.action === "destroyed" || e.action === "shot_down") && e.on_me) || ((e.action === "crashed" || e.action === "wrecked") && e.by_me);
+  const at = battles.findIndex((x) => x.id === id);
+  const step = (i: number, word: string) => battles[i] ? `<a class="btn" href="#matches/${battles[i].id}">${word}</a>` : `<span class="btn" aria-disabled="true">${word}</span>`;
+  caption([when(m.started_at), clean(m.vehicles), f.map_name].filter(Boolean).join(" · "));
+  el.innerHTML = `<nav class="crumbs" aria-label="Battles"><a class="btn" href="#matches">All battles</a><span class="grow"></span>${step(at + 1, "Older")}${step(at - 1, "Newer")}</nav>
+  <div class="stack">
+    <section class="plate"><div class="head"><h2 class="h">How it went</h2>${chipOf(m)}</div>
+      <div class="in"><div class="figs big three">${cell("Kills", String(m.kills))}${cell("Deaths", String(m.deaths))}${cell("Length", m.duration_s ? mmss(m.duration_s) : "—")}</div>
+      ${notesHtml(f.notes)}
+      ${f.medals.length ? `<p class="killed"><span class="lab">Medals</span> ${f.medals.map((x) => `${vname(x.name)}${x.count > 1 ? ` <span class="muted">×${x.count}</span>` : ""}`).join(", ")}</p>` : ""}
+      ${m.tier_label ? `<p class="killed"><span class="lab">Verdict</span> ${esc(clean(m.tier_label))}</p>` : ""}
+      <div id="mt-result">${liveMatch(id) ? "" : resultHtml(id, f.result)}</div></div>
+    </section>
+    <section class="plate"><div class="head"><h2 class="h">${track ? "Replay" : "Kill feed"}</h2></div><div class="in">
+      ${track ? "" : `<p class="dim">No positions were recorded in this battle, so there is no replay.</p>`}
+      <div class="${track ? "detail" : ""}">
+      ${track ? `<div class="replay" id="replay"></div>` : ""}
+      <ul class="feed" id="mt-feed" tabindex="0" aria-label="Kill feed of this battle">${feed.map((e) => `<li class="${e.by_me ? "by-me" : e.on_me ? "on-me" : minorLine(e.raw) ? "minor" : ""}" data-t="${e.t}">${track ? `<button type="button" class="t" data-seek="${e.t}" title="Go to this moment">${mmss(e.t)}</button>` : `<span class="t">${mmss(e.t)}</span>`}${gameText(e.raw)}</li>`).join("") || `<li class="muted">No kill-feed events in this battle.</li>`}</ul>
+      </div></div>
+    </section>
+    <section class="plate"><div class="head"><h2 class="h">${air ? "Height, speed and energy" : "Speed"}</h2></div>
+      <div class="chartbox"><canvas class="chart" id="ch" role="img" aria-label="${air ? "Altitude, speed and energy" : "Speed"} over the battle, with your kills and deaths marked"></canvas><i class="playhead" id="ph" hidden></i></div>
+    </section>
+    ${info?.is_local && !liveMatch(id) ? `<p class="crumbs end"><button class="btn danger" id="del">Delete battle</button></p>` : ""}
+  </div>`;
+
+  const markers = d.events.filter((e) => isKill(e) || isDeath(e)).map((e) => ({
+    x: e.t,
+    color: isKill(e) ? C.yellow : C.red,
+    label: isKill(e) ? `Kill: ${clean(e.target_vehicle)}` : e.on_me ? `Killed by ${clean(e.actor_vehicle)}` : "Crashed",
+  }));
+  const chart = document.getElementById("ch") as HTMLCanvasElement, head = document.getElementById("ph")!;
+  let scale: ReturnType<typeof lineChart> = null;
+  const drawChart = () => {
+    scale = lineChart(chart, d.samples.map((s) => s.t), air
       ? [
           { name: "Altitude", color: C.blue, values: d.samples.map((s) => s.alt), unit: "m" },
           { name: "Speed", color: C.fg, values: d.samples.map((s) => s.tas), unit: "km/h" },
           { name: "Energy", color: C.green, values: d.samples.map((s) => s.energy), unit: "m" },
         ]
-      : [{ name: "Speed", color: C.fg, values: d.samples.map((s) => s.tas), unit: "km/h" }],
-    markers,
-  );
-  trackChart(document.getElementById("track") as HTMLCanvasElement, d.samples);
+      : [{ name: "Speed", color: C.fg, values: d.samples.map((s) => s.tas), unit: "km/h" }], markers);
+  };
+  drawChart();
+
+  if (track) {
+    const list = document.getElementById("mt-feed")!;
+    const lines = [...list.querySelectorAll<HTMLElement>("li[data-t]")];
+    let reached = -1;
+    const replay = new Replay(document.getElementById("replay")!, d.samples, d.events.filter((e) => isKill(e) || isDeath(e)).map((e) => ({ t: e.t, kill: isKill(e) })),
+      m.duration_s ?? 0, d.maps, m.map, (t, whole) => {
+        head.hidden = whole || !scale;
+        if (scale) head.style.translate = `${scale.px(t)}px 0`;
+        // What hasn't happened yet is dimmed, and the feed follows the clock.
+        const n = whole ? lines.length : lines.filter((l) => Number(l.dataset.t) <= t).length;
+        if (n === reached) return;
+        lines.forEach((l, i) => l.classList.toggle("later", i >= n));
+        if (!whole && reached >= 0) list.scrollTop = Math.max(0, (lines[n - 1]?.offsetTop ?? 0) - list.clientHeight / 2);
+        reached = n;
+      });
+    list.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-seek]");
+      if (b) { replay.stop(); replay.seek(Number(b.dataset.seek)); }
+    });
+    chart.addEventListener("click", (e) => { if (scale) { replay.stop(); replay.seek(scale.at(e.offsetX)); } });
+    chart.classList.add("seekable");
+    window.addEventListener("resize", () => { drawChart(); replay.redraw(); replay.seek(replay.t); }, { signal: gone.signal });
+  } else window.addEventListener("resize", drawChart, { signal: gone.signal });
+
   document.getElementById("del")?.addEventListener("click", async () => {
     if (!confirm("Delete this battle from your history? This can't be undone.")) return;
     try {
       await api(`/api/matches/${id}/delete`, { method: "POST" });
       toast("Battle deleted.");
-      pendingMatch = null;
-      history.replaceState(null, "", "#matches");
-      renderMatches();
-    } catch (e) { toast(`Couldn't delete it (${e}). Check that WT Companion is still running, then try again.`, 6000); }
+      location.hash = "matches";
+    } catch (e) { toast(`Couldn't delete it (${(e as Error).message}). Check that WT Companion is still running, then try again.`, 6000); }
   });
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+}
+
+// ------------------------------------------------------------------ progress
+async function renderProgress() {
+  app.innerHTML = loading();
+  let p: Progress, rows: MatchRow[];
+  try { [p, rows] = await Promise.all([api<Progress>("/api/progress"), api<MatchRow[]>(ALL_BATTLES)]); } catch (e) { app.innerHTML = failed("your progress", e); return; }
+  if (tab !== "progress") return;
+  caption("From your own recorded battles");
+  app.innerHTML = progressHtml(p, rows.filter((m) => !liveMatch(m.id)));
 }
 
 // ------------------------------------------------------------------ perf
@@ -1034,6 +1296,12 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("overlay.scale", "Scale", "number", "1 is normal size; 1.25 makes every widget a quarter bigger.", [], { min: 0.5, max: 2, step: 0.05 }),
     field("overlay.opacity", "Background opacity", "number", "0.6 to 1. Lower lets more of the game show through; below 0.6 text gets hard to read over bright sky.", [], { min: 0.6, max: 1, step: 0.05 }),
   ]],
+  ["Voice", [
+    field("voice.enabled", "Say it out loud", "check", "The overlay reads new information to you with a Windows voice, so you can keep your eyes on the sight. It speaks English and works while the overlay is on."),
+    field("voice.verdict", "The verdict, when it changes", "check"),
+    field("voice.alerts", "Alerts", "check"),
+    field("voice.volume", "Volume", "number", "0 to 1. Save to use it in battle.", [], { min: 0, max: 1, step: 0.1 }),
+  ]],
   ["App", [
     field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
     field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
@@ -1042,10 +1310,12 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("prints", "In-game pictures from WarDevOps", "check", "In Ground RB, shows what good positions look like on the maps WarDevOps has pictures for. They load from wardevops.github.io (about 1.5 MB each, only the ones on screen); nothing about you is sent."),
   ]],
   ["Alerts", [
-    field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "", [], { min: 50, max: 150, step: 1 }),
-    field("alerts.oil_temp_warn_c", "Oil temp limit (°C)", "number", "", [], { min: 50, max: 150, step: 1 }),
-    field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Used when no test-flight measurement exists for the aircraft.", [], { min: 10, max: 1800, step: 5 }),
+    field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "Piston engines. The game's own warnings set it per aircraft; this is the start.", [], { min: 50, max: 150, step: 1 }),
+    field("alerts.oil_temp_warn_c", "Oil temp limit (°C)", "number", "Piston engines only: jets and helicopters run their oil hotter than this all the time.", [], { min: 50, max: 150, step: 1 }),
+    field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Piston aircraft without a test-flight measurement. An afterburner has no time limit.", [], { min: 10, max: 1800, step: 5 }),
     field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time is less than time to base times this.", [], { min: 1, max: 3, step: 0.1 }),
+    field("alerts.enemy_air", "Enemy plane or helicopter, in a tank", "check", "When the kill feed first names one in a ground battle, or one you saw go down is back."),
+    field("alerts.tank", "Tank on fire, first stage running low", "check"),
     field("alerts.sound", "Sound on critical alerts (overlay)", "check"),
   ]],
   ["Discord", [
@@ -1072,6 +1342,26 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("raw_capture", "Raw capture (for bug reports)", "check", "Saves every raw game API response during battles to the captures folder, to replay with wt-mock --replay and turn into tests. Roughly 2 MB per minute of battle."),
   ], "fold-adv"],
 ];
+
+/** Raw captures add up to gigabytes; this is where you see it and clear them. */
+async function renderCaptures() {
+  const box = document.getElementById("set-caps");
+  if (!box) return;
+  let u: { count: number; bytes: number };
+  try { u = await api("/api/captures"); } catch { return; }
+  const size = u.bytes >= 1e9 ? `${(u.bytes / 1e9).toFixed(1)} GB` : `${Math.round(u.bytes / 1e6)} MB`;
+  box.innerHTML = `<div class="fld"><label>Saved captures</label><div><button class="btn danger" type="button" id="capdel" ${u.count ? "" : "disabled"}>Delete captures</button></div>
+    <div class="hint">${u.count ? `${plural(u.count, "battle")}, ${size}. Only needed to report a bug. Your battle history, stats and maps are kept apart and stay.` : "None saved."}</div></div>`;
+  document.getElementById("capdel")!.addEventListener("click", async (e) => {
+    if (!confirm(`Delete ${plural(u.count, "saved capture")} (${size})? Your battle history stays. This can't be undone.`)) return;
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    try {
+      const r = await api<{ deleted: number }>("/api/captures/delete", { method: "POST" });
+      toast(`${plural(r.deleted, "capture")} deleted, ${size} free again.`);
+    } catch (err) { toast(`Couldn't delete them all (${(err as Error).message}).`, 6000); }
+    renderCaptures();
+  });
+}
 
 const getPath = (o: Cfg, p: string): any => p.split(".").reduce<any>((a, k) => a?.[k], o);
 const setPath = (o: Cfg, p: string, v: unknown) => {
@@ -1108,9 +1398,10 @@ async function renderSettings() {
     }).join("")}</fieldset>`;
   const group = (k?: string) => FIELDS.filter((g) => g[2] === k).map(fieldset).join("");
   app.innerHTML = `<form class="settings" id="f" novalidate>
-    ${group(undefined).replace(`<h2 class="h">App</h2></legend>`, `$&<div id="set-ver"></div>`)}
+    ${group(undefined).replace(`<h2 class="h">App</h2></legend>`, `$&<div id="set-ver"></div>`)
+      .replace(/(<label for="f_voice_volume">.*?<div>)(.*?)(<\/div>)/s, `$1$2<button class="btn" type="button" id="vtest">Test</button>$3`)}
     <details class="fold"><summary><h2 class="h">Discord, lights and chat translation</h2><span class="dim">Optional extras</span></summary><div class="stack">${group("fold-int")}</div></details>
-    <details class="fold"><summary><h2 class="h">Connection and troubleshooting</h2><span class="dim">Only if something doesn't connect</span></summary><div class="stack">${group("fold-adv")}</div></details>
+    <details class="fold"><summary><h2 class="h">Connection and troubleshooting</h2><span class="dim">Only if something doesn't connect</span></summary><div class="stack">${group("fold-adv")}<div id="set-caps"></div></div></details>
     <div class="savebar">
       <button class="btn primary" type="submit">Save settings</button>
       <span class="dirty" id="dirty" hidden>Unsaved changes</span>
@@ -1120,6 +1411,13 @@ async function renderSettings() {
     </div>
   </form>`;
   cache.delete("set-ver");
+  renderCaptures();
+  document.getElementById("vtest")!.addEventListener("click", () => {
+    const v = pickVoice();
+    if (!v) { toast("Windows has no voice installed. Add one in Windows Settings, Time & language, Speech.", 8000); return; }
+    say("Uptier, plus 0.7", Number((document.getElementById("f_voice_volume") as HTMLInputElement).value || 0.8), true);
+    toast(/^en/i.test(v.lang) ? `Voice: ${v.name}` : `Voice: ${v.name}. For clear English, add an English voice in Windows Settings, Time & language, Speech.`, 7000);
+  });
   if (snap) renderVersion(snap);
   const form = document.getElementById("f") as HTMLFormElement;
   const dirtyEl = document.getElementById("dirty")!;

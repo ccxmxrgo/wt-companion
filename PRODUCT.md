@@ -28,13 +28,15 @@ Everything comes only from the game's public 8111 telemetry, read-only: no memor
 ## Operating Context
 
 - Game: War Thunder (air, ground; realistic/arcade/simulator BR columns). Telemetry endpoints: `/state`, `/indicators`, `/map_info.json`, `/map_obj.json`, `/map.img`, `/hudmsg`, `/gamechat`, `/mission.json`.
-- Surfaces: dashboard (Live, Stats, Matches, Test flights, Settings), overlay, phone tactical map, second-screen gauges, system tray menu.
+- Surfaces: dashboard (Live, Matches, Stats, Progress, Test flights, Settings), overlay, phone tactical map, second-screen gauges, system tray menu.
 - Integrations: Discord webhook match summaries, Wooting RGB keyboard, smart-light webhook, chat translation (LibreTranslate/DeepL).
 - Data stays local: `%APPDATA%\wt-companion\` (config, SQLite recorder, raw captures).
 
 ## Capabilities and Constraints
 
 - Up/downtier detector from the kill feed; lineup tracker with team inference (parity union-find over kills); engine temperature, WEP and fuel alerts; energy height and turn rate; SQLite flight recorder with stats; test-flight performance analyzer; raw capture and replay.
+- Around the battle: tank condition, enemy air and anti-air from the kill feed, players met before, your past on the map, voice callouts. After it: debrief, battle replay, medals, records, form, and a won/lost mark.
+- The API never says who won, so that is always the player's own click.
 - Your own BR comes from the vehicles you spawn in; the game does not expose lineups, so a manual lineup BR override exists.
 - Players and vehicles are only known once they appear in the kill feed; many will stay "team not known yet".
 - Hard rule: no feature may behave like ESP (no enemy markers in the 3D view).

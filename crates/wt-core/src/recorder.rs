@@ -1,16 +1,17 @@
 //! SQLite flight recorder + personal stats + test-flight performance table.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use crate::killfeed::FeedEvent;
-use crate::maps::{heat_cells, Heat, MapFrame, MapSummary};
+use crate::killfeed::{short_for, tidy, FeedEvent};
+use crate::maps::{heat_cells, top_squares, Heat, MapFrame, MapSummary};
 
 pub struct Recorder {
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -24,9 +25,16 @@ pub struct MatchRow {
     pub kills: i64,
     pub deaths: i64,
     pub tier_label: Option<String>,
+    /// "won" or "lost", as you marked it.
+    pub result: Option<String>,
+    /// Medals you got.
+    pub medals: i64,
+    /// The place it was on, and its name ("Map 12" while it has none).
+    pub map: Option<String>,
+    pub map_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Sample {
     pub t: f64,
     pub x: Option<f64>,
@@ -40,6 +48,8 @@ pub struct Sample {
     pub water: Option<f64>,
     pub oil: Option<f64>,
     pub energy: Option<f64>,
+    /// Key of the map the position is on (see [`crate::maps`]).
+    pub map: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,13 +107,55 @@ pub struct Stats {
     pub by_br: Vec<BrStat>,
 }
 
+/// A row of `maps`.
+struct MapRow {
+    key: String,
+    name: Option<String>,
+    frame: MapFrame,
+    last_seen: String,
+    number: i64,
+    my_name: Option<String>,
+    note: Option<String>,
+    picture: Option<String>,
+}
+
+impl MapRow {
+    /// Your name for it comes first.
+    fn label(&self) -> Option<&str> {
+        self.my_name.as_deref().or(self.name.as_deref())
+    }
+}
+
+/// What counts as your kill and your death, everywhere the same as on the Live tab:
+/// players only (an AI target has no vehicle in the feed), and a crash is a death.
+const MY_KILL: &str = "(by_me = 1 AND on_me = 0 AND action IN ('destroyed','shot_down') AND target_vehicle IS NOT NULL)";
+const MY_DEATH: &str = "((on_me = 1 AND action IN ('destroyed','shot_down')) OR (by_me = 1 AND action IN ('crashed','wrecked')))";
+
+/// The map a battle was on. A plane in a ground battle moves to the air map, so there
+/// the map you drove on counts first (only aircraft have an altitude), then the one
+/// you were on longest.
+const MAIN_MAP: &str = "SELECT s.map FROM samples s WHERE s.match_id = matches.id AND s.map IS NOT NULL
+    GROUP BY s.map ORDER BY sum(s.alt IS NULL) DESC, count(*) DESC LIMIT 1";
+
+/// `column` is a name and a type. Databases from before it was added get it here.
+fn add_column(db: &Connection, table: &str, column: &str) -> Result<()> {
+    let name = column.split(' ').next().unwrap_or(column);
+    let has: bool = db.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?.exists([table, name])?;
+    if !has {
+        db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column}"), [])?;
+    }
+    Ok(())
+}
+
 impl Recorder {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        let db = Connection::open(path)?;
-        Self::init(db)
+        let r = Self::init(Connection::open(path)?)?;
+        // Before anything asks for a map: places are told apart by their pictures.
+        r.learn_pictures()?;
+        Ok(r)
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -161,18 +213,12 @@ impl Recorder {
         )?;
         // Which map each sample was on (a plane in a ground battle moves to the
         // air map). Added after release, so older databases get the column here.
-        let has_map: bool = db
-            .prepare("SELECT 1 FROM pragma_table_info('samples') WHERE name = 'map'")?
-            .exists([])?;
-        if !has_map {
-            db.execute("ALTER TABLE samples ADD COLUMN map TEXT", [])?;
-        }
+        add_column(&db, "samples", "map TEXT")?;
         // The highest BR seen against you and, when you set it, your lineup's own BR.
-        for column in ["top_seen", "lineup_br"] {
-            let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('matches') WHERE name = ?1")?.exists([column])?;
-            if !has {
-                db.execute(&format!("ALTER TABLE matches ADD COLUMN {column} REAL"), [])?;
-            }
+        // Won or lost as you marked it, the last thing the game's mission status said,
+        // and the map most of the battle was on.
+        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "game_status TEXT", "map TEXT"] {
+            add_column(&db, "matches", column)?;
         }
         db.execute_batch(
             r#"
@@ -185,11 +231,20 @@ impl Recorder {
             );
             "#,
         )?;
+        // Your own name and note for a map, and the fingerprint of its picture.
+        for column in ["my_name TEXT", "note TEXT", "picture TEXT"] {
+            add_column(&db, "maps", column)?;
+        }
         // Close battles left open by a crash or the PC shutting down mid-battle.
         db.execute(
             "UPDATE matches SET ended_at = started_at,
                     duration_s = COALESCE((SELECT max(t) FROM samples s WHERE s.match_id = matches.id), 0)
              WHERE ended_at IS NULL",
+            [],
+        )?;
+        // Battles from before the map was kept with them.
+        db.execute(
+            &format!("UPDATE matches SET map = ({MAIN_MAP}) WHERE map IS NULL AND id IN (SELECT DISTINCT match_id FROM samples WHERE map IS NOT NULL)"),
             [],
         )?;
         Ok(Self { db })
@@ -205,7 +260,7 @@ impl Recorder {
 
     pub fn end_match(&self, id: i64, duration_s: f64, tier_label: Option<&str>) -> Result<()> {
         self.db.execute(
-            "UPDATE matches SET ended_at = ?2, duration_s = ?3, tier_label = ?4 WHERE id = ?1",
+            &format!("UPDATE matches SET ended_at = ?2, duration_s = ?3, tier_label = ?4, map = ({MAIN_MAP}) WHERE id = ?1"),
             params![id, now(), duration_s, tier_label],
         )?;
         Ok(())
@@ -277,12 +332,11 @@ impl Recorder {
         Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
-    /// `map` is the key of the map the position is on (see [`crate::maps`]).
-    pub fn add_sample(&self, id: i64, s: &Sample, map: Option<&str>) -> Result<()> {
+    pub fn add_sample(&self, id: i64, s: &Sample) -> Result<()> {
         self.db.execute(
             "INSERT INTO samples (match_id, t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy, map)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![id, s.t, s.x, s.y, s.alt, s.tas, s.vy, s.ny, s.fuel, s.throttle, s.water, s.oil, s.energy, map],
+            params![id, s.t, s.x, s.y, s.alt, s.tas, s.vy, s.ny, s.fuel, s.throttle, s.water, s.oil, s.energy, s.map],
         )?;
         Ok(())
     }
@@ -297,60 +351,217 @@ impl Recorder {
         Ok(())
     }
 
-    /// Every map you have position samples on, most recent first.
+    /// Every place you have position samples on, most recent first. The same map in
+    /// another mode has other zones and so another key; keys that share a picture or
+    /// a name are one place, listed under the key seen last.
     pub fn maps(&self) -> Result<Vec<MapSummary>> {
-        let mut q = self.db.prepare(
-            r#"SELECT m.key, m.name, m.frame, m.last_seen, m.rowid,
-                 (SELECT count(DISTINCT s.match_id) FROM samples s WHERE s.map = m.key),
-                 COALESCE((SELECT count(*) FROM samples s WHERE s.map = m.key), 0)
-               FROM maps m ORDER BY m.last_seen DESC, m.rowid DESC"#,
-        )?;
-        let rows = q.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?))
-        })?;
+        self.maps_before(None)
+    }
+
+    /// `before`: only count battles before this one (the one on screen).
+    fn maps_before(&self, before: Option<i64>) -> Result<Vec<MapSummary>> {
+        let before = before.unwrap_or(i64::MAX);
+        let mut played: HashMap<String, (HashSet<i64>, i64)> = HashMap::new();
+        let mut q = self.db.prepare("SELECT map, match_id, count(*) FROM samples WHERE map IS NOT NULL AND match_id < ?1 GROUP BY map, match_id")?;
+        for row in q.query_map([before], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))? {
+            let (key, id, n) = row?;
+            let p = played.entry(key).or_default();
+            p.0.insert(id);
+            p.1 += n;
+        }
+        let mut q = self.db.prepare("SELECT id, result FROM matches WHERE result IS NOT NULL")?;
+        let results = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<HashMap<_, _>, _>>()?;
         let mut out = Vec::new();
-        for row in rows {
-            let (key, name, frame, last_seen, number, battles, n) = row?;
-            let Ok(frame) = serde_json::from_str::<MapFrame>(&frame) else { continue };
-            if battles == 0 {
+        for place in self.places()? {
+            let (mut battles, mut n) = (HashSet::new(), 0);
+            for m in &place {
+                if let Some((ids, samples)) = played.get(&m.key) {
+                    battles.extend(ids);
+                    n += samples;
+                }
+            }
+            if battles.is_empty() {
                 continue;
             }
-            let has_image = crate::maps::image_path(&key).is_some_and(|p| p.exists());
-            // Samples are taken every 0.5 s.
-            out.push(MapSummary { key, name, number, frame, battles, minutes: n as f64 * 0.5 / 60.0, last_seen, has_image });
+            let picture = |m: &&MapRow| crate::maps::image_path(&m.key).is_some_and(|p| p.exists());
+            let shown = place.iter().filter(|m| played.contains_key(&m.key)).find(picture).or(place.iter().find(|m| played.contains_key(&m.key))).unwrap_or(&place[0]);
+            let count = |what: &str| battles.iter().filter(|id| results.get(id).is_some_and(|r| r == what)).count() as i64;
+            let mine = place.iter().find_map(|m| m.my_name.clone());
+            out.push(MapSummary {
+                key: shown.key.clone(),
+                named_by_you: mine.is_some(),
+                name: mine.or_else(|| place.iter().find_map(|m| m.name.clone())),
+                note: place.iter().find_map(|m| m.note.clone()).unwrap_or_default(),
+                number: place.iter().map(|m| m.number).min().unwrap_or(0),
+                frame: shown.frame.clone(),
+                battles: battles.len() as i64,
+                // Samples are taken every 0.5 s.
+                minutes: n as f64 * 0.5 / 60.0,
+                last_seen: place[0].last_seen.clone(),
+                has_image: picture(&shown),
+                won: count("won"),
+                lost: count("lost"),
+            });
         }
         Ok(out)
     }
 
-    /// Where you drove or flew on one map, and where your kills and deaths were.
-    /// A kill or death is placed at your nearest position sample on that map
-    /// within 4 s of the kill-feed line.
-    pub fn heat(&self, key: &str) -> Result<Option<Heat>> {
-        let Some(map) = self.maps()?.into_iter().find(|m| m.key == key) else { return Ok(None) };
-        let mut q = self.db.prepare("SELECT x, y FROM samples WHERE map = ?1 AND x IS NOT NULL AND y IS NOT NULL")?;
-        let pts = q.query_map([key], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
-        let cells = heat_cells(pts.into_iter());
-        let mut near = self.db.prepare(
-            "SELECT x, y FROM samples WHERE match_id = ?1 AND map = ?2 AND x IS NOT NULL AND y IS NOT NULL
-               AND t > ?3 - 4 AND t < ?3 + 4 ORDER BY abs(t - ?3) LIMIT 1",
+    /// The picture saved for this map can't be right: a map of another size has the
+    /// very same one. The game hands out the last map's picture while a new one loads.
+    pub fn picture_is_doubtful(&self, key: &str) -> Result<bool> {
+        let rows = self.places()?;
+        let all = || rows.iter().flatten();
+        let Some(m) = all().find(|m| m.key == key).filter(|m| m.picture.is_some()) else { return Ok(false) };
+        Ok(all().any(|o| o.picture == m.picture && (o.frame.map_min != m.frame.map_min || o.frame.map_max != m.frame.map_max)))
+    }
+
+    pub fn set_picture(&self, key: &str, picture: Option<&str>) -> Result<()> {
+        self.db.execute("UPDATE maps SET picture = ?2 WHERE key = ?1", params![key, picture])?;
+        Ok(())
+    }
+
+    /// Fingerprint the saved map pictures that have none yet.
+    fn learn_pictures(&self) -> Result<()> {
+        let mut q = self.db.prepare("SELECT key FROM maps WHERE picture IS NULL")?;
+        let keys = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        for key in keys {
+            let bytes = crate::maps::image_path(&key).and_then(|p| std::fs::read(p).ok());
+            if let Some(id) = bytes.and_then(|b| crate::maps::picture_id(&b)) {
+                self.db.execute("UPDATE maps SET picture = ?2 WHERE key = ?1", params![key, id])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Map keys grouped by place, each group and the list newest first.
+    fn places(&self) -> Result<Vec<Vec<MapRow>>> {
+        let mut q = self.db.prepare(
+            "SELECT key, name, frame, last_seen, rowid, my_name, note, picture FROM maps ORDER BY last_seen DESC, rowid DESC",
         )?;
-        let mut place = |who: &str| -> Result<Vec<[f64; 2]>> {
-            let sql = format!(
-                "SELECT match_id, t FROM events WHERE {who} = 1 AND action IN ('destroyed','shot_down')
-                   AND match_id IN (SELECT DISTINCT match_id FROM samples WHERE map = ?1)"
-            );
-            let mut q = self.db.prepare(&sql)?;
-            let evs = q.query_map([key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
-            let mut out = Vec::new();
-            for (m, t) in evs {
-                if let Some(p) = near.query_row(params![m, key, t], |r| Ok([r.get::<_, f64>(0)?, r.get::<_, f64>(1)?])).optional()? {
-                    out.push(p);
+        let rows = q.query_map([], |r| {
+            let text = |i: usize| -> rusqlite::Result<Option<String>> { Ok(r.get::<_, Option<String>>(i)?.filter(|s| !s.is_empty())) };
+            Ok((r.get::<_, String>(2)?, MapRow {
+                key: r.get(0)?,
+                name: text(1)?,
+                frame: MapFrame::default(),
+                last_seen: r.get(3)?,
+                number: r.get(4)?,
+                my_name: text(5)?,
+                note: text(6)?,
+                picture: text(7)?,
+            }))
+        })?;
+        let mut out: Vec<Vec<MapRow>> = vec![];
+        for row in rows {
+            let (frame, mut m) = row?;
+            let Ok(frame) = serde_json::from_str(&frame) else { continue };
+            m.frame = frame;
+            // The picture is also told apart by its size on the ground: the game can
+            // still hand out the last map's picture while a new one loads.
+            let same = |o: &MapRow| {
+                o.frame.map_min == m.frame.map_min
+                    && o.frame.map_max == m.frame.map_max
+                    && ((o.picture.is_some() && o.picture == m.picture) || (o.label().is_some() && o.label() == m.label()))
+            };
+            let mut home: Vec<usize> = (0..out.len()).filter(|i| out[*i].iter().any(same)).collect();
+            match home.first().copied() {
+                None => out.push(vec![m]),
+                Some(first) => {
+                    out[first].push(m);
+                    // This one is the link between groups that didn't know each other.
+                    while home.len() > 1 {
+                        let moved = out.remove(home.pop().unwrap_or(first));
+                        out[first].extend(moved);
+                    }
                 }
             }
-            Ok(out)
-        };
-        let (kills, deaths) = (place("by_me")?, place("on_me")?);
-        Ok(Some(Heat { map, cells, n: crate::maps::HEAT_N, kills, deaths }))
+        }
+        Ok(out)
+    }
+
+    /// Every key of the place `key` belongs to, itself first.
+    fn place_keys(&self, key: &str) -> Result<Vec<String>> {
+        let mut keys = vec![key.to_string()];
+        if let Some(p) = self.places()?.into_iter().find(|p| p.iter().any(|m| m.key == key)) {
+            keys.extend(p.into_iter().map(|m| m.key).filter(|k| k != key));
+        }
+        Ok(keys)
+    }
+
+    /// Give a place your own name or note. An empty text takes it away again.
+    pub fn describe_map(&self, key: &str, name: Option<&str>, note: Option<&str>) -> Result<()> {
+        let keys = self.place_keys(key)?;
+        for (column, text) in [("my_name", name), ("note", note)] {
+            let Some(text) = text else { continue };
+            for k in &keys {
+                self.db.execute(&format!("UPDATE maps SET {column} = NULL WHERE key = ?1"), [k])?;
+            }
+            self.db.execute(&format!("UPDATE maps SET {column} = NULLIF(?2, '') WHERE key = ?1"), params![key, text.trim()])?;
+        }
+        Ok(())
+    }
+
+    /// A name the app worked out by itself; one that is already there stays.
+    pub fn found_name(&self, key: &str, name: &str) -> Result<()> {
+        self.db.execute("UPDATE maps SET name = ?2 WHERE key = ?1 AND name IS NULL", params![key, name])?;
+        Ok(())
+    }
+
+    /// Where you drove or flew on one place, and where your kills and deaths were.
+    /// A kill or death is placed at your nearest position sample on that map
+    /// within 4 s of the kill-feed line.
+    /// With `before`, only from battles before that one.
+    pub fn heat(&self, key: &str, before: Option<i64>) -> Result<Option<Heat>> {
+        let keys = self.place_keys(key)?;
+        let Some(map) = self.maps_before(before)?.into_iter().find(|m| keys.contains(&m.key)) else { return Ok(None) };
+        let asked: Option<String> = self.db.query_row("SELECT frame FROM maps WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        let frame = asked.and_then(|f| serde_json::from_str::<MapFrame>(&f).ok()).unwrap_or_else(|| map.frame.clone());
+        let before = before.unwrap_or(i64::MAX);
+        let mut pts = vec![];
+        let (mut kills, mut deaths) = (vec![], vec![]);
+        for key in &keys {
+            let mut q = self.db.prepare("SELECT x, y FROM samples WHERE map = ?1 AND match_id < ?2 AND x IS NOT NULL AND y IS NOT NULL")?;
+            for p in q.query_map(params![key, before], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?)))? {
+                pts.push(p?);
+            }
+            let mut q = self.db.prepare(&format!(
+                "SELECT match_id, t, {MY_KILL} FROM events WHERE ({MY_KILL} OR {MY_DEATH})
+                   AND match_id < ?2 AND match_id IN (SELECT DISTINCT match_id FROM samples WHERE map = ?1)",
+            ))?;
+            let evs = q.query_map(params![key, before], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<(i64, f64, bool)>, _>>()?;
+            for (id, t, kill) in evs {
+                if let Some(p) = self.position(id, t, Some(key))? {
+                    if kill { kills.push(p) } else { deaths.push(p) }
+                }
+            }
+        }
+        let (best, worst) = (top_squares(&frame, &kills), top_squares(&frame, &deaths));
+        Ok(Some(Heat { map, cells: heat_cells(pts.into_iter()), n: crate::maps::HEAT_N, kills, deaths, best, worst }))
+    }
+
+    /// Where you were at second `t` of a battle, from the nearest sample within 4 s.
+    pub(crate) fn position(&self, id: i64, t: f64, map: Option<&str>) -> Result<Option<[f64; 2]>> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT x, y FROM samples WHERE match_id = ?1 AND (?2 IS NULL OR map = ?2) AND x IS NOT NULL AND y IS NOT NULL
+                   AND t > ?3 - 4 AND t < ?3 + 4 ORDER BY abs(t - ?3) LIMIT 1",
+            )?
+            .query_row(params![id, map, t], |r| Ok([r.get::<_, f64>(0)?, r.get::<_, f64>(1)?]))
+            .optional()?)
+    }
+
+    /// Mark a battle won or lost, or take the mark away.
+    pub fn set_result(&self, id: i64, result: Option<&str>) -> Result<()> {
+        self.db.execute("UPDATE matches SET result = ?2 WHERE id = ?1", params![id, result])?;
+        Ok(())
+    }
+
+    /// What `/mission.json` said last while the battle ran. Kept to find out whether
+    /// it can be trusted to tell a win; nothing reads it yet.
+    pub fn set_game_status(&self, id: i64, status: &str) -> Result<()> {
+        self.db.execute("UPDATE matches SET game_status = ?2 WHERE id = ?1", params![id, status])?;
+        Ok(())
     }
 
     pub fn add_event(&self, id: i64, t: f64, ev: &FeedEvent, raw: &str, by_me: bool, on_me: bool) -> Result<()> {
@@ -374,15 +585,42 @@ impl Recorder {
         Ok(())
     }
 
+    /// The saved frames of the maps one battle was on, by key.
+    pub fn match_maps(&self, id: i64) -> Result<HashMap<String, MapFrame>> {
+        let mut q = self.db.prepare("SELECT key, frame FROM maps WHERE key IN (SELECT DISTINCT map FROM samples WHERE match_id = ?1)")?;
+        let rows = q.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().filter_map(|(k, f)| Some((k, serde_json::from_str(&f).ok()?))).collect())
+    }
+
+    /// What to call the map of every key.
+    pub(crate) fn map_names(&self) -> Result<HashMap<String, String>> {
+        let mut out = HashMap::new();
+        for p in self.places()? {
+            let name = p.iter().find_map(|m| m.my_name.clone()).or_else(|| p.iter().find_map(|m| m.name.clone()));
+            let name = name.unwrap_or_else(|| format!("Map {}", p.iter().map(|m| m.number).min().unwrap_or(0)));
+            out.extend(p.into_iter().map(|m| (m.key, name.clone())));
+        }
+        Ok(out)
+    }
+
     pub fn matches(&self, limit: i64) -> Result<Vec<MatchRow>> {
-        let mut q = self.db.prepare(
+        self.match_rows(limit, None)
+    }
+
+    fn match_rows(&self, limit: i64, only: Option<i64>) -> Result<Vec<MatchRow>> {
+        let mut q = self.db.prepare(&format!(
             r#"SELECT m.id, m.started_at, m.ended_at, m.duration_s, m.army, m.tier_label,
                  COALESCE((SELECT group_concat(vehicle_name, ', ') FROM match_vehicles v WHERE v.match_id = m.id), ''),
-                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND e.by_me = 1 AND e.action IN ('destroyed','shot_down')),
-                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND e.on_me = 1 AND e.action IN ('destroyed','shot_down'))
-               FROM matches m ORDER BY m.id DESC LIMIT ?1"#,
-        )?;
-        let rows = q.query_map([limit], |r| {
+                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_KILL}),
+                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_DEATH}),
+                 m.result,
+                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND e.by_me = 1 AND e.action = 'achievement'),
+                 m.map
+               FROM matches m WHERE ?2 IS NULL OR m.id = ?2 ORDER BY m.id DESC LIMIT ?1"#,
+        ))?;
+        let names = self.map_names()?;
+        let rows = q.query_map(params![limit, only], |r| {
+            let map: Option<String> = r.get(11)?;
             Ok(MatchRow {
                 id: r.get(0)?,
                 started_at: r.get(1)?,
@@ -393,18 +631,22 @@ impl Recorder {
                 vehicles: r.get(6)?,
                 kills: r.get(7)?,
                 deaths: r.get(8)?,
+                result: r.get(9)?,
+                medals: r.get(10)?,
+                map_name: map.as_ref().and_then(|k| names.get(k).cloned()),
+                map,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn match_row(&self, id: i64) -> Result<Option<MatchRow>> {
-        Ok(self.matches(10_000)?.into_iter().find(|m| m.id == id))
+        Ok(self.match_rows(1, Some(id))?.pop())
     }
 
     pub fn samples(&self, id: i64) -> Result<Vec<Sample>> {
         let mut q = self.db.prepare(
-            "SELECT t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy FROM samples WHERE match_id = ?1 ORDER BY t",
+            "SELECT t, x, y, alt, tas, vy, ny, fuel, throttle, water, oil, energy, map FROM samples WHERE match_id = ?1 ORDER BY t",
         )?;
         let rows = q.query_map([id], |r| {
             Ok(Sample {
@@ -420,6 +662,7 @@ impl Recorder {
                 water: r.get(9)?,
                 oil: r.get(10)?,
                 energy: r.get(11)?,
+                map: r.get(12)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -452,62 +695,61 @@ impl Recorder {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let kills: i64 = self.db.query_row(
-            "SELECT count(*) FROM events WHERE by_me = 1 AND action IN ('destroyed','shot_down')",
+            &format!("SELECT count(*) FROM events WHERE {MY_KILL}"),
             [],
             |r| r.get(0),
         )?;
         let deaths: i64 = self.db.query_row(
-            "SELECT count(*) FROM events WHERE on_me = 1 AND action IN ('destroyed','shot_down')",
+            &format!("SELECT count(*) FROM events WHERE {MY_DEATH}"),
             [],
             |r| r.get(0),
         )?;
 
-        let mut q = self.db.prepare(
-            r#"WITH k AS (SELECT actor_vehicle v, count(*) n FROM events WHERE by_me = 1 AND action IN ('destroyed','shot_down') GROUP BY 1),
-                    d AS (SELECT target_vehicle v, count(*) n FROM events WHERE on_me = 1 AND action IN ('destroyed','shot_down') GROUP BY 1),
+        let mut q = self.db.prepare(&format!(
+            r#"WITH k AS (SELECT actor_vehicle v, count(*) n FROM events WHERE {MY_KILL} GROUP BY 1),
+                    d AS (SELECT CASE WHEN on_me = 1 THEN target_vehicle ELSE actor_vehicle END v, count(*) n FROM events WHERE {MY_DEATH} GROUP BY 1),
                     m AS (SELECT vehicle_name v, count(DISTINCT match_id) n FROM match_vehicles GROUP BY 1),
                     names AS (SELECT v FROM k UNION SELECT v FROM d UNION SELECT v FROM m)
                SELECT names.v, COALESCE(m.n, 0), COALESCE(k.n, 0), COALESCE(d.n, 0)
                FROM names LEFT JOIN k ON k.v = names.v LEFT JOIN d ON d.v = names.v LEFT JOIN m ON m.v = names.v
-               WHERE names.v IS NOT NULL
-               ORDER BY COALESCE(k.n, 0) DESC, COALESCE(m.n, 0) DESC"#,
-        )?;
-        let per_vehicle = q
-            .query_map([], |r| {
-                let kills: i64 = r.get(2)?;
-                let deaths: i64 = r.get(3)?;
-                Ok(VehicleStat {
-                    vehicle: r.get(0)?,
-                    matches: r.get(1)?,
-                    kills,
-                    deaths,
-                    kd: if deaths == 0 { kills as f64 } else { kills as f64 / deaths as f64 },
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+               WHERE names.v IS NOT NULL"#,
+        ))?;
+        let rows = q
+            .query_map([], |r| Ok(VehicleStat { vehicle: r.get(0)?, matches: r.get(1)?, kills: r.get(2)?, deaths: r.get(3)?, kd: 0.0 }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let per_vehicle = one_row_each(rows);
 
         let killers = |sql: &str| -> Result<Vec<Killer>> {
             let mut q = self.db.prepare(sql)?;
             let v = q
-                .query_map([], |r| Ok(Killer { name: r.get(0)?, count: r.get(1)?, vehicle: r.get(2)? }))?
-                .collect::<Result<_, _>>()?;
-            Ok(v)
+                .query_map([], |r| Ok(Killer { name: tidy(&r.get::<_, String>(0)?), count: r.get(1)?, vehicle: r.get(2)? }))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out: Vec<Killer> = Vec::new();
+            for k in v {
+                match out.iter_mut().find(|o| o.name == k.name) {
+                    Some(o) => o.count += k.count,
+                    None => out.push(k),
+                }
+            }
+            out.sort_by_key(|k| std::cmp::Reverse(k.count));
+            out.truncate(15);
+            Ok(out)
         };
         let top_killers = killers(
             r#"SELECT actor, count(*) c,
                  (SELECT e2.actor_vehicle FROM events e2 WHERE e2.actor = e.actor AND e2.on_me = 1 GROUP BY 1 ORDER BY count(*) DESC LIMIT 1)
                FROM events e WHERE on_me = 1 AND action IN ('destroyed','shot_down')
-               GROUP BY actor ORDER BY c DESC LIMIT 15"#,
+               GROUP BY actor ORDER BY c DESC"#,
         )?;
         let top_killer_vehicles = killers(
             r#"SELECT actor_vehicle, count(*) c, NULL FROM events
                WHERE on_me = 1 AND action IN ('destroyed','shot_down')
-               GROUP BY 1 ORDER BY c DESC LIMIT 15"#,
+               GROUP BY 1 ORDER BY c DESC"#,
         )?;
         let victims_vehicles = killers(
             r#"SELECT target_vehicle, count(*) c, NULL FROM events
                WHERE by_me = 1 AND action IN ('destroyed','shot_down') AND target_vehicle IS NOT NULL
-               GROUP BY 1 ORDER BY c DESC LIMIT 15"#,
+               GROUP BY 1 ORDER BY c DESC"#,
         )?;
 
         Ok(Stats {
@@ -576,6 +818,37 @@ fn top_from_label(label: &str, br: f64) -> Option<f64> {
     after("match top ")
 }
 
+/// One row per vehicle: the game writes some names with changing icons, and the feed
+/// may shorten them.
+fn one_row_each(rows: Vec<VehicleStat>) -> Vec<VehicleStat> {
+    fn add(to: &mut VehicleStat, v: &VehicleStat) {
+        to.matches += v.matches;
+        to.kills += v.kills;
+        to.deaths += v.deaths;
+    }
+    let mut out: Vec<VehicleStat> = Vec::new();
+    for v in rows {
+        let name = tidy(&v.vehicle);
+        match out.iter_mut().find(|o| o.vehicle == name) {
+            Some(o) => add(o, &v),
+            None => out.push(VehicleStat { vehicle: name, ..v }),
+        }
+    }
+    let (mut out, only_in_feed): (Vec<_>, Vec<_>) = out.into_iter().partition(|v| v.matches > 0);
+    for v in only_in_feed {
+        let mut full = out.iter_mut().filter(|o| short_for(&v.vehicle, &o.vehicle));
+        match (full.next(), full.next()) {
+            (Some(o), None) => add(o, &v),
+            _ => out.push(v),
+        }
+    }
+    for v in &mut out {
+        v.kd = v.kills as f64 / v.deaths.max(1) as f64;
+    }
+    out.sort_by_key(|v| std::cmp::Reverse((v.matches, v.kills)));
+    out
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
@@ -584,6 +857,23 @@ fn now() -> String {
 mod tests {
     use super::*;
     use crate::killfeed::parse;
+
+    #[test]
+    fn a_vehicle_with_two_spellings_is_one_row() {
+        let r = Recorder::in_memory().unwrap();
+        for name in ["F/A-18C", "\u{25c4}F/A-18C", "P-51D-20-NA", "M1128"] {
+            let m = r.start_match(Some("air"), "Carlos").unwrap();
+            r.add_vehicle(m, name, name, None).unwrap();
+            r.end_match(m, 60.0, None).unwrap();
+        }
+        for (t, line) in ["Carlos (P-51D) shot down Hans (Yak-3)", "Carlos (\u{25c4}F/A-18C) shot down Hans (Yak-3)", "Carlos (M1) destroyed Hans (\u{25c4}Yak-3)"].iter().enumerate() {
+            r.add_event(1, t as f64, &parse(line).unwrap(), line, true, false).unwrap();
+        }
+        let s = r.stats().unwrap();
+        let rows: Vec<_> = s.per_vehicle.iter().map(|v| (v.vehicle.as_str(), v.matches, v.kills)).collect();
+        assert_eq!(rows, [("F/A-18C", 2, 1), ("P-51D-20-NA", 1, 1), ("M1128", 1, 0), ("M1", 0, 1)]);
+        assert_eq!((s.victims_vehicles[0].name.as_str(), s.victims_vehicles[0].count), ("Yak-3", 3));
+    }
 
     #[test]
     fn stats_roundtrip() {
@@ -669,11 +959,11 @@ mod tests {
         r.save_map("00000000000000aa", &frame, Some("Hollow Ford")).unwrap();
         r.save_map("00000000000000aa", &frame, None).unwrap(); // keeps the name
         let m = r.start_match(Some("tank"), "Carlos").unwrap();
-        let at = |t: f64, x: f64, y: f64| Sample { t, x: Some(x), y: Some(y), alt: None, tas: None, vy: None, ny: None, fuel: None, throttle: None, water: None, oil: None, energy: None };
-        r.add_sample(m, &at(9.5, 0.25, 0.75), Some("00000000000000aa")).unwrap();
-        r.add_sample(m, &at(19.0, 0.5, 0.5), Some("00000000000000aa")).unwrap();
+        let at = |t: f64, x: f64, y: f64, map: &str| Sample { t, x: Some(x), y: Some(y), map: Some(map.into()), ..Default::default() };
+        r.add_sample(m, &at(9.5, 0.25, 0.75, "00000000000000aa")).unwrap();
+        r.add_sample(m, &at(19.0, 0.5, 0.5, "00000000000000aa")).unwrap();
         // Later in a plane, on the air map: not part of this map's heat.
-        r.add_sample(m, &at(60.0, 0.9, 0.1), Some("00000000000000bb")).unwrap();
+        r.add_sample(m, &at(60.0, 0.9, 0.1, "00000000000000bb")).unwrap();
         r.add_event(m, 10.0, &parse("Carlos (Pz.IV H) destroyed Hans (M4A1)").unwrap(), "k", true, false).unwrap();
         r.add_event(m, 20.0, &parse("Ivan (T-34) destroyed Carlos (Pz.IV H)").unwrap(), "d", false, true).unwrap();
         r.add_event(m, 61.0, &parse("Carlos (P-51D-5) shot down Ivan (Yak-3)").unwrap(), "k2", true, false).unwrap();
@@ -681,10 +971,85 @@ mod tests {
         assert_eq!(maps.len(), 1, "the air map has no saved frame, so it is not listed");
         assert_eq!(maps[0].name.as_deref(), Some("Hollow Ford"));
         assert_eq!(maps[0].battles, 1);
-        let h = r.heat("00000000000000aa").unwrap().unwrap();
+        let h = r.heat("00000000000000aa", None).unwrap().unwrap();
         assert_eq!(h.cells.iter().sum::<u32>(), 2);
         assert_eq!(h.kills, vec![[0.25, 0.75]]);
         assert_eq!(h.deaths, vec![[0.5, 0.5]]);
-        assert!(r.heat("00000000000000cc").unwrap().is_none());
+        assert!(r.heat("00000000000000cc", None).unwrap().is_none());
+        // While this battle runs, it is not yet part of the past.
+        assert!(r.heat("00000000000000aa", Some(m)).unwrap().is_none());
+    }
+
+    #[test]
+    fn counts_players_only_and_crashes_as_deaths() {
+        let r = Recorder::in_memory().unwrap();
+        let m = r.start_match(Some("tank"), "Carlos").unwrap();
+        for (i, (l, by_me, on_me)) in [
+            ("Carlos (P-47D) destroyed Ivan (T-34)", true, false),
+            ("Carlos (P-47D) destroyed [ai] Recon Micro", true, false),
+            ("Carlos (P-47D) has crashed.", true, false),
+            ("Ivan (T-34) destroyed Carlos (Pz.IV H)", false, true),
+        ].into_iter().enumerate() {
+            r.add_event(m, i as f64, &parse(l).unwrap(), l, by_me, on_me).unwrap();
+        }
+        r.end_match(m, 60.0, None).unwrap();
+        let row = r.match_row(m).unwrap().unwrap();
+        assert_eq!((row.kills, row.deaths), (1, 2));
+        let s = r.stats().unwrap();
+        assert_eq!((s.kills, s.deaths), (1, 2));
+        let of = |v: &str| s.per_vehicle.iter().find(|x| x.vehicle == v).map(|x| (x.kills, x.deaths));
+        assert_eq!((of("P-47D"), of("Pz.IV H")), (Some((1, 1)), Some((0, 1))));
+    }
+
+    #[test]
+    fn a_map_in_two_modes_is_one_place() {
+        let r = Recorder::in_memory().unwrap();
+        let frame = |grid: f64| MapFrame { map_min: [0.0; 2], map_max: [4096.0; 2], grid_zero: Some([0.0, 4096.0]), grid_steps: Some([grid / 8.0; 2]), grid_size: Some([grid; 2]) };
+        let battle = |key: &str, result: Option<&str>| {
+            let m = r.start_match(Some("tank"), "Carlos").unwrap();
+            r.add_sample(m, &Sample { t: 1.0, x: Some(0.1), y: Some(0.1), map: Some(key.into()), ..Default::default() }).unwrap();
+            r.end_match(m, 60.0, None).unwrap();
+            r.set_result(m, result).unwrap();
+            m
+        };
+        let (dom, conquest, other) = ("00000000000000a1", "00000000000000a2", "00000000000000b1");
+        r.save_map(dom, &frame(1400.0), Some("Mozdok")).unwrap();
+        r.save_map(conquest, &frame(2300.0), None).unwrap();
+        r.save_map(other, &frame(1400.0), None).unwrap();
+        for (k, pic) in [(dom, "p1"), (conquest, "p1"), (other, "p2")] {
+            r.set_picture(k, Some(pic)).unwrap();
+        }
+        battle(dom, Some("won"));
+        let second = battle(conquest, Some("lost"));
+        battle(other, None);
+        let maps = r.maps().unwrap();
+        assert_eq!(maps.iter().map(|m| (m.name.as_deref(), m.battles, m.won, m.lost)).collect::<Vec<_>>(), [(None, 1, 0, 0), (Some("Mozdok"), 2, 1, 1)]);
+        assert_eq!(r.heat(conquest, None).unwrap().unwrap().cells.iter().sum::<u32>(), 2);
+        assert_eq!(r.match_row(second).unwrap().unwrap().map_name.as_deref(), Some("Mozdok"));
+        // Your own name and note belong to the place, and your name wins.
+        r.describe_map(conquest, Some(" My town "), Some("hold the hill")).unwrap();
+        let m = r.maps().unwrap().into_iter().find(|m| m.battles == 2).unwrap();
+        assert_eq!((m.name.as_deref(), m.named_by_you, m.note.as_str()), (Some("My town"), true, "hold the hill"));
+        r.describe_map(dom, Some(""), None).unwrap();
+        let m = r.maps().unwrap().into_iter().find(|m| m.battles == 2).unwrap();
+        assert_eq!((m.name.as_deref(), m.named_by_you, m.note.as_str()), (Some("Mozdok"), false, "hold the hill"));
+        // A plane's air map doesn't become the battle's map.
+        let m = r.start_match(Some("tank"), "Carlos").unwrap();
+        for (t, key, alt) in [(1.0, dom, None), (2.0, "00000000000000d1", Some(900.0)), (3.0, "00000000000000d1", Some(950.0))] {
+            r.add_sample(m, &Sample { t, x: Some(0.1), y: Some(0.1), alt, map: Some(key.into()), ..Default::default() }).unwrap();
+        }
+        r.end_match(m, 60.0, None).unwrap();
+        assert_eq!(r.match_row(m).unwrap().unwrap().map.as_deref(), Some(dom));
+        r.delete_match(m).unwrap();
+        // Giving an unnamed map a known name joins the two.
+        r.found_name(dom, "Something else").unwrap();
+        r.found_name(other, "Mozdok").unwrap();
+        assert_eq!(r.maps().unwrap().iter().map(|m| m.battles).collect::<Vec<_>>(), [3]);
+        // The same picture on a map of another size is a mistake, not a place.
+        let air = MapFrame { map_max: [65536.0; 2], ..frame(65536.0) };
+        r.save_map("00000000000000c1", &air, None).unwrap();
+        r.set_picture("00000000000000c1", Some("p1")).unwrap();
+        assert!(r.picture_is_doubtful(dom).unwrap() && r.picture_is_doubtful("00000000000000c1").unwrap());
+        assert!(!r.picture_is_doubtful(other).unwrap());
     }
 }

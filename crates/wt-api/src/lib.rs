@@ -60,6 +60,9 @@ impl State {
     /// The hottest engine's coolant; jets report none.
     pub fn water_temp_c(&self) -> Option<f64> { self.0.per_engine_max("water temp", "C") }
     /// The hottest engine's oil.
+    /// A piston engine: only those have magnetos. Jets and helicopters report an oil
+    /// temperature too, but it has no limit there.
+    pub fn piston(&self) -> bool { self.0.num("magneto 1").is_some() }
     pub fn oil_temp_c(&self) -> Option<f64> { self.0.per_engine_max("oil temp", "C") }
     /// The most closed radiator ("radiator 1, %", one per engine); jets have none.
     pub fn radiator_pct(&self) -> Option<f64> { self.0.per_engine_min("radiator", "%") }

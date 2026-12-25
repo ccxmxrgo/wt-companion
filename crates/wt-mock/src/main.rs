@@ -130,6 +130,7 @@ async fn state(State(a): State<Arc<App>>) -> Json<Value> {
                 "RPM 1": 3000,
                 "manifold pressure 1, atm": if wep { 2.0 } else { 1.7 },
                 "water temp 1, C": water.round(),
+                "magneto 1": 3,
                 "oil temp 1, C": (60.0 + t * 0.25).min(88.0).round(),
                 "pitch 1, deg": 33,
                 "thrust 1, kgs": 900,

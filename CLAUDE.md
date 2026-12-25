@@ -9,7 +9,8 @@ working on it.
 A Windows app that reads ONLY War Thunder's local telemetry API
 (`http://127.0.0.1:8111`, the same JSON the game's browser map uses) and turns it into:
 up/downtier detector, lineup tracker (team inference from the kill feed), engine/WEP/fuel
-alerts, energy + turn helper, transparent click-through overlay, phone tactical map,
+alerts, energy + turn helper, tank condition, enemy air list, players met before, voice callouts,
+debrief, medals, records, battle replay, transparent click-through overlay, phone tactical map,
 second-screen gauges, SQLite flight recorder + stats, test-flight analyzer, Discord
 match summaries (webhook), Wooting RGB + smart-light webhook, chat translator
 (LibreTranslate/DeepL).
@@ -26,7 +27,8 @@ Don't add features that cross that line.
   - `crates/wt-core` — all feature logic. `engine.rs` is the 200 ms poll loop that builds
     one JSON `Snapshot` per tick and broadcasts it. Other modules: `killfeed` (parser,
     handles nested parens), `teams` (parity union-find), `tier`, `flight`, `recorder`
-    (rusqlite), `testflight`, `integrations` (Discord, lights, translator), `brdb`
+    (rusqlite), `history` (debrief, medals, records, time of day), `met` (players met before),
+    `threats` (enemy air and anti-air), `tank` (condition), `testflight`, `integrations` (Discord, lights, translator), `brdb`
     (vehicle → BR), `config`. `src/bin/wt-brgen.rs` regenerates `data/vehicles.json`.
   - `crates/wt-server` — axum: JSON API + SSE `/api/stream` + embedded UI (rust-embed of
     `ui/dist`). Settings endpoints are loopback-only; read-only endpoints are LAN-open.
@@ -38,7 +40,7 @@ Don't add features that cross that line.
     always-on-top click-through overlay window (`/overlay`). Windows load the local
     server's URLs (`WebviewUrl::External`), no Tauri IPC is used.
 - `ui/` — Vite + plain TypeScript, no framework. Pages: `index.html` (dashboard:
-  Live / Stats / Matches / Test flights / Settings), `overlay.html`, `map.html`,
+  Live / Matches / Stats / Progress / Test flights / Settings), `overlay.html`, `map.html`,
   `gauges.html`. Shared types in `ui/src/common.ts` mirror the Rust `Snapshot`.
 - `.github/workflows/build.yml` — tests on Ubuntu, then builds the NSIS/MSI installer
   and headless exe on windows-latest; attaches them to releases on `v*` tags.
@@ -207,8 +209,30 @@ Done on Windows since then (2026-12-11):
   slower and faster speeds were both flown, and a faster/slower/hold hint while climbing.
   No datamine: it only knows speeds you have flown.
 
+- The ten functions of 0.3.0 (2026-12-25), all from what the API already gave:
+  - Your kills and deaths are counted in one way everywhere: `recorder::MY_KILL` leaves out AI targets,
+    `MY_DEATH` includes crashes. Before that, Stats and Matches counted AI kills and missed crashes.
+  - `tank.rs`: `/indicators` of a tank has crew, `first_stage_ammo`, fire, repair and broken parts. Alerts `fire` and
+    `rounds`.
+  - `threats.rs`: classes come from the BR database. Alerts `enemy_plane` / `enemy_heli` only while you're in a tank, once per
+    sortie. Nothing about where they are.
+  - `met.rs`: two recordings that share 8 or more players are the same battle (the app was restarted in it).
+  - `history.rs`: `debrief` says at most 5 things, each against your own earlier battles and only with enough of them.
+    Kills are credited to the vehicle that made them; the feed may shorten its name (`killfeed::short_for`).
+  - Won or lost is a click (`matches.result`). `/mission.json` is undocumented and says "fail" in the hangar, so it's only
+    stored (`matches.game_status`) to look at later, never shown.
+  - `matches.map` is the map you drove on, not the air map a plane switches to. Places are keys grouped by picture
+    (`maps.picture`, a hash) or by name.
+  - Map names: ThunderSpots, then `recognise` in `ui/src/prints.ts` on the saved picture (`nameMaps` in the dashboard, once per
+    map, never in a battle), then what the user types. 11 of 76 maps got a name this way, none of them wrong against the
+    names ThunderSpots gives.
+  - `ui/src/voice.ts` speaks in the overlay window with the voices Windows has.
+- Temperature and WEP limits are for piston engines only (`State::piston`, "magneto 1" in `/state`). In real battles jets and
+  helicopters cruise with oil at 90–128 °C, and "Oil overheated" came at anything from 65 to 109 °C, always together with
+  "Engine overheated": it means the engine was hit. Learned limits more than 15 °C under the default are ignored for the same reason.
+
 Still unverified against the real game:
-- Jets and multi-engine aircraft in battle; the fuel RTB alert firing for real.
+- The fuel RTB alert firing for real; voice callouts heard in a battle.
 - Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
 - Wooting SDK on a real keyboard (names and signatures match the SDK header).
 

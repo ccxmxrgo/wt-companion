@@ -219,6 +219,22 @@
       "description": "Inverted, bottom right.",
       "html": "<div class=\"ds-toast\">Settings saved</div>",
       "css": ".ds-toast { display: inline-block; padding: 12px 16px; background: #f5f5f5; color: #0a0a0a; font: 400 13px/20px 'Cascadia Mono', monospace; }"
+    },
+    {
+      "name": "Notes",
+      "kind": "custom",
+      "refersTo": "notes",
+      "description": "The debrief: one short sentence per line, a small square for better, worse or neither.",
+      "html": "<ul class=\"ds-notes\"><li data-tone=\"good\">3 kills in the Puma: your best battle with it. It was 1.</li><li data-tone=\"bad\">Your first life lasted 0:21. It usually lasts 1:58.</li></ul>",
+      "css": ".ds-notes { list-style: none; margin: 0; padding: 0; font: 400 13px/20px 'Cascadia Mono', monospace; color: #f5f5f5; } .ds-notes li { position: relative; padding: 5px 0 5px 20px; } .ds-notes li::before { content: ''; position: absolute; left: 0; top: 11px; width: 8px; height: 8px; background: #10b981; } .ds-notes li[data-tone=bad]::before { background: #ff5c5c; }"
+    },
+    {
+      "name": "Replay Player",
+      "kind": "custom",
+      "refersTo": "player",
+      "description": "Play, a square knob on a hairline, the battle time.",
+      "html": "<div class=\"ds-player\"><button>Play</button><input type=\"range\" value=\"40\"><b>4:20 / 10:49</b></div>",
+      "css": ".ds-player { display: flex; align-items: center; gap: 14px; color: #f5f5f5; font: 700 14px/20px 'Space Grotesk', sans-serif; } .ds-player button { height: 34px; padding: 0 14px; border: 1px solid #3a3a3a; background: #0a0a0a; color: #f5f5f5; font: 700 12px/18px 'Cascadia Mono', monospace; text-transform: uppercase; } .ds-player input { flex: 1; appearance: none; height: 2px; background: #3a3a3a; } .ds-player input::-webkit-slider-thumb { appearance: none; width: 12px; height: 20px; background: #f5f5f5; }"
     }
   ],
   "narrative": {

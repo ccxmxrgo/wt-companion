@@ -101,6 +101,10 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/brdb/refresh", post(refresh_brdb))
         .route("/api/discord/test", post(discord_test))
         .route("/api/matches/:id/delete", post(delete_match))
+        .route("/api/matches/:id/result", post(set_result))
+        .route("/api/maps/:key/describe", post(describe_map))
+        .route("/api/captures", get(captures))
+        .route("/api/captures/delete", post(delete_captures))
         .route_layer(middleware::from_fn(local_only));
 
     Router::new()
@@ -110,6 +114,8 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/stats", get(stats))
         .route("/api/matches", get(matches))
         .route("/api/matches/:id", get(match_detail))
+        .route("/api/matches/:id/notes", get(match_notes))
+        .route("/api/progress", get(progress))
         .route("/api/perf", get(perf))
         .route("/api/maps", get(maps))
         .route("/api/maps/:key", get(map_heat))
@@ -286,7 +292,47 @@ async fn match_detail(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult
     let m = r.match_row(id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "no such match".into()))?;
     let samples = r.samples(id).map_err(err)?;
     let events = r.events(id).map_err(err)?;
-    Ok(Json(json!({"match": m, "samples": samples, "events": events})).into_response())
+    let maps = r.match_maps(id).map_err(err)?;
+    Ok(Json(json!({"match": m, "samples": samples, "events": events, "maps": maps})).into_response())
+}
+
+/// What stands out in one battle, its medals and how it ended.
+async fn match_notes(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult {
+    let r = e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+    let m = r.match_row(id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "no such match".into()))?;
+    let (notes, medals) = (r.debrief(id).map_err(err)?, r.match_medals(id).map_err(err)?);
+    Ok(Json(json!({"result": m.result, "map_name": m.map_name, "notes": notes, "medals": medals})).into_response())
+}
+
+#[derive(Deserialize)]
+struct Outcome {
+    result: Option<String>,
+}
+
+/// Mark a battle won or lost; `null` takes the mark away.
+async fn set_result(State(e): State<Engine>, Path(id): Path<i64>, Json(b): Json<Outcome>) -> ApiResult {
+    let result = b.result.as_deref();
+    if result.is_some_and(|r| r != "won" && r != "lost") {
+        return Err((StatusCode::BAD_REQUEST, "won, lost or null".into()));
+    }
+    e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_result(id, result).map_err(err)?;
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
+async fn progress(State(e): State<Engine>) -> ApiResult {
+    let p = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).progress().map_err(err)?;
+    Ok(Json(p).into_response())
+}
+
+/// The raw captures kept for bug reports, which add up to gigabytes.
+async fn captures(State(e): State<Engine>) -> Json<Value> {
+    let (count, bytes) = wt_core::capture::usage(&wt_core::capture::captures_dir(), e.capture_dir().as_deref());
+    Json(json!({ "count": count, "bytes": bytes }))
+}
+
+async fn delete_captures(State(e): State<Engine>) -> ApiResult {
+    let n = wt_core::capture::clear(&wt_core::capture::captures_dir(), e.capture_dir().as_deref()).map_err(err)?;
+    Ok(Json(json!({ "deleted": n })).into_response())
 }
 
 async fn maps(State(e): State<Engine>) -> ApiResult {
@@ -294,11 +340,40 @@ async fn maps(State(e): State<Engine>) -> ApiResult {
     Ok(Json(m).into_response())
 }
 
-async fn map_heat(State(e): State<Engine>, Path(key): Path<String>) -> ApiResult {
+#[derive(Deserialize)]
+struct Before {
+    before: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Description {
+    name: Option<String>,
+    /// A name the dashboard recognised by the map's picture.
+    found: Option<String>,
+    note: Option<String>,
+}
+
+/// Your own name or note for a map.
+async fn describe_map(State(e): State<Engine>, Path(key): Path<String>, Json(d): Json<Description>) -> ApiResult {
     if !wt_core::maps::valid_key(&key) {
         return Err((StatusCode::BAD_REQUEST, "bad map key".into()));
     }
-    let h = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).heat(&key).map_err(err)?;
+    let cut = |s: &String, n: usize| s.chars().take(n).collect::<String>();
+    let (name, note) = (d.name.as_ref().map(|s| cut(s, 60)), d.note.as_ref().map(|s| cut(s, 2000)));
+    let r = e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = d.found.as_ref().map(|s| cut(s, 60)).filter(|s| !s.is_empty()) {
+        r.found_name(&key, &found).map_err(err)?;
+    }
+    r.describe_map(&key, name.as_deref(), note.as_deref()).map_err(err)?;
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
+/// Your past on one map; `before` leaves out the battle on screen and later ones.
+async fn map_heat(State(e): State<Engine>, Path(key): Path<String>, Query(q): Query<Before>) -> ApiResult {
+    if !wt_core::maps::valid_key(&key) {
+        return Err((StatusCode::BAD_REQUEST, "bad map key".into()));
+    }
+    let h = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).heat(&key, q.before).map_err(err)?;
     let h = h.ok_or((StatusCode::NOT_FOUND, "no such map".into()))?;
     Ok(Json(h).into_response())
 }

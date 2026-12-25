@@ -31,25 +31,28 @@ const root = document.getElementById("g")!;
  *  count: shown as "4 / 4" instead of a dial. */
 interface G {
   key: string; title: string; min: number; max: number; unit: string;
+  /** Longer scales for faster aircraft: the first one that fits the most seen. */
+  steps?: number[];
   warn?: number; crit?: number; digits?: number; low?: { warn: number; crit: number }; count?: boolean;
 }
 
 const AIR: G[] = [
-  { key: "tas", title: "True airspeed", min: 0, max: 900, unit: "km/h" },
-  { key: "alt", title: "Altitude", min: 0, max: 10000, unit: "m" },
-  { key: "vy", title: "Climb", min: -30, max: 30, unit: "m/s", digits: 1 },
+  { key: "tas", title: "True airspeed", min: 0, max: 900, steps: [900, 1600, 2600], unit: "km/h" },
+  { key: "alt", title: "Altitude", min: 0, max: 10000, steps: [10000, 20000], unit: "m" },
+  { key: "vy", title: "Climb", min: -30, max: 30, steps: [30, 100, 300], unit: "m/s", digits: 1 },
   { key: "ny", title: "G load", min: -3, max: 10, unit: "G", warn: 6, crit: 8, digits: 1 },
   { key: "thr", title: "Throttle", min: 0, max: 110, unit: "%", warn: 100.5 },
   { key: "water", title: "Water temp", min: 40, max: 140, unit: "°C" },
   { key: "oil", title: "Oil temp", min: 30, max: 130, unit: "°C" },
   { key: "fuel", title: "Fuel time", min: 0, max: 30, unit: "min", digits: 1, low: { warn: 5, crit: 2 } },
-  { key: "energy", title: "Energy height", min: 0, max: 12000, unit: "m" },
+  { key: "energy", title: "Energy height", min: 0, max: 12000, steps: [12000, 40000], unit: "m" },
   { key: "turn", title: "Turn rate", min: 0, max: 30, unit: "°/s", digits: 1 },
 ];
 const TANK: G[] = [
   { key: "speed", title: "Speed", min: -20, max: 80, unit: "km/h" },
   { key: "rpm", title: "Engine", min: 0, max: 4000, unit: "rpm" },
   { key: "crew", title: "Crew", min: 0, max: 6, unit: "alive", count: true },
+  { key: "ready", title: "First stage", min: 0, max: 0, unit: "rounds", count: true },
 ];
 
 let layout = "";
@@ -132,6 +135,10 @@ function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, cr
 
 const mark = (cv: HTMLCanvasElement, lv: string) => cv.parentElement!.classList.toggle("hot", lv === "crit");
 
+/** The most each growing dial has shown in the aircraft you're in. */
+let flown: string | undefined;
+let most: Record<string, number> = {};
+
 function render(s: Snapshot) {
   const lb = s.last_battle;
   const head = s.in_battle
@@ -141,23 +148,32 @@ function render(s: Snapshot) {
       : `<span class="idle">${s.connected ? "In hangar · waiting for a battle" : "Game not running"}</span>`;
   if (s.tank) {
     build(TANK, head);
-    const vals: Record<string, number | null> = { speed: s.tank.speed_kmh, rpm: s.tank.rpm, crew: s.tank.crew_current };
+    const vals: Record<string, number | null> = { speed: s.tank.speed_kmh, rpm: s.tank.rpm, crew: s.tank.crew_current, ready: s.tank.ready };
     root.querySelectorAll<HTMLCanvasElement>("canvas").forEach((cv) => {
       const g = TANK.find((x) => x.key === cv.dataset.k)!;
-      const max = g.key === "crew" ? { ...g, max: s.tank?.crew_total ?? g.max, low: s.tank?.crew_total ? { warn: s.tank.crew_total - 1, crit: 1 } : undefined } : g;
+      const total = s.tank?.ready_max;
+      const max = g.key === "ready" && total ? { ...g, max: total, low: total >= 5 ? { warn: Math.max(1, Math.floor(total / 5)), crit: -1 } : undefined } : g.key === "crew" ? { ...g, max: s.tank?.crew_total ?? g.max, low: s.tank?.crew_total ? { warn: s.tank.crew_total - 1, crit: 1 } : undefined } : g;
       mark(cv, dial(cv, max, vals[g.key]));
     });
     return;
   }
-  build(AIR, head);
   const f = s.flight;
+  // Jets, helicopters and air-cooled engines have no water.
+  build(f && f.water_c == null ? AIR.filter((g) => g.key !== "water") : AIR, head);
+  if (s.vehicle?.id !== flown) { flown = s.vehicle?.id; most = {}; }
   const vals: Record<string, number | null> = f
     ? { tas: f.tas_kmh, alt: f.alt_m, vy: f.vy_ms, ny: f.ny, thr: f.throttle_pct, water: f.water_c, oil: f.oil_c, fuel: f.fuel_minutes, energy: f.energy_height_m, turn: f.turn_rate_dps }
     : {};
   root.querySelectorAll<HTMLCanvasElement>("canvas").forEach((cv) => {
     const g = AIR.find((x) => x.key === cv.dataset.k)!;
-    const warn = f && g.key === "water" ? f.water_warn_c - 5 : f && g.key === "oil" ? f.oil_warn_c - 5 : undefined;
-    const crit = f && g.key === "water" ? f.water_warn_c : f && g.key === "oil" ? f.oil_warn_c : undefined;
+    if (g.steps) {
+      const v = most[g.key] = Math.max(most[g.key] ?? 0, Math.abs(vals[g.key] ?? 0));
+      const max = g.steps.find((x) => x >= v) ?? g.steps[g.steps.length - 1];
+      mark(cv, dial(cv, { ...g, max, min: g.min < 0 ? -max : g.min }, vals[g.key] ?? null));
+      return;
+    }
+    const crit = (g.key === "water" ? f?.water_warn_c : g.key === "oil" ? f?.oil_warn_c : null) ?? undefined;
+    const warn = crit && crit - 5;
     mark(cv, dial(cv, g, vals[g.key] ?? null, warn, crit));
   });
 }

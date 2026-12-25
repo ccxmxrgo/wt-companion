@@ -12,12 +12,20 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 |---|---|---|
 | 🎯 | **Up/downtier detector**: works out the match's BR range from the kill feed | overlay · dashboard · Discord |
 | 👥 | **Lineup tracker**: every player and vehicle seen, with BR, split into your team and the enemy team | dashboard · overlay |
-| 🌡️ | **Engine alerts**: water and oil overheating, WEP past its limit (with beep) | overlay · dashboard |
+| ✈️ | **Enemy air and anti-air**: planes, helicopters and anti-air the kill feed has named, with BR and kills, and an alert when a new plane or helicopter shows up while you're in a tank | overlay · Live tab |
+| 🤝 | **Met before**: players from your earlier battles, who killed whom and in what | Live tab |
+| 🛠️ | **Tank condition**: fire, crew, broken parts, repair time and first-stage ammo, with alerts for a fire and a first stage running low | overlay · Live tab · gauges |
+| 🔊 | **Voice callouts**: a Windows voice says the verdict and the alerts, so your eyes stay on the sight (off until you turn it on) | overlay |
+| 🌡️ | **Engine alerts**: water and oil overheating in piston engines, WEP past its limit (with beep) | overlay · dashboard |
 | ⚡ | **Energy and turn helper**: energy height, energy gain/loss rate, climb, turn rate and turn time, G | overlay · gauges |
 | ⛽ | **Fuel vs. time-to-base**: minutes of fuel left against the time to the nearest friendly airfield, with an RTB warning | overlay |
 | 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid, zoom and tap-to-measure range | `/map` |
 | 🎛️ | **Second-screen gauges**: big dials for speed, altitude, climb, G, throttle, temps, fuel and energy (tanks: speed, rpm, crew) | `/gauges` |
-| 📼 | **Flight recorder**: every battle saved to SQLite, with altitude/speed/energy charts, kill/death markers and a ground track | Matches tab |
+| 📼 | **Battle replay**: every battle is saved with its kill feed and played back on the map, at 10 to 60 times the speed, next to altitude/speed/energy charts | Matches tab |
+| 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
+| 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
+| 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
+| 🏁 | **Won or lost**: mark how a battle ended with one click and get your win rate per vehicle, map and time of day (the game's API doesn't say who won) | Live tab · Matches tab |
 | 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
@@ -80,9 +88,11 @@ whether you have the latest. **Settings → App → Update by itself** turns the
 off. Updates are signed, and the app refuses one whose signature doesn't match.
 
 Your maps (Stats tab): every battle you play is placed on its map, so you can see where
-you drive or fly most, where your kills were and where you died. Maps ThunderSpots knows
-carry their name; the map picture is saved in your first battle on each map, so the
-heatmap works with the game closed.
+you drive or fly most, where your kills were and where you died. The game never says a
+map's name, so the app takes it from ThunderSpots or recognises the map by its picture;
+the others are numbered until you name them. You can also leave yourself a note on each map
+and it shows up in your next battle there. The map picture is saved in your first battle on
+each map, so the heatmap and the replays work with the game closed.
 
 Closing the dashboard only hides it; the app keeps running in the tray. Windows reopen
 where you left them, also on a second monitor. Starting the app again while it runs just

@@ -28,6 +28,7 @@ pub struct Config {
     pub lights: LightsConfig,
     pub translator: TranslatorConfig,
     pub overlay: OverlayConfig,
+    pub voice: VoiceConfig,
     /// Save every raw 8111 response during battles to `captures/` (for debugging
     /// and for building test fixtures; replay with `wt-mock --replay`).
     pub raw_capture: bool,
@@ -58,6 +59,7 @@ impl Default for Config {
             lights: LightsConfig::default(),
             translator: TranslatorConfig::default(),
             overlay: OverlayConfig::default(),
+            voice: VoiceConfig::default(),
             raw_capture: false,
             open_dashboard_on_start: true,
             start_with_windows: false,
@@ -80,6 +82,10 @@ pub struct AlertConfig {
     /// Warn when remaining fuel time < time to base × this factor.
     pub fuel_margin: f64,
     pub sound: bool,
+    /// Your tank is on fire, or its first stage runs low.
+    pub tank: bool,
+    /// An enemy plane or helicopter shows up in the kill feed while you are in a tank.
+    pub enemy_air: bool,
 }
 
 impl Default for AlertConfig {
@@ -91,7 +97,26 @@ impl Default for AlertConfig {
             per_vehicle: HashMap::new(),
             fuel_margin: 1.5,
             sound: true,
+            tank: true,
+            enemy_air: true,
         }
+    }
+}
+
+/// The overlay says the verdict and the alerts out loud.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    pub enabled: bool,
+    /// 0 to 1.
+    pub volume: f64,
+    pub verdict: bool,
+    pub alerts: bool,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self { enabled: false, volume: 0.8, verdict: true, alerts: true }
     }
 }
 

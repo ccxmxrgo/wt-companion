@@ -198,10 +198,17 @@ Square, always. State marks are 7 or 8px squares, filled for a fact and hollow f
 - **Notice:** a white 1px border.
 - **Toast:** inverted, bottom right.
 - **Empty state:** a short white sentence that names the state, then a muted one on what fills it.
+- **Notes:** the debrief, one short sentence per line with a small square: green for better than usual, red for worse, hollow for neither. Five at most.
+- **Battle page:** a page of its own with All battles, Older and Newer on top. Figures and notes, then the replay with the kill feed beside it, then the chart. The three share one clock: a line in the feed or a point in the chart moves the replay.
+- **Replay:** the map with your track, play, a square knob on a hairline, the time, and lowercase words for the map and the speed. It opens at the end, with the whole battle on the map.
+- **Form:** one column per battle, kills up in yellow and deaths down in red, newest on the right. A click opens the battle.
+- **Records:** a list in columns with a hairline under each: label, vehicle, day, and the figure on the right. Each one opens its battle.
+- **Long tables** show the first rows and a Show all button with the count.
+- **On a phone** the battle list keeps time, vehicles, kills and deaths, and the verdict as its square.
 - **Settings:** rows with a hairline between: name and hint on the left, control on the right. Optional extras and troubleshooting fold away with a reason. Errors show in red under their field.
 
 ### Map and best squares
-The picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, plain white until your side is known. The top three per side get a dashed outline and a small square tab. On Live the name of the map is above the picture and the list of squares below it, then WarDevOps' in-game pictures of positions, then a button to the map's guide on their site. The pictures are shown whole and in their own colours, two or more in a row, each captioned with its number (P1), square and tank type; the same number sits on the map as a small black tab with a light edge, inverted while you point at the picture. A click enlarges it.
+The picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, plain white until your side is known. The top three per side get a dashed outline and a small square tab. On Live the name of the map is above the picture and the list of squares below it, then WarDevOps' in-game pictures of positions, then your own past on the map: small yellow squares where you scored and red crosses where you died, dimmed under everything live, with a button to hide them; then a button to the map's guide on their site. The pictures are shown whole and in their own colours, two or more in a row, each captioned with its number (P1), square and tank type; the same number sits on the map as a small black tab with a light edge, inverted while you point at the picture. A click enlarges it.
 
 ### Overlay
 A click-through window over the game with the same tokens: square black plates with a thin edge, stacked on the left (or right) from 50% of the screen height in tanks and ships and from 60% while flying. The first clears the chat, the second the flight instruments. A dragged widget leaves the column.
@@ -214,7 +221,7 @@ A click-through window over the game with the same tokens: square black plates w
 
 ### Phone map and gauges
 - **Map:** opens fitted to the battle grid, with a zoom button for every gesture. Grid labels carry a dark edge so they read over terrain.
-- **Gauges:** cells with hairlines between them, one dial each. Limits are thin yellow and red marks outside the track; the value takes the colour of the limit it passes.
+- **Gauges:** cells with hairlines between them, one dial each. A scale that is too short for the aircraft grows once to the next size. Limits are thin yellow and red marks outside the track; the value takes the colour of the limit it passes.
 
 ### Motion
 Hover and press take 150ms. A page's headline rises 8px once, when you open it; the update card comes up from the foot of the menu; recording blinks in two steps. A verdict changes at once. Under `prefers-reduced-motion` everything collapses to 1ms.

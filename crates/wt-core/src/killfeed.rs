@@ -114,6 +114,41 @@ pub fn overheat(msg: &str) -> Option<Overheat> {
     }
 }
 
+/// A name without the icon characters the game puts around some of them, which
+/// change from one battle to the next.
+pub fn tidy(name: &str) -> String {
+    let icon = |c: char| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}' | '\u{1f000}'..='\u{1faff}');
+    name.replace('\u{a0}', " ").chars().filter(|c| !icon(*c)).collect::<String>().trim().to_string()
+}
+
+/// Whether the feed's shorter name can stand for this vehicle ("P-51D" for the
+/// P-51D-20-NA, but "M1" not for the M1128). Both without icons.
+pub fn short_for(feed: &str, full: &str) -> bool {
+    full.strip_prefix(feed).is_some_and(|rest| !feed.is_empty() && !rest.starts_with(char::is_alphanumeric))
+}
+
+/// A medal line: `X (vehicle) has achieved "Tank Rescuer: x2"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Medal {
+    pub name: String,
+    /// The count the game puts behind it (`x2`), 1 without one.
+    pub times: u32,
+}
+
+pub fn medal(raw: &str) -> Option<Medal> {
+    if raw.contains(" has delivered the first strike") {
+        return Some(Medal { name: "First strike".into(), times: 1 });
+    }
+    let quoted = raw.split_once(" has achieved ")?.1.trim().trim_end_matches('.').trim_matches('"');
+    let text = quoted.trim_end_matches('!').trim_end();
+    let (name, times) = match text.rsplit_once(" x") {
+        Some((name, n)) if n.parse::<u32>().is_ok() => (name, n.parse().unwrap_or(1)),
+        _ => (text, 1),
+    };
+    let name = name.trim().trim_end_matches(':').trim_end_matches('!').trim();
+    (!name.is_empty()).then(|| Medal { name: name.to_string(), times })
+}
+
 pub fn is_untranslated(msg: &str) -> bool {
     msg.contains("kd?")
         || msg.split_whitespace().any(|w| {
@@ -155,6 +190,20 @@ pub fn parse(msg: &str) -> Option<FeedEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_medals() {
+        // Real lines of 2026-12.
+        let m = |s: &str| medal(&format!("Carlos (M1) {s}")).map(|m| (m.name, m.times));
+        let is = |name: &str, n| Some((name.to_string(), n));
+        assert_eq!(m(r#"has achieved "Tank Rescuer: x3""#), is("Tank Rescuer", 3));
+        assert_eq!(m(r#"has achieved "Shadow strike streak: x4!""#), is("Shadow strike streak", 4));
+        assert_eq!(m(r#"has achieved "Supporting Fire x1""#), is("Supporting Fire", 1));
+        assert_eq!(m(r#"has achieved "Double strike!""#), is("Double strike", 1));
+        assert_eq!(m(r#"has achieved "Eye for Eye""#), is("Eye for Eye", 1));
+        assert_eq!(m("has delivered the first strike!"), is("First strike", 1));
+        assert_eq!(m("destroyed Ivan (T-80B)"), None);
+    }
 
     #[test]
     fn simple_kill() {

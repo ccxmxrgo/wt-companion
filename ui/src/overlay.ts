@@ -8,6 +8,7 @@
 
 import "./fonts.css";
 import { br, C, FONT, MONO, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
+import { Callouts } from "./voice";
 
 const PLATE = "10 10 10";
 const css = `
@@ -114,6 +115,7 @@ function beep() {
   } catch { /* autoplay blocked */ }
 }
 
+const callouts = new Callouts();
 let soundOn = true;
 fetch("/api/config").then((r) => r.ok ? r.json() : null).then((c) => { if (c) soundOn = !!c.alerts?.sound; }).catch(() => {});
 
@@ -177,7 +179,7 @@ function render(s: Snapshot) {
   const topPct = s.flying ? o.top_pct_air ?? 60 : o.top_pct ?? 50;
   col.style.top = `${Math.min(85, Math.max(0, topPct))}vh`;
   const show = s.in_battle || edit;
-  if (!show) { clearWidgets(); tierKey = ""; return; }
+  if (!show) { clearWidgets(); tierKey = ""; callouts.update(s, s.voice); return; }
 
   const t = s.tier;
   const state = tierState(t);
@@ -199,7 +201,9 @@ function render(s: Snapshot) {
 
   const alerts = o.show_alerts ? s.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("") : "";
   const crit = s.alerts.filter((a) => a.level === "critical").map((a) => a.code).join(",");
-  if (crit && crit !== lastCritical && soundOn) beep();
+  // The voice says what is wrong; the beep is for when it doesn't.
+  const spoken = callouts.update(s, s.voice);
+  if (crit && crit !== lastCritical && soundOn && !spoken) beep();
   lastCritical = crit;
 
   const f = s.flight;

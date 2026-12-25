@@ -41,6 +41,19 @@ export function gridOf(m: NonNullable<Snapshot["map"]>) {
   return { x0: Math.max(0, x0), y0: Math.max(0, y0), zx: x0, zy: y0, step, x1, y1 };
 }
 
+/** A yellow square: you scored here. */
+export function drawKill(ctx: CanvasRenderingContext2D, X: number, Y: number, r = 4) {
+  ctx.lineWidth = 2; ctx.fillStyle = YELLOW; ctx.strokeStyle = GROUND;
+  ctx.fillRect(X - r, Y - r, r * 2, r * 2); ctx.strokeRect(X - r, Y - r, r * 2, r * 2);
+}
+/** A red cross: you died here. */
+export function drawDeath(ctx: CanvasRenderingContext2D, X: number, Y: number, r = 5) {
+  ctx.lineCap = "butt";
+  ctx.beginPath(); ctx.moveTo(X - r, Y - r); ctx.lineTo(X + r, Y + r); ctx.moveTo(X + r, Y - r); ctx.lineTo(X - r, Y + r);
+  ctx.strokeStyle = GROUND; ctx.lineWidth = 5; ctx.stroke();
+  ctx.strokeStyle = RED; ctx.lineWidth = 2.5; ctx.stroke();
+}
+
 export class TacMap {
   readonly canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
