@@ -228,8 +228,8 @@ main:focus { outline: none; }
 .verdict .proof { margin-top: 18px; max-width: 88ch; color: var(--mu); text-wrap: pretty; }
 /* Figures in cells, with a line between them. */
 .verdict .block, .figs.three { display: grid; border-block: 1px solid var(--ln); }
-.verdict .block { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); margin-top: 28px; }
-.verdict .block > :nth-child(3) .fig { white-space: nowrap; }
+.verdict .block { grid-template-columns: minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); margin-top: 28px; }
+.verdict .block > :nth-child(2) .fig { white-space: nowrap; }
 .verdict .block > div, .figs.three > div { min-width: 0; padding: 14px 20px 16px; border-left: 1px solid var(--ln); }
 .verdict .block > :first-child, .figs.three > :first-child { padding-left: 0; border-left: 0; }
 .verdict .block > :last-child, .figs.three > :last-child { padding-right: 0; }
@@ -374,11 +374,15 @@ th:last-child, td:last-child { padding-right: 0; }
 th.num, td.num { text-align: right; }
 td.fig { font: 400 13px/20px var(--mono); color: var(--fg); }
 td.fig small { font-size: 12px; }
-td.pos { width: 32px; }
 td.tk { width: 8px; padding: 0 4px 0 0; }
 td.veh { font: 600 14px/20px var(--sans); color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
 td.veh .muted { font: 400 12px/18px var(--mono); }
-td.pl { overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+td.pl { max-width: 230px; }
+td.pl div { display: flex; gap: 8px; }
+/* A long name gives way, not what the player did to you. */
+td.pl span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+td.pl span + span { flex: none; }
+td .phone { display: none; font: 400 12px/18px var(--mono); }
 tr.below td.fig, tr.below td.veh { color: var(--mu); }
 tr.grp td { height: 48px; padding: 20px 0 7px; vertical-align: bottom; }
 tr.grp .g { font: 400 12px/18px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg); }
@@ -417,7 +421,7 @@ td.res { white-space: nowrap; }
 @container page (max-width: 900px) { #mt-res { flex: 1 1 calc(100% - 220px); margin-left: -10px; } #mt-res::before { display: none; } #mt-q { margin-left: auto; } }
 /* On a phone each filter has its own line, from the left like the search. */
 @container page (max-width: 600px) { #mt-army, #mt-res { margin-left: -10px; width: 100%; } #mt-q { width: 100%; } }
-table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
+table.battles td.veh { width: 100%; max-width: 0; }
 .empty { padding-top: 16px; color: var(--mu); max-width: 72ch; text-wrap: pretty; }
 .empty b { font-weight: 400; color: var(--fg); }
 
@@ -443,11 +447,8 @@ table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
 .chip[data-state="down"] { --c: var(--green); }
 
 /* ---------- stats / matches / test flights ---------- */
-.cols { display: grid; column-gap: 40px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
-.cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@container page (max-width: 960px) { .cols:not(.two), .cols.perf { grid-template-columns: 1fr; } }
-@container page (max-width: 1000px) { .cols.tables { grid-template-columns: 1fr; } }
-@container page (max-width: 700px) { .cols.two { grid-template-columns: 1fr; } }
+.cols { display: grid; column-gap: 40px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+@container page (max-width: 960px) { .cols { grid-template-columns: 1fr; } }
 canvas.chart { width: 100%; height: 280px; margin-top: 16px; display: block; border: 1px solid var(--ln); }
 canvas.track { width: 100%; aspect-ratio: 1; display: block; border: 1px solid var(--ln); }
 .in > .session:first-child { margin: 0; }
@@ -542,22 +543,14 @@ canvas.seekable { cursor: crosshair; }
 .crumbs.end { margin-top: 76px; padding-top: 16px; border-top: 1px solid var(--ln); }
 .wide { overflow-x: auto; overflow-y: hidden; }
 
-/* Your maps (Stats): the map list beside the heatmap. */
-.heat .heatgrid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.4fr); gap: 40px; }
-.heat .maplist .rowlink { padding: 0; border: 0; background: none; font: 600 14px/20px var(--sans); color: var(--fg); text-align: left; cursor: pointer; }
-.heat .maplist tr.on { background: var(--ghost); }
-.heat .maplist .muted { font-size: 12px; }
-.heat .heatview { position: sticky; top: calc(var(--top) + 16px); align-self: start; padding-top: 16px; }
-.heat .heatview canvas { display: block; width: 100%; aspect-ratio: 1; max-height: 640px; border: 1px solid var(--ln); }
 .legend:has(.li) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
 .legend .li { display: inline-flex; align-items: center; gap: 8px; }
 .legend .k { width: 8px; height: 8px; flex: none; }
-.legend .k.you { background: rgb(242 201 76 / .45); }
 .legend .k.kill { background: var(--yellow); }
 .legend .k.lost { background: var(--red); }
 .legend .k.death { background: linear-gradient(45deg, transparent 38%, var(--red) 38% 62%, transparent 62%), linear-gradient(-45deg, transparent 38%, var(--red) 38% 62%, transparent 62%); }
 
-.mapnote { display: grid; gap: 6px; margin-top: 20px; }
+.mapnote:not([hidden]) { display: grid; gap: 6px; margin-bottom: 24px; }
 .mapnote label { margin-top: 8px; font: 600 14px/20px var(--sans); }
 .mapnote .btn { justify-self: start; margin-top: 8px; }
 
@@ -619,22 +612,16 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); background
   /* The verdict in a word; the rest of it is one tap away. */
   table.battles .long { display: none; }
   table.battles .short { display: inline; }
-  :is(.medals .best, .more) { display: none; }
-}
-@container page (max-width: 760px) {
-  .heat .heatgrid { grid-template-columns: 1fr; gap: 24px; }
-  .heat .heatview { position: static; grid-row: 1; }
+  .medals .best { display: none; }
 }
 @media (max-width: 700px) {
   :root { --edge: 16px; }
   html { scroll-padding-bottom: 200px; }
   .hero h1 { font-size: min(56px, 13vw); }
-  .verdict .block { grid-template-columns: minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); }
-  .verdict .block > :first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--ln); }
-  .verdict .block > :nth-child(2) { padding-left: 0; border-left: 0; }
   .verdict .block > div, .figs.three > div { padding-inline: 14px; }
   .figs.big .fig { font-size: 26px; line-height: 32px; }
   th.pl, td.pl, th.kd, td.kd { display: none; }
+  td .phone { display: inline; }
   th, td { padding-left: 8px; padding-right: 8px; }
   form.settings .fld:not(.check) { grid-template-columns: 1fr; }
   form.settings .fld:not(.check) > div:not(.hint) { grid-column: 1; grid-row: auto; margin-top: 6px; }
@@ -643,7 +630,6 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); background
   .savebar .btn { flex: auto; padding: 0 8px; letter-spacing: .02em; }
   .savebar .btn.primary { flex-basis: 100%; }
 }
-@media (max-width: 520px) { .heat .maplist .when { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }

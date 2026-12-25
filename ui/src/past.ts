@@ -1,7 +1,7 @@
 // Your past on the map you are on: earlier battles there, the squares where you
 // score and die most, your own note, and the old kills and deaths on the live map.
 
-import { api, C, esc, plural, type Heat, type Snapshot } from "./common";
+import { api, esc, plural, type Heat, type Snapshot } from "./common";
 import { drawDeath, drawKill } from "./tacmap";
 
 const KEY = "pastMarks";
@@ -73,21 +73,4 @@ export class Past {
     for (const [x, y] of this.heat.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y, 3); }
     ctx.restore();
   }
-}
-
-/** Where you went on one map (brighter is longer), your kills and your deaths. */
-export function drawHeat(h: Heat, ctx: CanvasRenderingContext2D, P: (x: number, y: number) => readonly [number, number], S: number) {
-  const cell = S / h.n, max = Math.max(1, ...h.cells);
-  ctx.save();
-  ctx.filter = `blur(${Math.max(2, cell * 0.6)}px)`;
-  h.cells.forEach((c, i) => {
-    if (!c) return;
-    const [X, Y] = P((i % h.n) / h.n, Math.floor(i / h.n) / h.n);
-    ctx.globalAlpha = 0.18 + 0.6 * Math.sqrt(c / max);
-    ctx.fillStyle = C.yellow;
-    ctx.fillRect(X, Y, cell + 0.5, cell + 0.5);
-  });
-  ctx.restore();
-  for (const [x, y] of h.deaths) { const [X, Y] = P(x, y); drawDeath(ctx, X, Y); }
-  for (const [x, y] of h.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y); }
 }

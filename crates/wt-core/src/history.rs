@@ -1,10 +1,9 @@
 //! What your recorded battles say about you: the notes on a battle that just
-//! ended, your medals, your records and the time of day you play best.
+//! ended, your medals and your records.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use chrono::{DateTime, FixedOffset, Local, Timelike};
 use serde::Serialize;
 
 use crate::config::strip_tag;
@@ -52,23 +51,10 @@ pub struct Record {
     pub vehicle: String,
 }
 
-/// Your battles in one part of the day.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct DayPart {
-    pub name: &'static str,
-    pub hours: &'static str,
-    pub battles: u32,
-    pub kills: u32,
-    pub deaths: u32,
-    pub won: u32,
-    pub lost: u32,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Progress {
     pub medals: Vec<MedalStat>,
     pub records: Vec<Record>,
-    pub day: Vec<DayPart>,
 }
 
 /// One battle as the notes and records need it.
@@ -78,7 +64,6 @@ struct Past {
     at: String,
     duration: f64,
     army: String,
-    result: Option<String>,
     map: Option<String>,
     vehicles: Vec<String>,
     /// Your kills and deaths, in battle seconds.
@@ -144,7 +129,7 @@ impl Recorder {
     fn past(&self) -> Result<Vec<Past>> {
         let mut out: Vec<Past> = vec![];
         let mut at: HashMap<i64, usize> = HashMap::new();
-        let mut q = self.db.prepare("SELECT id, started_at, duration_s, army, result, map FROM matches WHERE ended_at IS NOT NULL ORDER BY id")?;
+        let mut q = self.db.prepare("SELECT id, started_at, duration_s, army, map FROM matches WHERE ended_at IS NOT NULL ORDER BY id")?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
             let id = r.get(0)?;
@@ -154,8 +139,7 @@ impl Recorder {
                 at: r.get(1)?,
                 duration: r.get::<_, Option<f64>>(2)?.unwrap_or(0.0),
                 army: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                result: r.get(4)?,
-                map: r.get(5)?,
+                map: r.get(4)?,
                 ..Default::default()
             });
         }
@@ -267,7 +251,7 @@ impl Recorder {
         let all = self.past()?;
         let mut medals = tally(&all);
         medals.sort_by(|a, b| b.count.cmp(&a.count).then(a.name.cmp(&b.name)));
-        Ok(Progress { medals, records: records(&all), day: day_parts(&all, |t| t.with_timezone(&Local).hour()) })
+        Ok(Progress { medals, records: records(&all) })
     }
 }
 
@@ -390,27 +374,6 @@ fn records(all: &[Past]) -> Vec<Record> {
     out
 }
 
-fn day_parts(all: &[Past], hour: impl Fn(DateTime<FixedOffset>) -> u32) -> Vec<DayPart> {
-    let mut out: Vec<DayPart> = [("Morning", "6 to 12"), ("Afternoon", "12 to 18"), ("Evening", "18 to 24"), ("Night", "0 to 6")]
-        .into_iter()
-        .map(|(name, hours)| DayPart { name, hours, battles: 0, kills: 0, deaths: 0, won: 0, lost: 0 })
-        .collect();
-    for b in all {
-        let Ok(at) = DateTime::parse_from_rfc3339(&b.at) else { continue };
-        // Six hours each, the night last.
-        let p = &mut out[((hour(at) + 18) % 24 / 6) as usize];
-        p.battles += 1;
-        p.kills += b.kills.len() as u32;
-        p.deaths += b.deaths.len() as u32;
-        match b.result.as_deref() {
-            Some("won") => p.won += 1,
-            Some("lost") => p.lost += 1,
-            _ => {}
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,8 +467,8 @@ mod tests {
         let drone = "Me (M1) shot down Foe (Orion)";
         let mine = "Foe (T-80B) shot down Me (Recon Micro)";
         let id = battle(&r, "M1", &[(10.0, KILL), (20.0, drone), (30.0, mine), (40.0, DEATH)]);
-        let p = r.progress().unwrap();
-        assert_eq!((p.day.iter().map(|d| d.kills).sum::<u32>(), p.day.iter().map(|d| d.deaths).sum::<u32>()), (1, 1));
+        let all = r.past().unwrap();
+        assert_eq!((all[0].kills.len(), all[0].deaths.len()), (1, 1));
         let row = r.match_row(id).unwrap().unwrap();
         assert_eq!((row.kills, row.deaths), (1, 1));
         let s = r.stats().unwrap();
@@ -551,13 +514,5 @@ mod tests {
         assert_eq!(rec("Most medals in a battle"), (2.0, b));
         assert_eq!(p.medals.iter().map(|m| (m.name.as_str(), m.count, m.best, m.match_id)).collect::<Vec<_>>(), [("Tank Rescuer", 2, 1, b), ("Avenger", 1, 1, b)]);
         assert_eq!(r.match_medals(a).unwrap().len(), 1);
-        assert_eq!(p.day.iter().map(|d| d.battles).sum::<u32>(), 2);
-    }
-
-    #[test]
-    fn sorts_battles_by_part_of_the_day() {
-        let at = |h: u32| Past { at: format!("2026-12-25T{h:02}:30:00+00:00"), kills: vec![1.0], result: Some("won".into()), ..Default::default() };
-        let parts = day_parts(&[at(0), at(5), at(6), at(12), at(23)], |t| t.hour());
-        assert_eq!(parts.iter().map(|p| (p.name, p.battles, p.won)).collect::<Vec<_>>(), [("Morning", 1, 1), ("Afternoon", 1, 1), ("Evening", 1, 1), ("Night", 2, 2)]);
     }
 }

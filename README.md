@@ -15,7 +15,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 🧮 | **Your real BR**: your lineup's highest BR from your last real lineup, with the BR aircraft have in ground battles and guided weapons. One click corrects it in a battle | Live tab |
 | 👥 | **Lineup tracker**: every player and vehicle seen, with BR, split into your team and the enemy team | dashboard · overlay |
 | ✈️ | **Enemy air and anti-air**: planes, helicopters and anti-air the kill feed has named, with BR and kills, and an alert when a new plane or helicopter shows up while you're in a tank | overlay · Live tab |
-| 🤝 | **Met before**: players from your earlier battles, who killed whom and in what | Live tab |
+| 🤝 | **Met before**: players from your earlier battles are marked in the list, with who killed whom | Live tab |
 | 🛠️ | **Tank condition**: fire, crew, broken parts, repair time and ready ammo, on the overlay only while something is wrong, with alerts for a fire and ready ammo running low | overlay · Live tab · gauges |
 | 🔊 | **Voice callouts**: a Windows voice says the verdict and the alerts, so your eyes stay on the sight (off until you turn it on) | overlay |
 | 🌡️ | **Engine alerts**: water and oil overheating in piston engines, WEP past its limit (with beep); none for jets and helicopters, where the same numbers mean nothing | overlay · dashboard |
@@ -25,11 +25,11 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 🎛️ | **Second-screen gauges**: big dials for speed, altitude, climb, G, throttle, temps, fuel and energy (tanks: speed, rpm, crew) | `/gauges` |
 | 📼 | **Battle replay**: every battle is saved with its kill feed and played back on the map, at 10 to 60 times the speed, next to altitude/speed/energy charts | Matches tab |
 | 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
-| 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
-| 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
-| 🏁 | **Won or lost**: read from the replay the game saves of each battle, and from the game's own server when you left before the end, or marked with one click. Filter your battles by it, and get your win rate per vehicle, map and time of day | Live tab · Matches tab |
+| 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Matches tab |
+| 🏅 | **Medals, records and form**: every medal you earned, your best battles, and kills and deaths of your last 50 battles | Progress tab |
+| 🏁 | **Won or lost**: read from the replay the game saves of each battle, and from the game's own server when you left before the end, or marked with one click. Filter your battles by it, and get your win rate per nation, lineup and BR | Live tab · Matches tab |
 | 🏳️ | **Nations**: a menu of flags like the game's. Pick a nation for your lineups, each with its K/D, battles and wins, and the K/D and picture of every vehicle in it | Stats tab |
-| 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
+| 📊 | **Personal stats**: for each BR you play, your K/D and wins there and how often it gets uptiered | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
 | 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
@@ -97,12 +97,12 @@ button to install right away (so does the tray item), and the version under the 
 whether you have the latest. **Settings → App → Update by itself** turns the automatic part
 off. Updates are signed, and the app refuses one whose signature doesn't match.
 
-Your maps (Stats tab): every battle you play is placed on its map, so you can see where
-you drive or fly most, where your kills were and where you died. The game never says a
-map's name, so the app takes it from ThunderSpots or recognises the map by its picture;
-the others are numbered until you name them. You can also leave yourself a note on each map
-and it shows up in your next battle there. The map picture is saved in your first battle on
-each map, so the heatmap and the replays work with the game closed.
+Maps: every battle you play is placed on its map, so the Live tab can show where you scored
+and died there before. The game never says a map's name, so the app takes it from
+ThunderSpots or recognises the map by its picture; the others are numbered until you name
+them on the page of a battle there (Matches tab). You can leave yourself a note there too,
+and it shows up in your next battle on that map. The map picture is saved in your first
+battle on each map, so the replays work with the game closed.
 
 Closing the dashboard only hides it; the app keeps running in the tray. Windows reopen
 where you left them, also on a second monitor. Starting the app again while it runs just

@@ -28,7 +28,7 @@ Don't add features that cross that line.
   - `crates/wt-core` — all feature logic. `engine.rs` is the 200 ms poll loop that builds
     one JSON `Snapshot` per tick and broadcasts it. Other modules: `killfeed` (parser,
     handles nested parens), `teams` (parity union-find), `tier`, `flight`, `recorder`
-    (rusqlite), `history` (debrief, medals, records, time of day), `met` (players met before),
+    (rusqlite), `history` (debrief, medals, records), `met` (players met before),
     `threats` (enemy air and anti-air), `tank` (condition), `repair` (puts right what older versions recorded wrongly), `testflight`, `integrations` (Discord, lights, translator), `brdb`
     (vehicle → BR), `config`. `src/bin/wt-brgen.rs` regenerates `data/vehicles.json`.
   - `crates/wt-server` — axum: JSON API + SSE `/api/stream` + embedded UI (rust-embed of
@@ -129,6 +129,9 @@ Done on Windows since then (2026-12-11):
   map isn't known. In the desktop app `/api/open-url` hands those links to the `guide` window (`open_guide`), which
   shows the site's own page untouched and sends every other address to the browser; headless and phones use the
   browser.
+- Stats only shows what makes sense for someone who plays several BRs (the user's call, 0.3.9): totals and tables per nation, lineup and BR.
+  What adds up all BRs (career, matchmaking, per vehicle, your maps, who and what kills you most, time of day) went; `/api/stats` still has part of it.
+  Say a thing once: before adding a figure or a section, check that no other place on the page or in the menu already has it.
 - Uptiers by BR (`Recorder::by_br`, Stats tab): by the replay's BRs (`real_br`, `real_top`), else grouped by the highest BR
   you spawned, or the lineup BR set in Settings, never by the guessed lineup (a guess that is too high hides uptiers). `matches.top_seen` and
   `lineup_br` are kept from 0.2.9 on; older battles are read back from `tier_label`, and left out when it can't tell.
@@ -166,7 +169,7 @@ Done on Windows since then (2026-12-11):
   drawn on a map with that grid. Raw captures now fetch `/map.img` themselves, so
   replays show the terrain (older captures have none).
 
-- Your maps / heatmap (`wt-core/src/maps.rs`): the game never names a map, so a map's key
+- Your past on a map (`wt-core/src/maps.rs`, shown on Live; its name and your note are edited on a battle's page): the game never names a map, so a map's key
   is a hash of its frame and grid (`/map_info.json`) plus the rounded positions of its capture
   zones and airfields. Each recorder sample carries the key of the map it was taken on
   (`samples.map`, added by migration), so a plane's air-map positions never mix into the
