@@ -42,6 +42,10 @@ pub struct Config {
     pub thunderspots: bool,
     /// Show WarDevOps' in-game pictures of positions under the map.
     pub prints: bool,
+    /// Read who won from the replay the game saves of each battle.
+    pub replay_results: bool,
+    /// Where those replays are. Empty: the companion looks for the game itself.
+    pub replay_dir: String,
 }
 
 impl Default for Config {
@@ -66,6 +70,8 @@ impl Default for Config {
             auto_update: true,
             thunderspots: true,
             prints: true,
+            replay_results: true,
+            replay_dir: String::new(),
         }
     }
 }

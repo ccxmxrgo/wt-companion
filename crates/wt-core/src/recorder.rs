@@ -26,8 +26,10 @@ pub struct MatchRow {
     pub kills: i64,
     pub deaths: i64,
     pub tier_label: Option<String>,
-    /// "won" or "lost", as you marked it.
+    /// "won" or "lost": as you marked it, or as the game's replay says.
     pub result: Option<String>,
+    /// "you" or "replay".
+    pub result_from: Option<String>,
     /// Medals you got.
     pub medals: i64,
     /// The place it was on, and its name ("Map 12" while it has none).
@@ -231,9 +233,10 @@ impl Recorder {
         // air map). Added after release, so older databases get the column here.
         add_column(&db, "samples", "map TEXT")?;
         // The highest BR seen against you and, when you set it, your lineup's own BR.
-        // Won or lost as you marked it, the last thing the game's mission status said,
-        // and the map most of the battle was on.
-        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "game_status TEXT", "map TEXT"] {
+        // Won or lost and who said so ("you", also when you took the mark off, or
+        // "replay"), the last thing the game's mission status said, and the map most of
+        // the battle was on.
+        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "result_from TEXT", "game_status TEXT", "map TEXT"] {
             add_column(&db, "matches", column)?;
         }
         db.execute_batch(
@@ -589,8 +592,27 @@ impl Recorder {
 
     /// Mark a battle won or lost, or take the mark away.
     pub fn set_result(&self, id: i64, result: Option<&str>) -> Result<()> {
-        self.db.execute("UPDATE matches SET result = ?2 WHERE id = ?1", params![id, result])?;
+        self.db.execute("UPDATE matches SET result = ?2, result_from = 'you' WHERE id = ?1", params![id, result])?;
         Ok(())
+    }
+
+    /// Finished battles whose result nobody has said yet.
+    pub fn undecided(&self) -> Result<Vec<crate::replays::Battle>> {
+        let mut q = self.db.prepare(
+            "SELECT id, CAST(strftime('%s', started_at) AS INTEGER), coalesce(duration_s, 0) FROM matches
+             WHERE result IS NULL AND result_from IS NULL AND ended_at IS NOT NULL ORDER BY id",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Won or lost, as the game's replay says. What you marked stays.
+    pub fn set_replay_result(&self, id: i64, won: bool) -> Result<bool> {
+        let n = self.db.execute(
+            "UPDATE matches SET result = ?2, result_from = 'replay' WHERE id = ?1 AND result IS NULL AND result_from IS NULL",
+            params![id, if won { "won" } else { "lost" }],
+        )?;
+        Ok(n > 0)
     }
 
     /// What `/mission.json` said last while the battle ran. Kept to find out whether
@@ -655,7 +677,8 @@ impl Recorder {
                  (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND {MY_DEATH}),
                  result,
                  (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND e.by_me = 1 AND e.action = 'achievement'),
-                 map
+                 map,
+                 CASE WHEN result IS NULL THEN NULL ELSE coalesce(result_from, 'you') END
                FROM matches WHERE ?2 IS NULL OR id = ?2 ORDER BY id DESC LIMIT ?1"#,
         ))?;
         let names = self.map_names()?;
@@ -675,6 +698,7 @@ impl Recorder {
                 medals: r.get(10)?,
                 map_name: map.as_ref().and_then(|k| names.get(k).cloned()),
                 map,
+                result_from: r.get(12)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -909,6 +933,34 @@ mod tests {
         let rows: Vec<_> = s.per_vehicle.iter().map(|v| (v.vehicle.as_str(), v.matches, v.kills)).collect();
         assert_eq!(rows, [("F/A-18C", 2, 1), ("P-51D-20-NA", 1, 1), ("M1128", 1, 0), ("M1", 0, 1)]);
         assert_eq!((s.victims_vehicles[0].name.as_str(), s.victims_vehicles[0].count), ("Yak-3", 3));
+    }
+
+    #[test]
+    fn a_replay_only_fills_what_you_left_open() {
+        let r = Recorder::in_memory().unwrap();
+        let m: Vec<i64> = (0..5).map(|_| r.start_match(Some("tank"), "Carlos").unwrap()).collect();
+        for id in &m[..4] {
+            r.end_match(*id, 300.0, None).unwrap();
+        }
+        r.set_result(m[1], Some("lost")).unwrap();
+        // Marked and taken off again: you want it open.
+        r.set_result(m[2], Some("won")).unwrap();
+        r.set_result(m[2], None).unwrap();
+        // The last one is still on.
+        assert_eq!(r.undecided().unwrap().iter().map(|b| b.0).collect::<Vec<_>>(), [m[0], m[3]]);
+        assert_eq!(r.undecided().unwrap()[0].2, 300.0);
+        assert_eq!(m.iter().map(|id| r.set_replay_result(*id, true).unwrap()).collect::<Vec<_>>()[..4], [true, false, false, true]);
+        let said = |id: i64| r.match_row(id).unwrap().map(|x| (x.result, x.result_from)).unwrap();
+        let (won, lost, you, replay) = (Some("won".to_string()), Some("lost".to_string()), Some("you".to_string()), Some("replay".to_string()));
+        assert_eq!(said(m[0]), (won.clone(), replay));
+        assert_eq!(said(m[1]), (lost.clone(), you.clone()));
+        assert_eq!(said(m[2]), (None, None));
+        // Yours wins over the replay's.
+        r.set_result(m[0], Some("lost")).unwrap();
+        assert_eq!(said(m[0]), (lost, you.clone()));
+        // Marked by a version that didn't say who by: it was you.
+        r.db.execute("UPDATE matches SET result = 'won', result_from = NULL WHERE id = ?1", [m[2]]).unwrap();
+        assert_eq!(said(m[2]), (won, you));
     }
 
     #[test]

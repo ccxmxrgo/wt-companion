@@ -1,8 +1,9 @@
 # WT Companion
 
-A War Thunder companion app that reads **only** the telemetry the game serves on
-`http://127.0.0.1:8111` while it's running. It never injects code, reads game memory
-or modifies game files.
+A War Thunder companion app that reads the telemetry the game serves on
+`http://127.0.0.1:8111` while it's running and, once a battle is over, who won it from the
+replay the game saved. **Nothing else**: it never injects code, reads game memory or modifies
+game files.
 
 Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop app).
 
@@ -25,7 +26,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
 | 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
 | 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
-| 🏁 | **Won or lost**: mark how a battle ended with one click, right in the list, and get your win rate per vehicle, map and time of day (the game's API doesn't say who won) | Live tab · Matches tab |
+| 🏁 | **Won or lost**: read from the replay the game saves of each battle you stay in to the end, or marked with one click. Filter your battles by it, and get your win rate per vehicle, map and time of day | Live tab · Matches tab |
 | 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
@@ -44,6 +45,8 @@ WT Companion is designed to stay on the right side of that line:
 - It only shows data about **your own vehicle**, the **kill feed** and the **minimap**, all
   of which you can already see in-game.
 - It never attaches anything to enemies in the 3D view (no name tags, no boxes).
+- From the game's replay files it takes two things, when the battle began and who won, and
+  only after the battle. It never changes them, and **Settings → App** turns it off.
 - The tactical map is on a second screen, and it shows exactly what the minimap shows.
   The only things added are ThunderSpots' community statistics and the numbers of
   WarDevOps' positions: fixed places per spawn, the same for everyone, never anything

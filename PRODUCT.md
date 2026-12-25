@@ -23,7 +23,7 @@ Turn the game's own local telemetry (the same JSON the in-game browser map uses,
 
 ## Positioning
 
-Everything comes only from the game's public 8111 telemetry, read-only: no memory reading, no injection, nothing attached to enemies in the 3D view (no ESP). Matchmaking and team claims are proven from the kill feed and never guessed: an uptier is claimed only when a higher-BR vehicle has actually appeared in the feed.
+Everything comes from the game's public 8111 telemetry, read-only, except who won: that is read from the replay file the game saves, after the battle. No memory reading, no injection, nothing attached to enemies in the 3D view (no ESP). Matchmaking and team claims are proven from the kill feed and never guessed: an uptier is claimed only when a higher-BR vehicle has actually appeared in the feed.
 
 ## Operating Context
 

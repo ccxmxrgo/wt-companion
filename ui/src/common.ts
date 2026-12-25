@@ -66,6 +66,8 @@ export interface Medal { name: string; times: number }
 export interface Note { tone: "good" | "bad" | "plain"; text: string }
 export interface MedalStat { name: string; count: number; best: number; match_id: number; at: string }
 export type Result = "won" | "lost" | null;
+/** Who said so: you, or the replay the game saved. */
+export type ResultFrom = "you" | "replay" | null;
 
 export interface Tier {
   status: TierStatus; my_br: number | null; top_min: number | null; top_max: number | null;
@@ -222,6 +224,9 @@ export interface Snapshot {
   chat_note: string | null;
   /** Show WarDevOps' in-game pictures under the map. */
   prints: boolean;
+  /** Battles marked from the game's replays since the app started: when it goes up,
+   *  ask for the results again. */
+  replay_results: number;
   /** Totals since the app started. */
   session_totals: SessionTotals;
 }

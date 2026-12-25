@@ -203,7 +203,8 @@ Square, always. State marks are 7 or 8px squares, filled for a fact and hollow f
 - **Replay:** the map with your track, play, a square knob on a hairline, the time, and lowercase words for the map and the speed. It opens at the end, with the whole battle on the map, whose name sits in the bottom left corner. A kill is drawn over a death.
 - **Form:** one column per battle, kills up in yellow and deaths down in red, newest on the right. A click opens the battle.
 - **Records:** a list in columns with a hairline under each: label, vehicle, day, and the figure on the right. Each one opens its battle.
-- **Won / Lost:** two small framed buttons, in the list and in the battle, white when marked. A second click takes the mark off.
+- **Won / Lost:** two small framed buttons, in the list and in the battle, white when marked. A second click takes the mark off. When the game's replay said it, the battle page adds "From the game's replay" in muted text after them.
+- **Filters in Matches:** two groups of words in the section head, by vehicle type and by result, then the search. The one that is on is white and underlined.
 - **Progress** opens with its conclusion as a sentence, then the evidence.
 - **Long tables** show the first rows and a Show all button with the count.
 - **On a phone** the battle list keeps time, vehicles, kills and deaths, and the verdict as its square.

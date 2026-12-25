@@ -333,6 +333,9 @@ main:focus { outline: none; }
 
 /* filter: plain words, like the nav */
 .seg { display: inline-flex; margin: -6px -10px -6px auto; }
+/* A second group stands by the first, a hairline apart. */
+.seg + .seg { position: relative; margin-left: 6px; }
+.seg + .seg::before { content: ""; position: absolute; left: -9px; top: 9px; bottom: 9px; width: 1px; background: var(--ln2); }
 .seg button { padding: 6px 10px; border: 0; background: none; color: var(--mu); text-transform: lowercase; cursor: pointer; transition: color .15s ease; }
 .seg button:hover, .seg button.on { color: var(--fg); }
 .seg button.on { text-decoration: underline; text-underline-offset: 6px; }
@@ -397,6 +400,10 @@ td.res { white-space: nowrap; }
 .short { display: none; }
 #mt-q { width: 200px; height: 34px; }
 #mt-army { margin-left: auto; }
+/* No room for one line: the results go under the types, with the search. */
+@container page (max-width: 900px) { #mt-res { flex: 1 1 calc(100% - 220px); margin-left: -10px; } #mt-res::before { display: none; } #mt-q { margin-left: auto; } }
+/* On a phone each filter has its own line, from the left like the search. */
+@container page (max-width: 600px) { #mt-army, #mt-res { margin-left: -10px; width: 100%; } #mt-q { width: 100%; } }
 table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
 .empty { padding-top: 16px; color: var(--mu); max-width: 72ch; text-wrap: pretty; }
 .empty b { font-weight: 400; color: var(--fg); }

@@ -2,7 +2,7 @@
 //! snapshot per tick for the overlay, dashboard, phone map and gauges.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -219,6 +219,9 @@ pub struct Snapshot {
     pub chat_note: Option<String>,
     /// The user wants WarDevOps' in-game pictures under the map.
     pub prints: bool,
+    /// Battles marked won or lost from the game's replays since the app started. It
+    /// going up tells the pages to ask for the results again.
+    pub replay_results: u32,
     pub session_totals: SessionTotals,
     /// The desktop app's updater (`off` in headless mode).
     pub update: UpdateInfo,
@@ -303,6 +306,8 @@ pub struct Shared {
     /// Why the last translation failed.
     chat_note: Mutex<Option<String>>,
     capture: Arc<RawCapture>,
+    /// See [`Snapshot::replay_results`].
+    replay_results: AtomicU32,
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
     pub thunderspots: ThunderSpots,
@@ -347,6 +352,7 @@ impl Shared {
             chat_translations: Mutex::new(HashMap::new()),
             chat_note: Mutex::new(None),
             capture,
+            replay_results: AtomicU32::new(0),
             show_dashboard: tokio::sync::Notify::new(),
             update: RwLock::new(UpdateInfo::default()),
             check_update: tokio::sync::Notify::new(),
@@ -354,6 +360,35 @@ impl Shared {
             guide_page: tokio::sync::watch::Sender::new(None),
             thunderspots: ThunderSpots::new(crate::config::app_dir().join("thunderspots")),
         })
+    }
+
+    /// Mark the battles whose replay says who won. The game saves it as the battle
+    /// ends, so this is asked then, when the app starts and when the settings change.
+    pub fn read_replays(&self) {
+        let cfg = self.config();
+        if !cfg.replay_results {
+            return;
+        }
+        let rec = || self.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+        let battles = match rec().undecided() {
+            Ok(b) => b,
+            Err(e) => return tracing::warn!("battles without a result: {e:#}"),
+        };
+        let Some(first) = battles.iter().map(|b| b.1).min() else { return };
+        let folders = crate::replays::folders(&cfg.replay_dir);
+        // Not while holding the recorder: these are files on a disk.
+        let results = crate::replays::results(&battles, &crate::replays::saved_since(&folders, first));
+        let mut marked = 0;
+        for (id, won) in results {
+            match rec().set_replay_result(id, won) {
+                Ok(new) => marked += u32::from(new),
+                Err(e) => tracing::warn!("result of battle {id}: {e:#}"),
+            }
+        }
+        if marked > 0 {
+            self.replay_results.fetch_add(marked, Ordering::Relaxed);
+            tracing::info!("{marked} battles marked from the game's replays");
+        }
     }
 
     pub fn snapshot_json(&self) -> Arc<String> {
@@ -446,6 +481,7 @@ fn load_brdb_override() -> Option<BrDb> {
 
 /// Run forever.
 pub async fn run(engine: Engine) {
+    read_replays_after(&engine, &[0]);
     let mut runner = Runner::new(engine);
     let mut interval = tokio::time::interval(TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -453,6 +489,18 @@ pub async fn run(engine: Engine) {
         interval.tick().await;
         runner.tick().await;
     }
+}
+
+/// Read the replays after so many seconds, out of the way of the engine loop.
+fn read_replays_after(e: &Engine, seconds: &'static [u64]) {
+    let e = e.clone();
+    tokio::spawn(async move {
+        for s in seconds {
+            tokio::time::sleep(Duration::from_secs(*s)).await;
+            let e = e.clone();
+            let _ = tokio::task::spawn_blocking(move || e.read_replays()).await;
+        }
+    });
 }
 
 struct Runner {
@@ -794,6 +842,8 @@ impl Runner {
                 _ => {}
             }
             t.since.get_or_insert(chrono::Utc::now().timestamp());
+            // Usually saved by now. Once more for a slow disk.
+            read_replays_after(&self.e, &[1, 30]);
             self.last = Some(LastBattle {
                 match_id: b.match_id,
                 army: b.army.clone(),
@@ -1667,6 +1717,7 @@ impl Runner {
                 None
             },
             prints: cfg.prints,
+            replay_results: self.e.replay_results.load(Ordering::Relaxed),
             spots_note: if self.in_battle && self.battle.kind == SessionKind::Battle {
                 self.battle.spots_note.lock().unwrap_or_else(PoisonError::into_inner).clone()
             } else {
@@ -1783,6 +1834,32 @@ mod tests {
         // Learned from a hit, before the app knew better.
         assert_eq!(oil(true, Some(65.0)), Some(cfg.oil_temp_warn_c));
         assert_eq!(oil(false, Some(75.0)), None);
+    }
+
+    #[test]
+    fn the_games_replay_says_who_won() {
+        let dir = crate::replays::tests::folder("results");
+        let rec = Recorder::in_memory().unwrap();
+        let (won, left) = (rec.start_match(Some("tank"), "Carlos").unwrap(), rec.start_match(Some("tank"), "Carlos").unwrap());
+        rec.end_match(won, 300.0, None).unwrap();
+        let now = chrono::Utc::now().timestamp() as u32;
+        let config = Config { replay_dir: dir.to_string_lossy().into_owned(), ..Default::default() };
+        let e = Shared::new(config.clone(), rec);
+        let result = |id: i64| e.recorder.lock().unwrap().match_row(id).unwrap().unwrap().result;
+        e.read_replays();
+        assert_eq!((result(won), e.replay_results.load(Ordering::Relaxed)), (None, 0));
+        std::fs::write(dir.join("#a.wrpl"), crate::replays::tests::file(now, 301.0, Some("success"))).unwrap();
+        // Not while it's turned off.
+        *e.config.write().unwrap() = Config { replay_results: false, ..config.clone() };
+        e.read_replays();
+        assert_eq!(result(won), None);
+        *e.config.write().unwrap() = config;
+        e.read_replays();
+        e.read_replays();
+        assert_eq!((result(won).as_deref(), e.replay_results.load(Ordering::Relaxed)), (Some("won"), 1));
+        // The one still on has no result.
+        assert_eq!(result(left), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

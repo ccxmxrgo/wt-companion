@@ -6,8 +6,9 @@ working on it.
 
 ## What it is
 
-A Windows app that reads ONLY War Thunder's local telemetry API
-(`http://127.0.0.1:8111`, the same JSON the game's browser map uses) and turns it into:
+A Windows app that reads War Thunder's local telemetry API
+(`http://127.0.0.1:8111`, the same JSON the game's browser map uses) and, only for who won and only
+after a battle, the replay the game saved (`replays.rs`; the user decided this on 2026-12-25). It turns them into:
 up/downtier detector, lineup tracker (team inference from the kill feed), engine/WEP/fuel
 alerts, energy + turn helper, tank condition, enemy air list, players met before, voice callouts,
 debrief, medals, records, battle replay, transparent click-through overlay, phone tactical map,
@@ -220,8 +221,8 @@ Done on Windows since then (2026-12-11):
   - `met.rs`: two recordings that share 8 or more players are the same battle (the app was restarted in it).
   - `history.rs`: `debrief` says at most 5 things, each against your own earlier battles and only with enough of them.
     Kills are credited to the vehicle that made them; the feed may shorten its name (`killfeed::short_for`).
-  - Won or lost is a click (`matches.result`). `/mission.json` is undocumented and says "fail" in the hangar, so it's only
-    stored (`matches.game_status`) to look at later, never shown.
+  - Won or lost (`matches.result`) comes from the game's replay or a click, see 0.3.4 below. `/mission.json` is undocumented
+    and says "fail" in the hangar, so it's only stored (`matches.game_status`) to look at later, never shown.
   - `matches.map` is the map you drove on, not the air map a plane switches to. Places are keys grouped by picture
     (`maps.picture`, a hash) or by name.
   - Map names: ThunderSpots, then `recognise` in `ui/src/prints.ts` on the saved picture (`nameMaps` in the dashboard, once per
@@ -250,6 +251,14 @@ Done on Windows since then (2026-12-11):
   plane is the air map's under the ground map's key. `keep_picture` asks for `/map_info.json` before and after; `check_pictures` in
   `repair.rs` (user_version 2) replaced the old ones, told by a file saved over a minute into a battle, and kept them as `<key>.img.aside`.
   Pages use `mapPicture()` from `common.ts`, whose number gets past pictures the web view has cached.
+- Who won (0.3.4, `replays.rs`): `Replays/*.wrpl` has the battle's start at 0x38c of the header and, at the position kept at 0x2ac,
+  a binary BLK block with `status` ("success" / "fail"). Leave before the end and there is no `status`: 75 of 100 real replays, and the
+  same battles are the ones without the medals the game gives at the end (70 of 70 checked). The game keeps the last 100 or so.
+  - A replay is matched to the battle it shares over half its time with. Read at start, 1 and 31 s after a battle, and when settings are saved.
+  - `matches.result_from`: "you" or "replay". What the user marked, or unmarked, is never replaced.
+  - `Snapshot.replay_results` goes up when battles were marked, and the pages ask again.
+  - The block also has every player's lineup and highest BR. Not read. Never read a replay during a battle.
+  - Never put a real replay in the repo: it holds players' names and ids. The tests build their own.
 - Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
   starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the
   instruments. So the list stands beside the column and ends by 60 %.
