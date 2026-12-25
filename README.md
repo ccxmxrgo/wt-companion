@@ -209,7 +209,8 @@ whenever the state changes.
 
 **Chat translator**: choose **LibreTranslate** (public `https://libretranslate.com` needs
 an API key; you can also self-host it with Docker) or **DeepL** (free API key, ending in
-`:fx`). Set *Translate into* to `en`, `pt` or another language code.
+`:fx`). Set *Translate into* to `en`, `pt` or another language code. When it can't translate, the
+chat on the Live tab says why.
 
 **Test flights**: open the **Test flights** tab, press **Start test mode**, then fly a test
 flight: climb out on WEP, run level at a few altitudes, and do a full sustained turn.

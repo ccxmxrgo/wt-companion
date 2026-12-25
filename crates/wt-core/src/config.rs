@@ -191,6 +191,18 @@ impl Default for TranslatorConfig {
     }
 }
 
+impl TranslatorConfig {
+    /// Why nothing can be translated with these settings.
+    pub fn problem(&self) -> Option<&'static str> {
+        match self.provider {
+            _ if !self.api_key.trim().is_empty() => None,
+            TranslatorProvider::LibreTranslate if self.url.contains("//libretranslate.com") => Some("libretranslate.com needs an API key"),
+            TranslatorProvider::DeepL => Some("DeepL needs an API key"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverlayConfig {
@@ -320,6 +332,18 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"overlay":{"top_pct":45.0}}"#).unwrap();
         assert_eq!(c.overlay.top_pct, 45.0);
         assert_eq!(c.overlay.top_pct_air, 60.0);
+    }
+
+    #[test]
+    fn knows_when_the_translator_lacks_a_key() {
+        let t = |provider, url: &str, key: &str| TranslatorConfig { provider, url: url.into(), api_key: key.into(), ..Default::default() }.problem();
+        use TranslatorProvider::*;
+        assert!(t(LibreTranslate, "https://libretranslate.com", "").is_some());
+        assert!(t(LibreTranslate, "https://libretranslate.com/", "k").is_none());
+        // Your own server may not ask for one.
+        assert!(t(LibreTranslate, "http://localhost:5000", "").is_none());
+        assert!(t(DeepL, "https://libretranslate.com", " ").is_some());
+        assert!(t(None, "https://libretranslate.com", "").is_none());
     }
 
     #[test]

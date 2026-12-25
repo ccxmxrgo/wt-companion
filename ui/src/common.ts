@@ -218,6 +218,8 @@ export interface Snapshot {
   spots: SpotsView | null;
   /** Why this battle has no ThunderSpots view (Conquest, uncovered map…). */
   spots_note: string | null;
+  /** Why the chat isn't translated, when it should be. */
+  chat_note: string | null;
   /** Show WarDevOps' in-game pictures under the map. */
   prints: boolean;
   /** Totals since the app started. */

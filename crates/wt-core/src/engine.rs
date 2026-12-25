@@ -215,6 +215,8 @@ pub struct Snapshot {
     /// Why this battle has no ThunderSpots view (Conquest, uncovered map…),
     /// once the lookup has given up.
     pub spots_note: Option<String>,
+    /// Why the chat isn't translated, when it should be.
+    pub chat_note: Option<String>,
     /// The user wants WarDevOps' in-game pictures under the map.
     pub prints: bool,
     pub session_totals: SessionTotals,
@@ -298,6 +300,8 @@ pub struct Shared {
     map_image: tokio::sync::Mutex<Option<CachedImage>>,
     client: RwLock<Client>,
     chat_translations: Mutex<HashMap<i64, String>>,
+    /// Why the last translation failed.
+    chat_note: Mutex<Option<String>>,
     capture: Arc<RawCapture>,
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
@@ -341,6 +345,7 @@ impl Shared {
             map_image: tokio::sync::Mutex::new(None),
             client: RwLock::new(client),
             chat_translations: Mutex::new(HashMap::new()),
+            chat_note: Mutex::new(None),
             capture,
             show_dashboard: tokio::sync::Notify::new(),
             update: RwLock::new(UpdateInfo::default()),
@@ -367,6 +372,7 @@ impl Shared {
         c.save()?;
         *self.client.write().unwrap_or_else(PoisonError::into_inner) = make_client(&c.game_url, &self.capture);
         *self.config.write().unwrap_or_else(PoisonError::into_inner) = c;
+        *self.chat_note.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Ok(())
     }
 
@@ -1142,13 +1148,15 @@ impl Runner {
                 enemy: m.enemy,
                 mode: m.mode.clone(),
             };
-            if looks_foreign(&m.msg, &cfg.translator.target) {
+            if cfg.translator.problem().is_none() && looks_foreign(&m.msg, &cfg.translator.target) {
                 let tr = self.translator.clone();
                 let tcfg = cfg.translator.clone();
                 let e = self.e.clone();
                 let (id, text) = (m.id, m.msg.clone());
                 tokio::spawn(async move {
-                    if let Some(t) = tr.lock().await.translate(&tcfg, &text).await {
+                    let done = tr.lock().await.translate(&tcfg, &text).await;
+                    *e.chat_note.lock().unwrap_or_else(PoisonError::into_inner) = done.as_ref().err().cloned();
+                    if let Ok(Some(t)) = done {
                         e.chat_translations.lock().unwrap_or_else(PoisonError::into_inner).insert(id, t);
                     }
                 });
@@ -1654,6 +1662,7 @@ impl Runner {
             } else {
                 None
             },
+            chat_note: cfg.translator.problem().map(str::to_string).or_else(|| self.e.chat_note.lock().unwrap_or_else(PoisonError::into_inner).clone()),
             session_totals: self.totals.clone(),
             update: {
                 let u = self.e.update();

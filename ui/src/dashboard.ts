@@ -735,9 +735,10 @@ function renderSide(s: Snapshot, v: LiveView) {
   patch("lv-feed", kills.length
     ? kills.map((k) => `<li class="${k.by_me ? "by-me" : k.on_me ? "on-me" : minorLine(k.text) ? "minor" : ""}"><span class="t">${mmss(k.t)}</span>${gameText(k.text)}</li>`).join("")
     : `<li class="muted">Kills and losses show here as the game reports them.</li>`);
-  patch("lv-chat", s.chat.length
+  const chatNote = s.chat_note ? `<li class="muted">Not translated: ${esc(s.chat_note)}. Fix it or turn the translator off in <a href="#" data-goto="settings">Settings</a>.</li>` : "";
+  patch("lv-chat", chatNote + (s.chat.length
     ? s.chat.slice().reverse().map((c) => `<li><span class="who ${c.enemy ? "e" : ""}">${vname(c.sender)}</span> <span class="lab">${esc(c.mode)}</span> ${gameText(c.text)}${c.translated ? `<span class="tr">${gameText(c.translated)}</span>` : ""}</li>`).join("")
-    : `<li class="muted">Battle chat shows here, translated when a translator is set up in Settings.</li>`);
+    : chatNote ? "" : `<li class="muted">Battle chat shows here, translated when a translator is set up in Settings.</li>`));
   // Housekeeping stays out of the way during a battle.
   const devices = document.getElementById("lv-devices")!;
   devices.hidden = s.in_battle || tab !== "live";
@@ -1399,7 +1400,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
   ["Chat translator", [
     field("translator.provider", "Provider", "select", "", [["none", "Off"], ["libretranslate", "LibreTranslate"], ["deepl", "DeepL"]]),
     field("translator.url", "LibreTranslate URL", "url"),
-    field("translator.api_key", "API key", "password"),
+    field("translator.api_key", "API key", "password", "libretranslate.com and DeepL both need one. DeepL gives it for free."),
     field("translator.target", "Translate into", "text", "Language code, for example en or pt."),
   ], "fold-int"],
   ["Connection", [
