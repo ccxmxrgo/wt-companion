@@ -20,6 +20,7 @@ use crate::integrations::{looks_foreign, post_discord, LightState, Lights, Match
 use crate::killfeed::{self, FeedEvent, Medal};
 use crate::met::{Met, Regulars};
 use crate::recorder::{PastLineup, Recorder, Sample};
+use crate::server_replays::{ServerReplays, Told};
 use crate::tank::{TankInfo, TankTracker};
 use crate::teams::{Team, TeamGraph};
 use crate::testflight::{Perf, TestFlight};
@@ -332,6 +333,8 @@ pub struct Shared {
     capture: Arc<RawCapture>,
     /// See [`Snapshot::replay_results`].
     replay_results: AtomicU32,
+    /// A battle is on: nothing big is fetched meanwhile.
+    in_battle: AtomicBool,
     /// What you said about your lineup in this battle: in it or not, by [`Taken::key`].
     lineup_said: Mutex<HashMap<String, bool>>,
     /// Raised when another launch of the app asks this one to show its dashboard.
@@ -379,6 +382,7 @@ impl Shared {
             chat_note: Mutex::new(None),
             capture,
             replay_results: AtomicU32::new(0),
+            in_battle: AtomicBool::new(false),
             lineup_said: Mutex::new(HashMap::new()),
             show_dashboard: tokio::sync::Notify::new(),
             update: RwLock::new(UpdateInfo::default()),
@@ -411,6 +415,12 @@ impl Shared {
             let rec = rec();
             let won = r.won.map_or(Ok(false), |won| rec.set_replay_result(id, won));
             let lineup = r.lineup.as_ref().map_or(Ok(false), |l| rec.set_replay_lineup(id, l));
+            // Left before the end: the game's server knows.
+            if let (None, Some(team), 1..) = (r.won, r.team, r.session) {
+                if let Err(e) = rec.set_session(id, r.session, team) {
+                    tracing::warn!("replay of battle {id}: {e:#}");
+                }
+            }
             for e in [&won, &lineup].into_iter().filter_map(|r| r.as_ref().err()) {
                 tracing::warn!("replay of battle {id}: {e:#}");
             }
@@ -521,6 +531,7 @@ fn load_brdb_override() -> Option<BrDb> {
 /// Run forever.
 pub async fn run(engine: Engine) {
     read_replays_after(&engine, &[0]);
+    tokio::spawn(ask_server(engine.clone()));
     let mut runner = Runner::new(engine);
     let mut interval = tokio::time::interval(TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -540,6 +551,59 @@ fn read_replays_after(e: &Engine, seconds: &'static [u64]) {
             let _ = tokio::task::spawn_blocking(move || e.read_replays()).await;
         }
     });
+}
+
+/// The server publishes a battle ten minutes after it began, or as it ends.
+const PUBLISHED_AFTER_S: i64 = 600;
+/// A battle the server doesn't have by now, it won't have.
+const NEVER_AFTER_S: i64 = 3 * 86_400;
+
+/// Now and then, ask the game's server who won the battles you left.
+async fn ask_server(e: Engine) {
+    let server = ServerReplays::default();
+    let mut asked = HashMap::new();
+    // Your replays are read first.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    loop {
+        let pause = match ask_server_once(&e, &server, &mut asked).await {
+            Ok(()) => 30,
+            // Offline, or it had enough of us.
+            Err(err) => {
+                tracing::info!("the game's replay server can't be asked now: {err:#}");
+                600
+            }
+        };
+        tokio::time::sleep(Duration::from_secs(pause)).await;
+    }
+}
+
+/// Go through the battles without a result, but not while one is on. `asked`: when each
+/// was last asked about.
+async fn ask_server_once(e: &Engine, server: &ServerReplays, asked: &mut HashMap<u64, Instant>) -> anyhow::Result<()> {
+    let open = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).open_sessions()?;
+    for s in open {
+        let cfg = e.config();
+        if !(cfg.replay_results && cfg.server_results) || e.in_battle.load(Ordering::Relaxed) {
+            break;
+        }
+        let age = chrono::Utc::now().timestamp() - s.started;
+        // The longer it has been, the less often.
+        let wait = Duration::from_secs((age / 4).max(120) as u64);
+        if age < PUBLISHED_AFTER_S || asked.get(&s.number).is_some_and(|t| t.elapsed() < wait) {
+            continue;
+        }
+        asked.insert(s.number, Instant::now());
+        let won = match server.winner(s.number, s.played_s).await? {
+            Told::Winner(team) => Some(team == s.team),
+            Told::NotYet if age < NEVER_AFTER_S => continue,
+            Told::NotYet | Told::Nothing => None,
+        };
+        let n = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_server_result(s.number, won)?;
+        e.replay_results.fetch_add(n as u32, Ordering::Relaxed);
+        let said = won.map_or("nothing", |w| if w { "won" } else { "lost" });
+        tracing::info!("the game's server on a battle you left: {said}");
+    }
+    Ok(())
 }
 
 struct Runner {
@@ -822,6 +886,7 @@ impl Runner {
 
     fn start_battle(&mut self, cfg: &Config) {
         self.in_battle = true;
+        self.e.in_battle.store(true, Ordering::Relaxed);
         (self.map_id, self.map_key) = (None, None);
         self.map_keys.clear();
         self.battle = Battle {
@@ -852,6 +917,7 @@ impl Runner {
     async fn end_battle(&mut self, cfg: &Config) {
         let lineup = self.lineup(cfg);
         self.in_battle = false;
+        self.e.in_battle.store(false, Ordering::Relaxed);
         let b = std::mem::take(&mut self.battle);
         let dur = b.started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0) - END_GRACE.as_secs_f64();
         let dur = dur.max(0.0);
@@ -1977,6 +2043,52 @@ mod tests {
         assert_eq!((result(won).as_deref(), e.replay_results.load(Ordering::Relaxed)), (Some("won"), 2));
         // The one still on has no result.
         assert_eq!(result(left), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_games_server_says_who_won_a_battle_you_left() {
+        use crate::server_replays::tests::{part, site};
+        let dir = crate::replays::tests::folder("left");
+        let rec = Recorder::in_memory().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        // An hour ago, five minutes ago, and one from last week the server has thrown away.
+        let began = [now - 3600, now - 300, now - 7 * 86_400];
+        let ids = began.map(|t| {
+            let id = rec.start_match(Some("tank"), "Carlos").unwrap();
+            rec.end_match(id, 200.0, None).unwrap();
+            rec.db.execute("UPDATE matches SET started_at = datetime(?2, 'unixepoch') WHERE id = ?1", [id, t]).unwrap();
+            std::fs::write(dir.join(format!("#{t}.wrpl")), crate::replays::tests::file(t as u32, 200.0, None, None, 27)).unwrap();
+            id
+        });
+        let config = Config { replay_dir: dir.to_string_lossy().into_owned(), ..Default::default() };
+        let e = Shared::new(config.clone(), rec);
+        e.read_replays();
+        let open = || e.recorder.lock().unwrap().open_sessions().unwrap().iter().map(|s| s.number as i64).collect::<Vec<_>>();
+        let result = |id: i64| e.recorder.lock().unwrap().match_row(id).unwrap().unwrap().result;
+        assert_eq!(open(), [began[2], began[1], began[0]]);
+
+        // You are in team 2, and so is the winner.
+        let parts = [part(&[], None), part(&[], None), part(&[], None), part(&[1, 2], Some(&[1, 2, 2]))];
+        let of = |t: i64| parts.clone().into_iter().enumerate().map(move |(n, b)| ((t as u64, n as u32), b));
+        let (url, log) = site(of(began[0]).chain(of(began[1])).collect()).await;
+        let server = ServerReplays::at(&url, Duration::ZERO);
+        let mut asked = HashMap::new();
+        // Not while a battle is on, nor while either switch is off.
+        e.in_battle.store(true, Ordering::Relaxed);
+        ask_server_once(&e, &server, &mut asked).await.unwrap();
+        e.in_battle.store(false, Ordering::Relaxed);
+        for off in [Config { server_results: false, ..config.clone() }, Config { replay_results: false, ..config.clone() }] {
+            *e.config.write().unwrap() = off;
+            ask_server_once(&e, &server, &mut asked).await.unwrap();
+        }
+        assert!(log.lock().unwrap().is_empty());
+        *e.config.write().unwrap() = config;
+        ask_server_once(&e, &server, &mut asked).await.unwrap();
+        // The one of five minutes ago may still be on: it isn't asked about.
+        assert_eq!(ids.map(result), [Some("won".to_string()), None, None]);
+        assert_eq!((open(), e.replay_results.load(Ordering::Relaxed)), (vec![began[1]], 2));
+        assert!(!log.lock().unwrap().iter().any(|p| p.contains(&format!("{:016x}", began[1]))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

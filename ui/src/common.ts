@@ -66,8 +66,8 @@ export interface Medal { name: string; times: number }
 export interface Note { tone: "good" | "bad" | "plain"; text: string }
 export interface MedalStat { name: string; count: number; best: number; match_id: number; at: string }
 export type Result = "won" | "lost" | null;
-/** Who said so: you, or the replay the game saved. */
-export type ResultFrom = "you" | "replay" | null;
+/** Who said so: you, the replay the game saved, or the game's server. */
+export type ResultFrom = "you" | "replay" | "server" | null;
 
 export interface Tier {
   status: TierStatus; my_br: number | null; top_min: number | null; top_max: number | null;

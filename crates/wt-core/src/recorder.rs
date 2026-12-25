@@ -27,15 +27,32 @@ pub struct MatchRow {
     pub kills: i64,
     pub deaths: i64,
     pub tier_label: Option<String>,
-    /// "won" or "lost": as you marked it, or as the game's replay says.
+    /// "won" or "lost": as you marked it, or as the game's replay or its server says.
     pub result: Option<String>,
-    /// "you" or "replay".
+    /// "you", "replay" or "server".
     pub result_from: Option<String>,
+    /// It has no result yet, and the game's server may still tell.
+    pub open: bool,
     /// Medals you got.
     pub medals: i64,
     /// The place it was on, and its name ("Map 12" while it has none).
     pub map: Option<String>,
     pub map_name: Option<String>,
+}
+
+/// A finished battle without a result, which the game's server could still tell.
+const OPEN: &str = "(session IS NOT NULL AND silent IS NULL AND result IS NULL AND result_from IS NULL AND ended_at IS NOT NULL)";
+
+/// A battle on the game's server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub number: u64,
+    /// Your team in it.
+    pub team: i64,
+    /// Seconds since 1970.
+    pub started: i64,
+    /// How long you were in it.
+    pub played_s: f64,
 }
 
 /// See [`Recorder::past_lineup`].
@@ -248,10 +265,11 @@ impl Recorder {
         add_column(&db, "samples", "map TEXT")?;
         // The highest BR seen against you and, when you set it, your lineup's own BR.
         // Won or lost and who said so ("you", also when you took the mark off, or
-        // "replay"), the last thing the game's mission status said, and the map most of
+        // "replay" or "server"), the last thing the game's mission status said, and the map most of
         // the battle was on. From the replay: your lineup (vehicle ids, with commas), its
-        // BR and the highest BR in the battle.
-        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "result_from TEXT", "game_status TEXT", "map TEXT", "lineup TEXT", "real_br REAL", "real_top REAL"] {
+        // BR, the highest BR in the battle and, when it didn't say who won, the battle's
+        // number on the game's server and your team; `silent`: the server doesn't say either.
+        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "result_from TEXT", "game_status TEXT", "map TEXT", "lineup TEXT", "real_br REAL", "real_top REAL", "session INTEGER", "team INTEGER", "silent INTEGER"] {
             add_column(&db, "matches", column)?;
         }
         db.execute_batch(
@@ -700,6 +718,37 @@ impl Recorder {
         Ok(n > 0)
     }
 
+    /// The battle's number on the game's server and your team in it: its replay on this PC
+    /// ends before the battle did.
+    pub fn set_session(&self, id: i64, session: u64, team: i64) -> Result<()> {
+        self.db.execute("UPDATE matches SET session = ?2, team = ?3 WHERE id = ?1", params![id, session as i64, team])?;
+        Ok(())
+    }
+
+    /// The battles the game's server could still tell who won, newest first. One you
+    /// started the app again in is on record twice, and here once.
+    pub fn open_sessions(&self) -> Result<Vec<Session>> {
+        let mut q = self.db.prepare(&format!(
+            "SELECT session, team, min(CAST(strftime('%s', started_at) AS INTEGER)), total(duration_s) FROM matches
+             WHERE {OPEN} GROUP BY session ORDER BY max(id) DESC",
+        ))?;
+        let rows = q.query_map([], |r| {
+            Ok(Session { number: r.get::<_, i64>(0)? as u64, team: r.get(1)?, started: r.get(2)?, played_s: r.get(3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What the game's server said of a battle: won, lost, or `None`, that it doesn't
+    /// say. What you marked stays. How many battles on record that settled.
+    pub fn set_server_result(&self, session: u64, won: Option<bool>) -> Result<usize> {
+        let result = won.map(|w| if w { "won" } else { "lost" });
+        let sql = match result {
+            Some(_) => format!("UPDATE matches SET result = ?2, result_from = 'server' WHERE session = ?1 AND {OPEN}"),
+            None => format!("UPDATE matches SET silent = 1, result = ?2 WHERE session = ?1 AND {OPEN}"),
+        };
+        Ok(self.db.execute(&sql, params![session as i64, result])?)
+    }
+
     /// What `/mission.json` said last while the battle ran. Kept to find out whether
     /// it can be trusted to tell a win; nothing reads it yet.
     pub fn set_game_status(&self, id: i64, status: &str) -> Result<()> {
@@ -763,7 +812,7 @@ impl Recorder {
                  result,
                  (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND e.by_me = 1 AND e.action = 'achievement'),
                  map,
-                 CASE WHEN result IS NULL THEN NULL ELSE coalesce(result_from, 'you') END, real_br, real_top
+                 CASE WHEN result IS NULL THEN NULL ELSE coalesce(result_from, 'you') END, real_br, real_top, {OPEN}
                FROM matches WHERE ?2 IS NULL OR id = ?2 ORDER BY id DESC LIMIT ?1"#,
         ))?;
         let names = self.map_names()?;
@@ -786,6 +835,7 @@ impl Recorder {
                 map_name: map.as_ref().and_then(|k| names.get(k).cloned()),
                 map,
                 result_from: r.get(12)?,
+                open: r.get(15)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1058,6 +1108,37 @@ mod tests {
         assert_eq!(r.match_row(m[0]).unwrap().unwrap().tier_label.as_deref(), Some("Uptier: +0.3 (match top 10.0)"));
         let s = &r.by_br().unwrap()[0];
         assert_eq!((s.br, s.battles, s.uptiered, s.full), (9.7, 4, 4, 0));
+    }
+
+    #[test]
+    fn the_server_only_fills_what_is_still_open() {
+        let r = Recorder::in_memory().unwrap();
+        let m: Vec<i64> = (0..6).map(|_| r.start_match(Some("tank"), "Carlos").unwrap()).collect();
+        for id in &m[..5] {
+            r.end_match(*id, 300.0, None).unwrap();
+        }
+        // The first two are the same battle. The last one is still on.
+        for (id, n) in m.iter().zip([u64::MAX - 7, u64::MAX - 7, 2, 3, 4, 5]) {
+            r.set_session(*id, n, 2).unwrap();
+        }
+        let open = || r.open_sessions().unwrap().iter().map(|s| s.number).collect::<Vec<_>>();
+        assert_eq!(open(), [4, 3, 2, u64::MAX - 7]);
+        assert_eq!((r.open_sessions().unwrap()[3].played_s, r.open_sessions().unwrap()[0].team), (600.0, 2));
+        r.set_result(m[2], Some("lost")).unwrap();
+        // Marked and taken off again: you want it without a result.
+        r.set_result(m[3], Some("won")).unwrap();
+        r.set_result(m[3], None).unwrap();
+        assert_eq!(open(), [4, u64::MAX - 7]);
+        assert_eq!([u64::MAX - 7, 2, 3].map(|n| r.set_server_result(n, Some(true)).unwrap()), [2, 0, 0]);
+        let row = |id: i64| r.match_row(id).unwrap().unwrap();
+        assert_eq!((row(m[1]).result.as_deref(), row(m[1]).result_from.as_deref(), row(m[1]).open), (Some("won"), Some("server"), false));
+        assert_eq!((row(m[2]).result.as_deref(), row(m[3]).result), (Some("lost"), None));
+        // It doesn't say: not asked again, and still yours to mark.
+        assert!(row(m[4]).open);
+        assert_eq!([r.set_server_result(4, None).unwrap(), r.set_server_result(4, Some(true)).unwrap()], [1, 0]);
+        assert_eq!((row(m[4]).open, row(m[4]).result, open()), (false, None, vec![]));
+        r.set_result(m[4], Some("won")).unwrap();
+        assert_eq!(row(m[4]).result_from.as_deref(), Some("you"));
     }
 
     #[test]

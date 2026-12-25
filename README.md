@@ -2,7 +2,7 @@
 
 A War Thunder companion app that reads the telemetry the game serves on
 `http://127.0.0.1:8111` while it's running and, once a battle is over, who won it and with
-which lineups from the replay the game saved. **Nothing else**: it never injects code, reads game memory or modifies
+which lineups from the replay the game saved (or, if you left early, from the game's own server). **Nothing else**: it never injects code, reads game memory or modifies
 game files.
 
 Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop app).
@@ -27,8 +27,8 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
 | 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
 | 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
-| 🏁 | **Won or lost**: read from the replay the game saves of each battle you stay in to the end, or marked with one click. Filter your battles by it, and get your win rate per vehicle, map and time of day | Live tab · Matches tab |
-| 🏳️ | **Nations**: your lineups and vehicles by nation, with pictures, K/D and wins for each lineup and K/D for each vehicle in it | Stats tab |
+| 🏁 | **Won or lost**: read from the replay the game saves of each battle, and from the game's own server when you left before the end, or marked with one click. Filter your battles by it, and get your win rate per vehicle, map and time of day | Live tab · Matches tab |
+| 🏳️ | **Nations**: a menu of flags like the game's. Pick a nation for your lineups, each with its K/D, battles and wins, and the K/D and picture of every vehicle in it | Stats tab |
 | 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
@@ -50,6 +50,9 @@ WT Companion is designed to stay on the right side of that line:
 - From the game's replay files it takes when the battle began, who won, **your** lineup with
   its BR, and the highest BR in the battle (a number, not whose), and only after the battle.
   It never changes them, and **Settings → App** turns it off.
+- When you leave a battle early, that file doesn't say who won. Once the battle is over the
+  companion reads it from the replay the game's own server publishes for everyone. It keeps
+  who won and nothing else, and never asks while you are in a battle.
 - The tactical map is on a second screen, and it shows exactly what the minimap shows.
   The only things added are ThunderSpots' community statistics and the numbers of
   WarDevOps' positions: fixed places per spawn, the same for everyone, never anything

@@ -479,33 +479,45 @@ canvas.seekable { cursor: crosshair; }
 .playhead { position: absolute; left: 0; top: 38px; bottom: 28px; width: 1px; background: var(--fg); pointer-events: none; }
 .playhead[hidden] { display: none; }
 
-/* Nations: lineups, each a row of its vehicles, then every vehicle you drove. The
-   pictures stand on the page itself, with nothing around them. */
+/* Nations: the game's row of flags, the open one lit like the open item of the
+   menu; then each lineup as its figures over a bar of slots. */
+.nations { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px; padding: 16px 0 24px; }
+.nations button { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 14px 4px 10px; border: 1px solid var(--ln); background: none; color: var(--mu); font: 600 14px/20px var(--sans); cursor: pointer; transition: color .15s ease, border-color .15s ease; }
+.nations .flag { display: block; width: 48px; height: 32px; margin-bottom: 10px; outline: 1px solid rgb(255 255 255 / .16); outline-offset: -1px; transition: opacity .15s ease; }
+.nations small { font: 400 12px/18px var(--mono); color: var(--mu); }
+.nations button:hover { color: var(--fg); border-color: var(--ln2); }
+.nations .none .flag { opacity: .35; }
+.nations .none:hover .flag, .nations .none[aria-pressed="true"] .flag { opacity: 1; }
+.nations [aria-pressed="true"] { border-color: var(--fg); background: url(/dither.png) right -44px bottom -20px / 240px 152px no-repeat #0a0a0a; color: var(--fg); }
+.nations [aria-pressed="true"] small { color: var(--fg); }
 .nation ul { list-style: none; padding: 0; }
-.nation .part { margin-top: 36px; }
+.nation .part { margin-top: 40px; }
 .nation h3 { padding-bottom: 10px; border-bottom: 1px solid var(--ln); font: 600 16px/24px var(--sans); }
 .nation h3 span { margin-left: 6px; font: 400 13px/20px var(--mono); color: var(--mu); }
-.nation p.fig { font-size: 20px; line-height: 26px; letter-spacing: -.01em; }
-.nation .fig small { margin-left: 6px; font: 400 12px/18px var(--mono); letter-spacing: 0; color: var(--mu); }
+.nation .fig small { margin-left: 8px; font: 400 12px/18px var(--mono); letter-spacing: 0; color: var(--mu); }
 .nation .did { font-size: 12px; line-height: 18px; color: var(--mu); }
-.lineups > li { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px 28px; padding: 20px 0; border-bottom: 1px solid var(--ln); }
-.lineups > li[hidden], .car[hidden] { display: none; }
-.lineups .sum .fig:first-child { font-size: 32px; line-height: 36px; letter-spacing: -.02em; }
-.lineups .sum .fig + .fig { margin-top: 8px; }
-.lineups .also { margin-top: 14px; }
-.cars { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 24px 20px; }
-.cars.all { padding-top: 20px; }
-.car { min-width: 0; }
-.car img { display: block; width: 100%; height: auto; margin-bottom: 6px; }
-.car .who { font: 600 14px/20px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.car.unused img { opacity: .4; }
-.car.unused .who { color: var(--mu); }
+.lineups > li { padding: 20px 0 24px; border-bottom: 1px solid var(--ln); }
+.lineups > li[hidden], .slot[hidden] { display: none; }
+.lineups .sum { display: grid; grid-template-columns: 1fr 1.7fr 1fr 1fr; gap: 12px 20px; margin-bottom: 16px; }
+.lineups .sum .fig { display: block; margin-top: 2px; font-size: 26px; line-height: 32px; letter-spacing: -.02em; }
+.lineups .also { margin-top: 12px; }
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
+.slots.all { padding-top: 16px; }
+.slot { min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--ln); }
+.slot img { display: block; width: 100%; height: auto; margin: 4px 0 8px; }
+.slot .who { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font: 600 14px/20px var(--sans); }
+.slot .who span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .who b { font: 400 13px/20px var(--mono); color: var(--mu); }
+.slot p.fig { font-size: 20px; line-height: 26px; letter-spacing: -.01em; }
+.slot.unused img { opacity: .4; }
+.slot.unused .who { color: var(--mu); }
+@container page (max-width: 860px) { .nations { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @container page (max-width: 620px) {
-  .lineups > li { grid-template-columns: minmax(0, 1fr); }
-  .lineups .sum { display: grid; grid-template-columns: auto 1fr; gap: 0 24px; align-items: baseline; }
-  .lineups .sum .fig + .fig { margin-top: 0; }
-  .lineups .sum .did { grid-column: 1 / -1; }
-  .cars { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 20px 16px; }
+  .nations .flag { width: 42px; height: 28px; }
+  .nations small span { display: none; }
+  .nation .figs .fig small, .lineups .sum .fig small { display: block; margin-left: 0; white-space: normal; }
+  .lineups .sum { grid-template-columns: 1fr 1fr; }
+  .slots { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
 
 .lead { margin-top: 18px; font: 700 22px/28px var(--sans); letter-spacing: -.02em; text-wrap: balance; }

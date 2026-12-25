@@ -229,7 +229,7 @@ Done on Windows since then (2026-12-11):
   - `met.rs`: two recordings that share 8 or more players are the same battle (the app was restarted in it).
   - `history.rs`: `debrief` says at most 5 things, each against your own earlier battles and only with enough of them.
     Kills are credited to the vehicle that made them; the feed may shorten its name (`killfeed::short_for`).
-  - Won or lost (`matches.result`) comes from the game's replay or a click, see 0.3.4 below. `/mission.json` is undocumented
+  - Won or lost (`matches.result`) comes from the game's replay, its server or a click, see 0.3.4 below. `/mission.json` is undocumented
     and says "fail" in the hangar, so it's only stored (`matches.game_status`) to look at later, never shown.
   - `matches.map` is the map you drove on, not the air map a plane switches to. Places are keys grouped by picture
     (`maps.picture`, a hash) or by name.
@@ -263,15 +263,26 @@ Done on Windows since then (2026-12-11):
   a binary BLK block with `status` ("success" / "fail"). Leave before the end and there is no `status`: 75 of 100 real replays, and the
   same battles are the ones without the medals the game gives at the end (70 of 70 checked). The game keeps the last 100 or so.
   - A replay is matched to the battle it shares over half its time with. Read at start, 1 and 31 s after a battle, and when settings are saved.
-  - `matches.result_from`: "you" or "replay". What the user marked, or unmarked, is never replaced.
+  - `matches.result_from`: "you", "replay" or "server". What the user marked, or unmarked, is never replaced.
   - `Snapshot.replay_results` goes up when battles were marked, and the pages ask again.
   - The block also has every player's entry (`uiScriptsData/playersInfo`: `rank`, `mrank`, `crafts`). Yours is found by
     `authorUserId`; of the others only the highest `mrank` is taken. Never read a replay during a battle.
+  - Battles left early (0.3.7, `server_replays.rs`, `ask_server` in `engine.rs`): the header has the battle's number at 0x2dc (u64), and
+    `https://wt-game-replays.warthunder.com/<16 hex digits>/<4 digits>.wrpl` serves the whole battle in parts of some 45 s, without a login
+    (it redirects to a CDN; use GET with `Range`, HEAD fails). Part 0 appears ten minutes after the start, the rest seconds after the end.
+    The last part's block lists players and teams, and its `status` is always "success": it says nothing. The winners are the players with
+    the hidden award `hidden_win_streak` (place in the results as u32, then the name's length, then the name) in the Zstandard recording of
+    the last part, or of the odd one before it. Checked on 25 battles with a known result: 25 right.
+    Marks for both teams, or none (a draw): no result, and `matches.silent` so it isn't asked again.
+    1.5 s between requests (faster gives 429), never during a battle, and given up after 3 days. Tests use their own server on a free port:
+    don't point them at the real one.
   - Never put a real replay in the repo: it holds players' names and ids. The tests build their own.
 - Nations (`nations.rs`, `GET /api/nations`, `ui/src/nations.ts`): a battle belongs to the nation of its lineup (the replay's, or what you
   spawned when there is none). Lineups are the same with the same vehicles at the same BR, so guided weapons make another one. A kill goes
   to the vehicle of that battle the feed's name fits best; what you drove outside the lineup is only listed if you did something in it.
   Pictures: `static.encyclopedia.warthunder.com/images/<id in lower case>.png`, loaded by the page itself (`vehicle_pictures` in Settings), never kept.
+  Flags: the game's, from `gui_skin/country_<nation>.svg` on the same host (the user wants these, the old German one included), never
+  put in the repo; `ui/src/flags.ts` has plain drawings of our own for when they don't load.
 - Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
   starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the
   instruments. So the list stands beside the column and ends by 60 %.

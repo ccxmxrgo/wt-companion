@@ -46,6 +46,8 @@ pub struct Config {
     pub vehicle_pictures: bool,
     /// Read who won from the replay the game saves of each battle.
     pub replay_results: bool,
+    /// Ask the game's server who won the battles you left before the end.
+    pub server_results: bool,
     /// Where those replays are. Empty: the companion looks for the game itself.
     pub replay_dir: String,
 }
@@ -74,6 +76,7 @@ impl Default for Config {
             prints: true,
             vehicle_pictures: true,
             replay_results: true,
+            server_results: true,
             replay_dir: String::new(),
         }
     }

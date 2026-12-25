@@ -332,7 +332,9 @@ async fn match_notes(State(e): State<Engine>, Path(id): Path<i64>) -> ApiResult 
     let r = e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
     let m = r.match_row(id).map_err(err)?.ok_or((StatusCode::NOT_FOUND, "no such match".into()))?;
     let (notes, medals) = (r.debrief(id).map_err(err)?, r.match_medals(id).map_err(err)?);
-    Ok(Json(json!({"result": m.result, "result_from": m.result_from, "map_name": m.map_name, "notes": notes, "medals": medals})).into_response())
+    let cfg = e.config();
+    let asking = m.open && cfg.replay_results && cfg.server_results;
+    Ok(Json(json!({"result": m.result, "result_from": m.result_from, "asking": asking, "map_name": m.map_name, "notes": notes, "medals": medals})).into_response())
 }
 
 #[derive(Deserialize)]

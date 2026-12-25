@@ -30,4 +30,6 @@ webhook, a smart-light webhook, a chat translator, or ThunderSpots map statistic
 The updater downloads release files from GitHub, and "Refresh BR data" downloads public
 vehicle data from the War Thunder datamine on GitHub. The dashboard loads pictures from
 wardevops.github.io (positions on a map) and from the War Thunder Wiki (vehicles you
-drove); each has a switch in Settings. No other data leaves your computer.
+drove). For a battle you left before its end, the app asks the game's own replay server
+(wt-game-replays.warthunder.com) who won, sending only the battle's number. Each of these
+has a switch in Settings. No other data leaves your computer.

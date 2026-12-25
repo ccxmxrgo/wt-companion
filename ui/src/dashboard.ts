@@ -6,6 +6,7 @@ import {
   type Snapshot, type SpotsView, type TeamTop, type Threat, type Tier, type UpdateInfo,
 } from "./common";
 import { drawHeat, Past } from "./past";
+import { flag } from "./flags";
 import { nationsHtml, type Nations } from "./nations";
 import { Prints, recognise } from "./prints";
 import { progressHtml, type Progress } from "./progress";
@@ -693,7 +694,8 @@ function renderThreats(v: LiveView) {
 }
 
 /** Notes, medals and result of a finished battle, asked for once. */
-type Finished = { result: Result; result_from: ResultFrom; map_name: string | null; notes: Note[]; medals: MedalStat[] };
+/** `asking`: you left before the end, and the game's server hasn't said yet who won. */
+type Finished = { result: Result; result_from: ResultFrom; asking: boolean; map_name: string | null; notes: Note[]; medals: MedalStat[] };
 const finished = new Map<number, Finished>();
 const asked = new Set<number>();
 function finishedOf(id: number | null): Finished | null {
@@ -707,11 +709,13 @@ function finishedOf(id: number | null): Finished | null {
   return null;
 }
 const notesHtml = (list: Note[]) => list.length ? `<ul class="notes">${list.map((n) => `<li data-tone="${n.tone}">${esc(clean(n.text))}</li>`).join("")}</ul>` : "";
-/** Read from the game's replay, or yours to say when you left before the end. What
- *  stands before the buttons never changes, so a second click lands where the first did. */
-const resultHtml = (id: number, r: Result, from: ResultFrom) => info?.is_local
-  ? `<div class="outcome" role="group" aria-label="How the battle ended"><span class="lab">How did it end?</span>${resultButtons(id, r, ["Won", "Lost"], "btn small")}${from === "replay" ? `<span class="muted">From the game's replay</span>` : ""}</div>`
-  : r ? `<p class="killed"><span class="lab">Result</span> ${r === "won" ? "Won" : "Lost"}</p>` : "";
+/** Read from the game's replay, or its server when you left before the end, or yours to say.
+ *  What stands before the buttons never changes, so a second click lands where the first did. */
+const saidBy = ({ result: r, result_from: from, asking }: Finished) =>
+  r && from === "replay" ? "From the game's replay" : r && from === "server" ? "From the game's server" : !r && asking ? "Waiting for the game's server" : "";
+const resultHtml = (id: number, f: Finished) => info?.is_local
+  ? `<div class="outcome" role="group" aria-label="How the battle ended"><span class="lab">How did it end?</span>${resultButtons(id, f.result, ["Won", "Lost"], "btn small")}${saidBy(f) ? `<span class="muted">${saidBy(f)}</span>` : ""}</div>`
+  : f.result ? `<p class="killed"><span class="lab">Result</span> ${f.result === "won" ? "Won" : "Lost"}</p>` : "";
 const resultButtons = (id: number, r: Result, words: [string, string], cls: string, of = "") => (["won", "lost"] as const).map((x, i) =>
   `<button type="button" class="${cls}${r === x ? " primary" : ""}" data-result="${x}" data-id="${id}" aria-pressed="${r === x}"${of ? ` title="${i ? "Lost" : "Won"}" aria-label="${i ? "Lost" : "Won"}, ${of}"` : ""}>${words[i]}</button>`).join("");
 
@@ -726,13 +730,13 @@ document.addEventListener("click", async (e) => {
     await api(`/api/matches/${id}/result`, { method: "POST", body: JSON.stringify({ result }) });
     const from: ResultFrom = result ? "you" : null;
     const f = finished.get(id);
-    if (f) Object.assign(f, { result, result_from: from });
+    if (f) Object.assign(f, { result, result_from: from, asking: false });
     const row = battles.find((m) => m.id === id);
     if (row) Object.assign(row, { result, result_from: from });
     const cell = document.querySelector(`tr[data-id="${id}"] td.res`);
     if (cell && row) cell.outerHTML = resCell(row);
     const box = document.getElementById("mt-result");
-    if (box) box.innerHTML = resultHtml(id, result, from);
+    if (box && f) box.innerHTML = resultHtml(id, f);
     if (tab === "live") renderLive();
     // The button was drawn again: keep the keyboard on it.
     if (focused) document.querySelector<HTMLElement>(`[data-result="${b.dataset.result}"][data-id="${id}"]`)?.focus();
@@ -749,8 +753,9 @@ async function resultsAgain() {
     if (tab !== "matches") return;
     battles = await api<MatchRow[]>(ALL_BATTLES);
     if (document.getElementById("mt-list")) listBattles();
-    const box = document.getElementById("mt-result"), m = battles.find((x) => x.id === pendingMatch);
-    if (box && m && !liveMatch(m.id)) box.innerHTML = resultHtml(m.id, m.result, m.result_from);
+    const box = document.getElementById("mt-result"), id = pendingMatch;
+    const f = id == null ? null : finished.get(id);
+    if (box && f && id != null && !liveMatch(id)) box.innerHTML = resultHtml(id, f);
   } catch { /* they show the next time the page opens */ }
 }
 
@@ -783,7 +788,7 @@ function renderSide(s: Snapshot, v: LiveView) {
       ${cell("Deaths", has ? String(v.deaths) : "—")}
       ${cell("Time", has ? mmss(v.time) : "—")}
     </div>`;
-  patch("lv-battle", `${figs}${done ? notesHtml(done.notes.filter((n) => !aboutUsual(n))) : ""}${killedBy}${medals}${done && v.matchId != null ? resultHtml(v.matchId, done.result, done.result_from) : ""}${totals}`);
+  patch("lv-battle", `${figs}${done ? notesHtml(done.notes.filter((n) => !aboutUsual(n))) : ""}${killedBy}${medals}${done && v.matchId != null ? resultHtml(v.matchId, done) : ""}${totals}`);
   renderSpots(s, v);
   const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
@@ -910,7 +915,11 @@ app.addEventListener("click", (e) => {
   document.querySelector<HTMLElement>(`[data-nation="${nation}"]`)?.focus({ preventScroll: true });
 });
 // No internet, or a vehicle the wiki has no picture of: the words are enough.
-app.addEventListener("error", (e) => { if ((e.target as HTMLElement).matches?.(".car img")) (e.target as HTMLElement).style.visibility = "hidden"; }, true);
+app.addEventListener("error", (e) => {
+  const img = e.target as HTMLElement;
+  if (img.dataset?.flag) img.outerHTML = flag(img.dataset.flag);
+  else if (img.matches?.(".slot img")) img.style.visibility = "hidden";
+}, true);
 
 async function renderStats() {
   app.innerHTML = loading();
@@ -961,12 +970,13 @@ async function renderStats() {
   const vehicles = s.per_vehicle.filter((v) => v.matches > 0 && !junk(v.vehicle));
   caption(`${s.matches} battle${s.matches === 1 ? "" : "s"} on record`);
   app.innerHTML = `<div class="stack">
+    <section class="plate nation" id="st-nations"></section>
     <div class="cols two">
       <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="in"><div class="figs big three">
         ${cell("Battles", String(s.matches))}
         ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
         ${cell("K/D", kd(s.kills, s.deaths))}
-      </div><p class="session">${s.kills} kills, ${s.deaths} deaths. ${ended.length ? `Won ${won} of the ${plural(ended.length, "battle")} with a result (${Math.round((won / ended.length) * 100)}%). A battle you leave early has none until you mark it.` : "Stay to the end of a battle, or mark it won or lost, and your win rate shows here."}</p></div></section>
+      </div><p class="session">${s.kills} kills, ${s.deaths} deaths. ${ended.length ? `Won ${won} of the ${plural(ended.length, "battle")} with a result (${Math.round((won / ended.length) * 100)}%). The others are yours to mark.` : "Your win rate shows here once a battle has a result."}</p></div></section>
       <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2></div>
         ${called
           ? `<div class="in"><div class="figs big three">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Not uptiered", pct(n("down")), "%", n("down") ? "good" : "")}</div>
@@ -974,7 +984,6 @@ async function renderStats() {
           : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
       </section>
     </div>
-    <section class="plate nation" id="st-nations"></section>
     <section class="plate scrollx"><div class="head"><h2 class="h">By battle rating</h2></div>
       ${s.by_br.length
         ? `<table><thead><tr><th>BR</th><th></th><th class="num">Battles</th><th class="num">K/D</th>${ended.length ? `<th class="num">Won</th>` : ""}<th class="num">Uptiered</th><th class="num">Full uptier</th></tr></thead>
@@ -1245,6 +1254,7 @@ async function showMatch(id: number) {
     return;
   }
   if (gone.signal.aborted || tab !== "matches") return;
+  finished.set(id, f);
   const air = d.match.army === "air";
   const m = d.match;
   const feed = d.events.filter((e) => e.action !== "achievement");
@@ -1262,7 +1272,7 @@ async function showMatch(id: number) {
       ${notesHtml(f.notes)}
       ${f.medals.length ? `<p class="killed"><span class="lab">Medals</span> ${f.medals.map((x) => `${vname(x.name)}${x.count > 1 ? ` <span class="muted">×${x.count}</span>` : ""}`).join(", ")}</p>` : ""}
       ${m.tier_label ? `<p class="killed"><span class="lab">Verdict</span> ${esc(clean(m.tier_label))}</p>` : ""}
-      <div id="mt-result">${liveMatch(id) ? "" : resultHtml(id, f.result, f.result_from)}</div></div>
+      <div id="mt-result">${liveMatch(id) ? "" : resultHtml(id, f)}</div></div>
     </section>
     <section class="plate"><div class="head"><h2 class="h">${track ? "Replay" : "Kill feed"}</h2>${info?.is_local && m.map && /^Map \d+$/.test(f.map_name ?? "") ? `<button type="button" class="btn small" data-name-map="${m.map}">Name this map</button>` : ""}</div><div class="in">
       ${track ? "" : `<p class="dim">No positions were recorded in this battle, so there is no replay.</p>`}
@@ -1453,8 +1463,9 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("auto_update", "Update by itself", "check", "Installs a new version when you open the app or close the game, never during a battle. Off: the app only tells you, with a button to install it."),
     field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
     field("prints", "In-game pictures from WarDevOps", "check", "In Ground RB, shows what good positions look like on the maps WarDevOps has pictures for. They load from wardevops.github.io (about 1.5 MB each, only the ones on screen); nothing about you is sent."),
-    field("vehicle_pictures", "Vehicle pictures from the War Thunder Wiki", "check", "In Stats, shows a picture of each vehicle you drove. They load from warthunder.com's wiki (about 0.1 MB each, only the ones on screen); only the vehicle's name is sent."),
+    field("vehicle_pictures", "Vehicle pictures from the War Thunder Wiki", "check", "In Stats, shows the game's nation flags and a picture of each vehicle you drove. They load from warthunder.com's wiki (about 0.1 MB each, only the ones on screen); only the vehicle's name is sent."),
     field("replay_results", "Results and lineups from the game's replays", "check", "When a battle ends, reads from the replay the game saved who won, which lineup you took and the battle's highest BR. Who won is only there if you stayed to the end. It never changes the files, or a result you marked."),
+    field("server_results", "Who won the battles you leave early", "check", "The replay on this PC stops when you leave. Once the battle is over, asks the game's own server who won (wt-game-replays.warthunder.com, a few MB per battle, never while you are in one). Only the battle's number is sent. Needs the switch above."),
   ]],
   ["Alerts", [
     field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "Piston engines. The game's own warnings set it per aircraft; this is the start.", [], { min: 50, max: 150, step: 1 }),

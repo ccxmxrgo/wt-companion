@@ -17,6 +17,7 @@ pub mod nations;
 pub mod recorder;
 mod repair;
 pub mod replays;
+pub mod server_replays;
 pub mod tank;
 pub mod teams;
 pub mod testflight;
