@@ -52,6 +52,15 @@ pub fn picture_id(bytes: &[u8]) -> Option<String> {
     (bytes.len() > 20_000).then(|| format!("{:016x}", fnv1a(bytes)))
 }
 
+/// Which map the game is showing. Its own generation number is not enough: a ground
+/// battle switches between the map you drive on and the one planes use, and the
+/// number can stay the same (seen in real battles of 2026-12).
+pub fn screen_id(info: &MapInfo) -> i64 {
+    let text = format!("{:?} {:?} {:?} {:?} {:?} {:?}", info.map_generation, info.map_min, info.map_max, info.grid_zero, info.grid_steps, info.grid_size);
+    // It goes to the pages as a JSON number.
+    (fnv1a(text.as_bytes()) & 0xffff_ffff) as i64
+}
+
 /// The key for the map now on screen, or `None` until the game reports a map
 /// frame and at least one zone or airfield.
 pub fn map_key(info: &MapInfo, objs: &[MapObj]) -> Option<String> {

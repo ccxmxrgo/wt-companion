@@ -192,6 +192,7 @@ main:focus { outline: none; }
 .stack { min-width: 0; }
 
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 32px; padding: 14px 16px; border: 1px solid var(--fg); }
+#lv-notice .notice { margin-bottom: 32px; }
 .notice p { flex: 1; min-width: 26ch; }
 .notice details { flex-basis: 100%; color: var(--mu); }
 .notice summary { cursor: pointer; }
@@ -222,12 +223,13 @@ main:focus { outline: none; }
 .verdict .v .n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .verdict .dot { background: var(--vc); }
 .verdict[data-state="part"] .dot { background: none; box-shadow: inset 0 0 0 .035em var(--vc); }
-.verdict[data-state="up"]:not(.ended) .n { color: var(--vc); }
-.verdict[data-state="full"]:not(.ended) .v { color: var(--vc); }
+.verdict[data-state="up"] .n { color: var(--vc); }
+.verdict[data-state="full"] .v { color: var(--vc); }
 .verdict .proof { margin-top: 18px; max-width: 88ch; color: var(--mu); text-wrap: pretty; }
 /* Figures in cells, with a line between them. */
 .verdict .block, .figs.three { display: grid; border-block: 1px solid var(--ln); }
 .verdict .block { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(min-content, 1fr) minmax(0, 1fr); margin-top: 28px; }
+.verdict .block > :nth-child(3) .fig { white-space: nowrap; }
 .verdict .block > div, .figs.three > div { min-width: 0; padding: 14px 20px 16px; border-left: 1px solid var(--ln); }
 .verdict .block > :first-child, .figs.three > :first-child { padding-left: 0; border-left: 0; }
 .verdict .block > :last-child, .figs.three > :last-child { padding-right: 0; }
@@ -294,8 +296,11 @@ main:focus { outline: none; }
 .squares .fig small { margin-left: 4px; font: 400 12px/18px var(--mono); color: var(--mu); }
 .ownnote { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--ln2); white-space: pre-line; overflow-wrap: anywhere; }
 
-/* What is wrong with your tank */
-.cond { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; padding: 0; list-style: none; }
+/* Right now, under the headline: what is broken, what is overhead, what got you */
+.now { margin-top: 16px; min-height: 32px; }
+.now[hidden] { display: none; }
+.now .calm { padding: 6px 0; line-height: 20px; color: var(--mu); }
+.cond { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .cond li { padding: 5px 10px; border: 1px solid currentColor; font: 600 14px/20px var(--sans); font-variant-numeric: tabular-nums; }
 
 /* What stood out in a battle: a square says good, bad or neither. */
@@ -383,8 +388,13 @@ tr.sel { background: var(--ghost); }
 /* The vehicles take what the other columns leave, and shorten first. */
 table.battles { min-width: 860px; }
 table.battles td.map { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
-td.res.good { color: var(--green); }
-td.res.bad { color: var(--red); }
+td.res { white-space: nowrap; }
+/* Won or lost: two small letters, quiet until one is pressed. */
+.wl { width: 26px; height: 24px; padding: 0; border: 1px solid var(--ln2); background: none; color: var(--mu); font: 600 13px/22px var(--sans); cursor: pointer; }
+.wl + .wl { margin-left: 4px; }
+.wl:hover { color: var(--fg); border-color: var(--fg); }
+.wl.primary { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.short { display: none; }
 #mt-q { width: 200px; height: 34px; }
 #mt-army { margin-left: auto; }
 table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
@@ -416,6 +426,7 @@ table:is(.battles, .ranked) td.veh { width: 100%; max-width: 0; }
 .cols { display: grid; column-gap: 40px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
 .cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @container page (max-width: 960px) { .cols:not(.two), .cols.perf { grid-template-columns: 1fr; } }
+@container page (max-width: 1000px) { .cols.tables { grid-template-columns: 1fr; } }
 @container page (max-width: 700px) { .cols.two { grid-template-columns: 1fr; } }
 canvas.chart { width: 100%; height: 280px; margin-top: 16px; display: block; border: 1px solid var(--ln); }
 canvas.track { width: 100%; aspect-ratio: 1; display: block; border: 1px solid var(--ln); }
@@ -426,6 +437,9 @@ canvas.track { width: 100%; aspect-ratio: 1; display: block; border: 1px solid v
   .detail { grid-template-columns: 1fr; gap: 20px; }
   .detail .feed { height: auto; min-height: 0; max-height: 380px; }
 }
+.trackbox { position: relative; }
+.mapcap { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 4px 10px; border: 1px solid var(--ln2); background: var(--bg); color: var(--fg); font: 600 14px/20px var(--sans); animation: swap 1.6s ease-out; }
+@keyframes swap { 0%, 40% { background: var(--fg); color: var(--bg); } }
 /* The replay: play, the clock on a line, the time and the speed. */
 .player { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-top: 12px; }
 .player [data-play] { width: 84px; }
@@ -445,6 +459,7 @@ canvas.seekable { cursor: crosshair; }
 .playhead { position: absolute; left: 0; top: 38px; bottom: 28px; width: 1px; background: var(--fg); pointer-events: none; }
 .playhead[hidden] { display: none; }
 
+.lead { margin-top: 18px; font: 700 22px/28px var(--sans); letter-spacing: -.02em; text-wrap: balance; }
 /* Your form: a column per battle, kills up and deaths down from the line. */
 .form { display: flex; gap: 2px; height: 240px; margin-top: 20px; }
 .form a { flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: var(--top) var(--low); }
@@ -540,10 +555,10 @@ input[type="checkbox"]:checked::before { transform: translateX(20px); background
 }
 @container page (max-width: 600px) {
   table.battles :is(.map, .res) { display: none; }
-  /* Only the verdict's colour; its words are one tap away. */
-  table.battles :is(th.mm, .chip) { font-size: 0; letter-spacing: 0; }
-  table.battles .chip { gap: 0; }
-  .medals .best { display: none; }
+  /* The verdict in a word; the rest of it is one tap away. */
+  table.battles .long { display: none; }
+  table.battles .short { display: inline; }
+  :is(.medals .best, .more) { display: none; }
 }
 @container page (max-width: 760px) {
   .heat .heatgrid { grid-template-columns: 1fr; gap: 24px; }

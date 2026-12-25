@@ -64,10 +64,12 @@ export class Callouts {
     if (cfg.alerts) {
       const current = new Set<string>();
       for (const a of s.alerts) {
-        // A second enemy plane is news, the same one is not.
-        const key = a.code.startsWith("enemy_") ? a.text : a.code;
+        // A second enemy plane is news, the same one is not. A warning that turns
+        // critical is said again; one that calms down is not.
+        const key = a.code.startsWith("enemy_") ? a.text : `${a.code}/${a.level}`;
         current.add(key);
-        if (this.on.has(key) || now - (this.said.get(key) ?? -Infinity) < AGAIN_MS) continue;
+        const recent = (k: string) => this.on.has(k) || now - (this.said.get(k) ?? -Infinity) < AGAIN_MS;
+        if (recent(key) || recent(`${a.code}/critical`)) continue;
         this.said.set(key, now);
         say(clean(a.text), cfg.volume, a.level === "critical");
         critical ||= a.level === "critical";

@@ -7,6 +7,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use crate::config::strip_tag;
 use crate::killfeed::{short_for, tidy, FeedEvent};
 use crate::maps::{heat_cells, top_squares, Heat, MapFrame, MapSummary};
 
@@ -87,7 +88,13 @@ pub struct BrStat {
     /// "tank", "air" or "ship".
     pub army: String,
     pub br: f64,
-    /// Battles with a verdict.
+    /// Every battle at this BR, and how they went.
+    pub played: i64,
+    pub kills: i64,
+    pub deaths: i64,
+    pub won: i64,
+    pub lost: i64,
+    /// Those with a verdict.
     pub battles: i64,
     /// Something above your BR was seen; `full` of them at +1.0.
     pub uptiered: i64,
@@ -128,17 +135,25 @@ impl MapRow {
 
 /// What counts as your kill and your death, everywhere the same as on the Live tab:
 /// players only (an AI target has no vehicle in the feed), and a crash is a death.
-const MY_KILL: &str = "(by_me = 1 AND on_me = 0 AND action IN ('destroyed','shot_down') AND target_vehicle IS NOT NULL)";
-const MY_DEATH: &str = "((on_me = 1 AND action IN ('destroyed','shot_down')) OR (by_me = 1 AND action IN ('crashed','wrecked')))";
+/// The drones don't count either way (see [`crate::killfeed::DRONES`]).
+const MY_KILL: &str = "(by_me = 1 AND on_me = 0 AND action IN ('destroyed','shot_down') AND target_vehicle IS NOT NULL
+    AND target_vehicle NOT IN ('Recon Micro','UAV Raven''s Eye','MQ-1','Orion','Wing Loong I'))";
+const MY_DEATH: &str = "((on_me = 1 AND action IN ('destroyed','shot_down')
+        AND ifnull(target_vehicle, '') NOT IN ('Recon Micro','UAV Raven''s Eye','MQ-1','Orion','Wing Loong I'))
+    OR (by_me = 1 AND action IN ('crashed','wrecked')
+        AND actor_vehicle NOT IN ('Recon Micro','UAV Raven''s Eye','MQ-1','Orion','Wing Loong I')))";
+
+/// Your totals leave out the battle that is still on, like every list of battles does.
+const DONE: &str = "match_id IN (SELECT id FROM matches WHERE ended_at IS NOT NULL)";
 
 /// The map a battle was on. A plane in a ground battle moves to the air map, so there
 /// the map you drove on counts first (only aircraft have an altitude), then the one
 /// you were on longest.
-const MAIN_MAP: &str = "SELECT s.map FROM samples s WHERE s.match_id = matches.id AND s.map IS NOT NULL
+pub(crate) const MAIN_MAP: &str = "SELECT s.map FROM samples s WHERE s.match_id = matches.id AND s.map IS NOT NULL
     GROUP BY s.map ORDER BY sum(s.alt IS NULL) DESC, count(*) DESC LIMIT 1";
 
 /// `column` is a name and a type. Databases from before it was added get it here.
-fn add_column(db: &Connection, table: &str, column: &str) -> Result<()> {
+pub(crate) fn add_column(db: &Connection, table: &str, column: &str) -> Result<()> {
     let name = column.split(' ').next().unwrap_or(column);
     let has: bool = db.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?.exists([table, name])?;
     if !has {
@@ -153,6 +168,7 @@ impl Recorder {
             std::fs::create_dir_all(d)?;
         }
         let r = Self::init(Connection::open(path)?)?;
+        r.repair()?;
         // Before anything asks for a map: places are told apart by their pictures.
         r.learn_pictures()?;
         Ok(r)
@@ -250,6 +266,12 @@ impl Recorder {
         Ok(Self { db })
     }
 
+    /// Take back the kill feed recorded so far: it was the battle before's.
+    pub fn clear_events(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM events WHERE match_id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn start_match(&self, army: Option<&str>, player: &str) -> Result<i64> {
         self.db.execute(
             "INSERT INTO matches (started_at, army, player) VALUES (?1, ?2, ?3)",
@@ -273,34 +295,42 @@ impl Recorder {
         Ok(())
     }
 
-    /// How often you were uptiered at each BR, by the highest BR you spawned in
+    /// How your battles went at each BR, and how often you were uptiered there, by the highest BR you spawned in
     /// the battle (or the lineup BR you set). The lineup the app guesses is left
     /// out: a guess that is too high would hide uptiers.
     pub fn by_br(&self) -> Result<Vec<BrStat>> {
-        let mut q = self.db.prepare(
-            "SELECT army, COALESCE(lineup_br, (SELECT max(br) FROM match_vehicles v WHERE v.match_id = m.id)), top_seen, tier_label
+        let mut q = self.db.prepare(&format!(
+            "SELECT army, COALESCE(lineup_br, (SELECT max(br) FROM match_vehicles v WHERE v.match_id = m.id)), top_seen, tier_label, result,
+                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_KILL}),
+                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_DEATH})
              FROM matches m WHERE ended_at IS NOT NULL AND army IS NOT NULL",
-        )?;
-        let rows = q.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<String>>(3)?))
-        })?;
+        ))?;
+        let mut rows = q.query([])?;
         let mut out: Vec<BrStat> = vec![];
-        for row in rows {
-            let (army, br, top, label) = row?;
+        while let Some(r) = rows.next()? {
+            let (army, br, top): (String, Option<f64>, Option<f64>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let (label, result): (Option<String>, Option<String>) = (r.get(3)?, r.get(4)?);
             let Some(br) = br.map(|b| (b * 10.0).round() / 10.0) else { continue };
             // Battles from before `top_seen` was kept only have the verdict's words.
-            let Some(gap) = top.or_else(|| top_from_label(label.as_deref()?, br)).map(|t| t - br) else { continue };
+            let gap = top.or_else(|| top_from_label(label.as_deref()?, br)).map(|t| t - br);
             // More than +1.0 above what you spawned: your lineup had something higher, so its BR isn't known.
-            if gap > 1.05 {
+            if gap.is_some_and(|g| g > 1.05) {
                 continue;
             }
             let i = out.iter().position(|s| s.army == army && s.br == br).unwrap_or_else(|| {
-                out.push(BrStat { army, br, battles: 0, uptiered: 0, full: 0 });
+                out.push(BrStat { army, br, played: 0, kills: 0, deaths: 0, won: 0, lost: 0, battles: 0, uptiered: 0, full: 0 });
                 out.len() - 1
             });
-            out[i].battles += 1;
-            out[i].uptiered += i64::from(gap > 0.05);
-            out[i].full += i64::from(gap >= 0.95);
+            let s = &mut out[i];
+            s.played += 1;
+            s.kills += r.get::<_, i64>(5)?;
+            s.deaths += r.get::<_, i64>(6)?;
+            s.won += i64::from(result.as_deref() == Some("won"));
+            s.lost += i64::from(result.as_deref() == Some("lost"));
+            let Some(gap) = gap else { continue };
+            s.battles += 1;
+            s.uptiered += i64::from(gap > 0.05);
+            s.full += i64::from(gap >= 0.95);
         }
         out.sort_by(|a, b| b.army.cmp(&a.army).then(a.br.total_cmp(&b.br)));
         Ok(out)
@@ -330,6 +360,12 @@ impl Recorder {
         )?;
         let rows = q.query_map(params![vehicle_id, n as i64], |r| r.get::<_, String>(0))?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// How often this vehicle got you, in every battle so far.
+    pub fn deaths_to(&self, vehicle: &str) -> Result<u32> {
+        let sql = format!("SELECT count(*) FROM events WHERE on_me = 1 AND by_me = 0 AND actor_vehicle = ?1 AND {MY_DEATH}");
+        Ok(self.db.query_row(&sql, [vehicle], |r| r.get(0))?)
     }
 
     pub fn add_sample(&self, id: i64, s: &Sample) -> Result<()> {
@@ -608,15 +644,19 @@ impl Recorder {
     }
 
     fn match_rows(&self, limit: i64, only: Option<i64>) -> Result<Vec<MatchRow>> {
+        // A battle in which the game gave no instruments still names your vehicles in
+        // its kill feed.
         let mut q = self.db.prepare(&format!(
-            r#"SELECT m.id, m.started_at, m.ended_at, m.duration_s, m.army, m.tier_label,
-                 COALESCE((SELECT group_concat(vehicle_name, ', ') FROM match_vehicles v WHERE v.match_id = m.id), ''),
-                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_KILL}),
-                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_DEATH}),
-                 m.result,
-                 (SELECT count(*) FROM events e WHERE e.match_id = m.id AND e.by_me = 1 AND e.action = 'achievement'),
-                 m.map
-               FROM matches m WHERE ?2 IS NULL OR m.id = ?2 ORDER BY m.id DESC LIMIT ?1"#,
+            r#"SELECT id, started_at, ended_at, duration_s, army, tier_label,
+                 COALESCE((SELECT group_concat(vehicle_name, ', ') FROM match_vehicles v WHERE v.match_id = matches.id AND v.vehicle_id NOT LIKE 'dummy%'),
+                   (SELECT group_concat(v, ', ') FROM (SELECT DISTINCT CASE WHEN by_me = 1 THEN actor_vehicle ELSE target_vehicle END v
+                      FROM events e WHERE e.match_id = matches.id AND ({MY_KILL} OR {MY_DEATH}) ORDER BY t)), ''),
+                 (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND {MY_KILL}),
+                 (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND {MY_DEATH}),
+                 result,
+                 (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND e.by_me = 1 AND e.action = 'achievement'),
+                 map
+               FROM matches WHERE ?2 IS NULL OR id = ?2 ORDER BY id DESC LIMIT ?1"#,
         ))?;
         let names = self.map_names()?;
         let rows = q.query_map(params![limit, only], |r| {
@@ -695,20 +735,20 @@ impl Recorder {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let kills: i64 = self.db.query_row(
-            &format!("SELECT count(*) FROM events WHERE {MY_KILL}"),
+            &format!("SELECT count(*) FROM events WHERE {DONE} AND {MY_KILL}"),
             [],
             |r| r.get(0),
         )?;
         let deaths: i64 = self.db.query_row(
-            &format!("SELECT count(*) FROM events WHERE {MY_DEATH}"),
+            &format!("SELECT count(*) FROM events WHERE {DONE} AND {MY_DEATH}"),
             [],
             |r| r.get(0),
         )?;
 
         let mut q = self.db.prepare(&format!(
-            r#"WITH k AS (SELECT actor_vehicle v, count(*) n FROM events WHERE {MY_KILL} GROUP BY 1),
-                    d AS (SELECT CASE WHEN on_me = 1 THEN target_vehicle ELSE actor_vehicle END v, count(*) n FROM events WHERE {MY_DEATH} GROUP BY 1),
-                    m AS (SELECT vehicle_name v, count(DISTINCT match_id) n FROM match_vehicles GROUP BY 1),
+            r#"WITH k AS (SELECT actor_vehicle v, count(*) n FROM events WHERE {DONE} AND {MY_KILL} GROUP BY 1),
+                    d AS (SELECT CASE WHEN on_me = 1 THEN target_vehicle ELSE actor_vehicle END v, count(*) n FROM events WHERE {DONE} AND {MY_DEATH} GROUP BY 1),
+                    m AS (SELECT vehicle_name v, count(DISTINCT match_id) n FROM match_vehicles WHERE {DONE} GROUP BY 1),
                     names AS (SELECT v FROM k UNION SELECT v FROM d UNION SELECT v FROM m)
                SELECT names.v, COALESCE(m.n, 0), COALESCE(k.n, 0), COALESCE(d.n, 0)
                FROM names LEFT JOIN k ON k.v = names.v LEFT JOIN d ON d.v = names.v LEFT JOIN m ON m.v = names.v
@@ -722,7 +762,7 @@ impl Recorder {
         let killers = |sql: &str| -> Result<Vec<Killer>> {
             let mut q = self.db.prepare(sql)?;
             let v = q
-                .query_map([], |r| Ok(Killer { name: tidy(&r.get::<_, String>(0)?), count: r.get(1)?, vehicle: r.get(2)? }))?
+                .query_map([], |r| Ok(Killer { name: tidy(strip_tag(&r.get::<_, String>(0)?)), count: r.get(1)?, vehicle: r.get(2)? }))?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut out: Vec<Killer> = Vec::new();
             for k in v {
@@ -735,22 +775,18 @@ impl Recorder {
             out.truncate(15);
             Ok(out)
         };
-        let top_killers = killers(
+        let top_killers = killers(&format!(
             r#"SELECT actor, count(*) c,
                  (SELECT e2.actor_vehicle FROM events e2 WHERE e2.actor = e.actor AND e2.on_me = 1 GROUP BY 1 ORDER BY count(*) DESC LIMIT 1)
-               FROM events e WHERE on_me = 1 AND action IN ('destroyed','shot_down')
+               FROM events e WHERE on_me = 1 AND by_me = 0 AND {DONE} AND {MY_DEATH}
                GROUP BY actor ORDER BY c DESC"#,
-        )?;
-        let top_killer_vehicles = killers(
-            r#"SELECT actor_vehicle, count(*) c, NULL FROM events
-               WHERE on_me = 1 AND action IN ('destroyed','shot_down')
-               GROUP BY 1 ORDER BY c DESC"#,
-        )?;
-        let victims_vehicles = killers(
-            r#"SELECT target_vehicle, count(*) c, NULL FROM events
-               WHERE by_me = 1 AND action IN ('destroyed','shot_down') AND target_vehicle IS NOT NULL
-               GROUP BY 1 ORDER BY c DESC"#,
-        )?;
+        ))?;
+        let top_killer_vehicles = killers(&format!(
+            "SELECT actor_vehicle, count(*) c, NULL FROM events WHERE on_me = 1 AND by_me = 0 AND {DONE} AND {MY_DEATH} GROUP BY 1 ORDER BY c DESC",
+        ))?;
+        let victims_vehicles = killers(&format!(
+            "SELECT target_vehicle, count(*) c, NULL FROM events WHERE {DONE} AND {MY_KILL} GROUP BY 1 ORDER BY c DESC",
+        ))?;
 
         Ok(Stats {
             matches,
@@ -894,6 +930,16 @@ mod tests {
         let rows = r.matches(10).unwrap();
         assert_eq!(rows[0].kills, 1);
         assert_eq!(rows[0].vehicles, "P-51D-5");
+        // The battle you are in counts once it is over; the spawn screen's stand-in
+        // aircraft is no vehicle of yours.
+        let live = r.start_match(Some("air"), "Carlos").unwrap();
+        r.add_vehicle(live, "dummy_plane", "dummy_plane", None).unwrap();
+        r.add_event(live, 5.0, &k, "x", true, false).unwrap();
+        assert_eq!((r.stats().unwrap().kills, r.stats().unwrap().matches), (1, 1));
+        // Named by the feed, as long as the game's instruments don't say more.
+        assert_eq!(r.match_row(live).unwrap().unwrap().vehicles, "P-51D-5");
+        r.end_match(live, 60.0, None).unwrap();
+        assert_eq!((r.stats().unwrap().kills, r.stats().unwrap().matches), (2, 2));
     }
 
     #[test]
@@ -922,8 +968,10 @@ mod tests {
         // Newer ones keep the numbers, and a lineup BR set in Settings counts.
         battle(&[9.7], "Likely downtier: 40 vehicles seen, none above 10.3", Some((Some(10.0), None)));
         battle(&[9.7], "Likely top tier: 9 vehicles seen, none above 10.3", Some((Some(10.3), Some(10.3))));
-        let at = |br, battles, uptiered, full| BrStat { army: "tank".into(), br, battles, uptiered, full };
-        assert_eq!(r.by_br().unwrap(), [at(9.7, 5, 4, 2), at(10.3, 1, 0, 0)]);
+        let at = |br, played, battles, uptiered, full| BrStat {
+            army: "tank".into(), br, played, kills: 0, deaths: 0, won: 0, lost: 0, battles, uptiered, full,
+        };
+        assert_eq!(r.by_br().unwrap(), [at(9.7, 7, 5, 4, 2), at(10.3, 1, 1, 0, 0)]);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Derived flight values: energy height, turn rate, WEP timer, fuel and
 //! time-to-base, plus the alert rules built on them.
 
+use std::collections::VecDeque;
+
 use serde::Serialize;
 use wt_api::{Indicators, MapInfo, MapObj, Side, State};
 
@@ -43,6 +45,8 @@ pub struct FlightInfo {
     pub time_to_base_min: Option<f64>,
     /// Best climb speed here, learned from your own flights in this aircraft.
     pub climb: Option<crate::climb::ClimbAdvice>,
+    /// A helicopter: energy and climb speed say nothing about how to fly it.
+    pub heli: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
@@ -60,14 +64,26 @@ pub struct Alert {
     pub text: String,
 }
 
-/// Exponential moving average with a time constant.
 /// Above this heading change rate a sample is treated as a discontinuity.
 const MAX_TURN_DPS: f64 = 150.0;
 /// Samples further apart than this can't give a meaningful turn rate.
 const MAX_TURN_GAP_S: f64 = 2.0;
 /// Below this the radiator counts as shut for the overheat hint.
 const RADIATOR_OPEN_PCT: f64 = 50.0;
+/// Heat is only worth red while it still climbs: this much over [`HEAT_TREND_S`].
+const HEAT_RISE_C: f64 = 1.0;
+const HEAT_TREND_S: f64 = 10.0;
+/// This close to the limit, and climbing, is worth a word.
+const HEAT_NEAR_C: f64 = 5.0;
+/// Slower than this you are parked or wrecked.
+const PARKED_KMH: f64 = 30.0;
+/// The burn rate comes from the last minute and a half of flying.
+const BURN_WINDOW_S: f64 = 90.0;
+/// The game gives fuel in whole kilograms for some aircraft, so a drop this small
+/// can come in one read.
+const FUEL_STEP_KG: f64 = 1.01;
 
+/// Exponential moving average with a time constant.
 #[derive(Debug, Clone, Default)]
 struct Ema {
     v: Option<f64>,
@@ -85,6 +101,45 @@ impl Ema {
     }
 }
 
+/// How fast the engine drinks, from the moments the fuel reading went down. A Bf 109
+/// burns 4 kg a minute and the game counts whole kilograms, so the rate is what was
+/// burned between the first drop and the last, never one drop over one read.
+#[derive(Debug, Default)]
+struct Burn {
+    /// When, and how much.
+    drops: VecDeque<(f64, f64)>,
+}
+
+impl Burn {
+    fn add(&mut self, t: f64, used: f64) {
+        self.drops.push_back((t, used));
+    }
+
+    /// kg/min; `None` until three drops over ten seconds.
+    fn rate(&mut self, t: f64) -> Option<f64> {
+        while self.drops.front().is_some_and(|(at, _)| t - at > BURN_WINDOW_S) {
+            self.drops.pop_front();
+        }
+        let ((first, _), (last, _)) = (*self.drops.front()?, *self.drops.back()?);
+        let span = last - first;
+        if self.drops.len() < 3 || span < 10.0 {
+            return None;
+        }
+        let burned: f64 = self.drops.iter().skip(1).map(|d| d.1).sum();
+        // Throttled back: the next drop is overdue, so the rate is lower by now.
+        let step = span / (self.drops.len() - 1) as f64;
+        Some(burned / (last.max(t - step) - first) * 60.0)
+    }
+}
+
+/// Over the limit and still climbing, over it and holding, or about to get there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Heat {
+    Near,
+    Over,
+    Climbing,
+}
+
 #[derive(Debug, Default)]
 pub struct FlightTracker {
     last_t: Option<f64>,
@@ -95,7 +150,9 @@ pub struct FlightTracker {
     radiator_opening: bool,
     turn: Ema,
     erate: Ema,
-    burn: Ema,
+    burn: Burn,
+    /// Water and oil over the last [`HEAT_TREND_S`].
+    temps: VecDeque<(f64, Option<f64>, Option<f64>)>,
     wep_start: Option<f64>,
     wep_total: f64,
     last_wep_tick: Option<f64>,
@@ -196,24 +253,27 @@ impl FlightTracker {
         i.wep_active = wep;
         i.wep_total_s = self.wep_total;
 
-        // Fuel burn (kg/min), only while fuel is decreasing.
+        while self.temps.front().is_some_and(|x| t - x.0 > HEAT_TREND_S) {
+            self.temps.pop_front();
+        }
+        self.temps.push_back((t, i.water_c, i.oil_c));
+
+        // Fuel burn and how long the rest lasts.
         if let (Some(f), Some(lf), true) = (i.fuel_kg, self.last_fuel, dt > 0.0) {
             let used = lf - f;
             // Faster than a whole tank a minute is no engine: a burning or broken
             // aircraft dumping its fuel (seen in a real air battle: 10 kg every
             // 0.2 s while going down).
-            let cap = i.fuel_max_kg.filter(|m| *m > 0.0).unwrap_or(f64::INFINITY);
+            let cap = i.fuel_max_kg.filter(|m| *m > 0.0).map_or(f64::INFINITY, |m| m * dt / 60.0);
             if used < -2.0 {
                 // Refuelled at the airfield or respawned: the old rate is
                 // another aircraft's.
-                self.burn = Ema::default();
-                i.fuel_burn_kg_min = None;
-                i.fuel_minutes = None;
-            } else if (0.0..=cap * dt / 60.0).contains(&used) {
-                let r = self.burn.push(used / dt * 60.0, dt, 20.0);
-                i.fuel_burn_kg_min = Some(r);
-                i.fuel_minutes = if r > 0.05 { Some(f / r) } else { None };
+                self.burn = Burn::default();
+            } else if used > 0.0 && used <= cap.max(FUEL_STEP_KG) {
+                self.burn.add(t, used);
             }
+            i.fuel_burn_kg_min = self.burn.rate(t);
+            i.fuel_minutes = i.fuel_burn_kg_min.filter(|r| *r > 0.05).map(|r| f / r);
         }
         self.last_fuel = i.fuel_kg;
 
@@ -229,6 +289,18 @@ impl FlightTracker {
         self.last_t = Some(t);
     }
 
+    fn heat(&self, now: Option<f64>, limit: Option<f64>, of: impl Fn(&(f64, Option<f64>, Option<f64>)) -> Option<f64>) -> Option<Heat> {
+        let (now, limit) = (now?, limit?);
+        // With nothing to compare with yet, take it as climbing.
+        let climbing = self.temps.len() < 2 || self.temps.front().and_then(&of).is_none_or(|before| now >= before + HEAT_RISE_C);
+        match (now >= limit, climbing) {
+            (true, true) => Some(Heat::Climbing),
+            (true, false) => Some(Heat::Over),
+            (false, true) if now >= limit - HEAT_NEAR_C => Some(Heat::Near),
+            _ => None,
+        }
+    }
+
     pub fn alerts(&self, cfg: &AlertConfig) -> Vec<Alert> {
         let i = &self.info;
         let mut out = Vec::new();
@@ -241,19 +313,19 @@ impl FlightTracker {
             Some(r) if r < RADIATOR_OPEN_PCT && !self.radiator_opening => format!(" · open radiator ({r:.0}%)"),
             _ => String::new(),
         };
-        if let (Some(w), Some(limit)) = (i.water_c, i.water_warn_c) {
-            if w >= limit {
-                out.push(Alert { level: Level::Critical, code: "water", text: format!("Water {w:.0}°C — overheating{fix}") });
-            } else if w >= limit - 5.0 {
-                out.push(Alert { level: Level::Warn, code: "water", text: format!("Water {w:.0}°C — near limit{fix}") });
-            }
-        }
-        if let (Some(o), Some(limit)) = (i.oil_c, i.oil_warn_c) {
-            if o >= limit {
-                out.push(Alert { level: Level::Critical, code: "oil", text: format!("Oil {o:.0}°C — overheating{fix}") });
-            } else if o >= limit - 5.0 {
-                out.push(Alert { level: Level::Warn, code: "oil", text: format!("Oil {o:.0}°C — near limit{fix}") });
-            }
+        // One line for the whole engine.
+        let flying = i.ias_kmh.is_none_or(|v| v >= PARKED_KMH);
+        let water = self.heat(i.water_c, i.water_warn_c, |x| x.1).map(|h| (h, "water", i.water_c));
+        let oil = self.heat(i.oil_c, i.oil_warn_c, |x| x.2).map(|h| (h, "oil", i.oil_c));
+        let hot: Vec<_> = [water, oil].into_iter().flatten().filter(|_| flying).collect();
+        if let Some(worst) = hot.iter().map(|h| h.0).max() {
+            let (level, what) = match worst {
+                Heat::Climbing => (Level::Critical, "Overheating"),
+                Heat::Over => (Level::Warn, "Engine hot"),
+                Heat::Near => (Level::Warn, "Heating up"),
+            };
+            let temps: Vec<String> = hot.iter().map(|(_, name, c)| format!("{name} {:.0}°C", c.unwrap_or_default())).collect();
+            out.push(Alert { level, code: "heat", text: format!("{what}: {}{fix}", temps.join(", ")) });
         }
         if let (true, Some(limit)) = (i.wep_active, i.wep_limit_s.or(self.piston.then_some(cfg.wep_warn_s))) {
             let left = limit - i.wep_elapsed_s;
@@ -352,26 +424,69 @@ mod tests {
         };
         // A real Bf 109 F-4 moment: WEP shut the radiator, water 100 °C.
         let a = text(json!({"valid":true,"throttle 1, %":110,"radiator 1, %":0,"water temp 1, C":100,"oil temp 1, C":80}));
-        assert_eq!(a, ["Water 100°C — overheating · ease off WEP"]);
+        assert_eq!(a, ["Overheating: water 100°C · ease off WEP"]);
         // Off WEP with the radiator shut (manual engine control): open it,
         // unless it is already opening (auto control right after WEP).
         let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":0,"water temp 1, C":100,"oil temp 1, C":80}));
-        assert_eq!(a, ["Water 100°C — overheating · open radiator (0%)"]);
+        assert_eq!(a, ["Overheating: water 100°C · open radiator (0%)"]);
         let mut f = FlightTracker::default();
         for (k, r) in [0, 30].into_iter().enumerate() {
             let s = st(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":r,"water temp 1, C":100}));
             f.update(k as f64 * 0.2, &s, &ind(json!({"valid":true})), None, &lim);
         }
-        assert_eq!(f.alerts(&AlertConfig::default())[0].text, "Water 100°C — overheating");
+        assert_eq!(f.alerts(&AlertConfig::default())[0].text, "Engine hot: water 100°C");
         // Radiator open but on WEP: the WEP is what to drop.
         let a = text(json!({"valid":true,"throttle 1, %":110,"radiator 1, %":100,"water temp 1, C":100,"oil temp 1, C":85}));
-        assert_eq!(a, ["Water 100°C — overheating · ease off WEP", "Oil 85°C — near limit · ease off WEP"]);
+        assert_eq!(a, ["Overheating: water 100°C, oil 85°C · ease off WEP"]);
         // A twin with one radiator shut: that one counts.
         let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":100,"radiator 2, %":20,"water temp 2, C":95}));
-        assert_eq!(a, ["Water 95°C — near limit · open radiator (20%)"]);
+        assert_eq!(a, ["Heating up: water 95°C · open radiator (20%)"]);
         // Radiator open, no WEP: nothing to add.
         let a = text(json!({"valid":true,"throttle 1, %":100,"radiator 1, %":100,"water temp 1, C":99}));
-        assert_eq!(a, ["Water 99°C — overheating"]);
+        assert_eq!(a, ["Overheating: water 99°C"]);
+    }
+
+    #[test]
+    fn heat_is_red_only_while_it_climbs() {
+        // The real Bf 109 F-4 sat a degree or two over its limit for three of its
+        // four minutes in the air.
+        let lim = VehicleLimits { water_warn_c: Some(98.0), oil_warn_c: Some(88.0), wep_limit_s: None };
+        let mut f = FlightTracker::default();
+        let mut at = |t: f64, water: f64, ias: f64| {
+            let s = st(json!({"valid":true,"IAS, km/h":ias,"throttle 1, %":100,"radiator 1, %":100,"water temp 1, C":water,"oil temp 1, C":70}));
+            f.update(t, &s, &ind(json!({"valid":true})), None, &lim);
+            f.alerts(&AlertConfig::default()).first().map(|a| (a.level, a.text.clone()))
+        };
+        let is = |level, text: &str| Some((level, text.to_string()));
+        at(0.0, 90.0, 400.0);
+        assert_eq!(at(5.0, 94.0, 400.0), is(Level::Warn, "Heating up: water 94°C"));
+        assert_eq!(at(10.0, 99.0, 400.0), is(Level::Critical, "Overheating: water 99°C"));
+        assert_eq!(at(25.0, 99.0, 400.0), is(Level::Critical, "Overheating: water 99°C"));
+        assert_eq!(at(30.0, 99.0, 400.0), is(Level::Warn, "Engine hot: water 99°C"));
+        // Coming down, and a wreck on the ground.
+        assert_eq!(at(36.0, 95.0, 400.0), None);
+        assert_eq!(at(40.0, 110.0, 0.0), None);
+    }
+
+    #[test]
+    fn fuel_time_from_whole_kilograms() {
+        // A real Bf 109 F-4: the count goes down one kilogram every 14 s or so.
+        let mut f = FlightTracker::default();
+        let lim = VehicleLimits { water_warn_c: None, oil_warn_c: None, wep_limit_s: None };
+        let mut fly = |from: usize, to: usize, kg: &dyn Fn(f64) -> f64| {
+            for k in from..to {
+                let t = k as f64 * 0.2;
+                f.update(t, &st(json!({"valid":true,"Mfuel, kg":kg(t).floor(),"Mfuel0, kg":296})), &ind(json!({"valid":true})), None, &lim);
+            }
+            (f.info.fuel_burn_kg_min, f.info.fuel_minutes)
+        };
+        assert_eq!(fly(0, 100, &|t| 80.9 - t / 14.0), (None, None), "one drop says nothing");
+        let (burn, minutes) = fly(100, 600, &|t| 80.9 - t / 14.0);
+        assert!((burn.unwrap() - 60.0 / 14.0).abs() < 0.2, "{burn:?}");
+        assert!((minutes.unwrap() - 72.0 / 4.29).abs() < 1.0, "{minutes:?}");
+        // Throttled right back: the time left grows before the next drop comes.
+        let (slower, _) = fly(600, 800, &|_| 72.0);
+        assert!(slower.is_none_or(|s| s < burn.unwrap() * 0.8), "{slower:?}");
     }
 
     #[test]

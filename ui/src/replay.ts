@@ -29,6 +29,10 @@ export class Replay {
   private last = 0;
   private map: TacMap;
   private shown: string | null | undefined = undefined;
+  /** What the maps are called, when there is more than one. */
+  private names = new Map<string, string>();
+  /** The map you chose for this moment, until you change maps in the battle. */
+  private pick: { map: string; while: string | null } | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -48,7 +52,7 @@ export class Replay {
       const at = this.nearest(m.t);
       return at ? [{ ...m, at }] : [];
     });
-    root.innerHTML = `<canvas class="track" role="img"></canvas>
+    root.innerHTML = `<div class="trackbox"><canvas class="track" role="img"></canvas><p class="mapcap" hidden></p></div>
       <div class="player">
         <button type="button" class="btn" data-play>Play</button>
         <input type="range" min="0" max="${Math.ceil(this.t1)}" step="1" value="${Math.ceil(this.t1)}" aria-label="Battle time">
@@ -66,12 +70,19 @@ export class Replay {
     root.addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>("button");
       if (b?.dataset.play != null) this.toggle();
-      if (b?.dataset.map) { this.main = b.dataset.map; this.stop(); this.seek(this.t1); }
+      // The clock keeps its time: only the map changes.
+      if (b?.dataset.map) {
+        this.main = b.dataset.map;
+        this.pick = { map: b.dataset.map, while: this.at()?.map ?? null };
+        this.show();
+      }
       if (b?.dataset.speed) { this.speed = Number(b.dataset.speed); this.paint(); }
     });
     root.querySelector("input")!.addEventListener("input", (e) => {
+      // Read it first: stopping puts the slider back on the clock.
+      const to = Number((e.target as HTMLInputElement).value);
       this.stop();
-      this.seek(Number((e.target as HTMLInputElement).value));
+      this.seek(to);
     });
     // More than one map: choose which one the whole battle is shown on.
     const used = [...new Set(this.pts.map((p) => p.map))].filter((k): k is string => !!k && k in maps);
@@ -79,8 +90,9 @@ export class Replay {
     if (used.length > 1) {
       const wide = (k: string) => maps[k].map_max[0] - maps[k].map_min[0];
       const names = [...used].sort((a, b) => wide(a) - wide(b));
-      root.querySelector("[data-maps]")!.innerHTML = names.map((k, i) =>
-        `<button type="button" data-map="${k}">${names.length === 2 && wide(names[1]) > 2 * wide(names[0]) ? ["Ground", "Air"][i] : `Map ${i + 1}`}</button>`).join("");
+      const two = names.length === 2 && wide(names[1]) > 2 * wide(names[0]);
+      names.forEach((k, i) => this.names.set(k, two ? ["Ground", "Air"][i] : `Map ${i + 1}`));
+      root.querySelector("[data-maps]")!.innerHTML = names.map((k) => `<button type="button" data-map="${k}">${this.names.get(k)}</button>`).join("");
     }
     this.show();
   }
@@ -129,7 +141,12 @@ export class Replay {
   }
 
   /** The map of the moment; the whole battle is shown on the one you chose. */
-  private mapNow(): string | null { return this.whole ? this.main : this.at()?.map ?? null; }
+  private mapNow(): string | null {
+    if (this.whole) return this.main;
+    const now = this.at()?.map ?? null;
+    if (this.pick && this.pick.while !== now) this.pick = null;
+    return this.pick?.map ?? now;
+  }
 
   private show() {
     const key = this.mapNow();
@@ -138,8 +155,24 @@ export class Replay {
       // Only the frame and the picture of the map are asked of the snapshot.
       this.map.update({ connected: true, spots: null, map: { ...((key && this.maps[key]) || NO_MAP), key, generation: key ? parseInt(key.slice(-8), 16) : -1, objects: [] } } as unknown as Snapshot);
     } else this.map.draw();
+    this.caption();
     this.paint();
     this.onTime(this.t, this.whole);
+  }
+
+  /** Which map this is, and whether you are on it: the picture swaps when you take off. */
+  private caption() {
+    const name = this.shown && this.names.get(this.shown);
+    if (!name) return;
+    const cap = this.root.querySelector<HTMLElement>(".mapcap")!;
+    const here = this.at()?.map ?? null, there = here && this.names.get(here);
+    const text = this.whole || here === this.shown || !there ? `${name} map` : `${name} map · you are on the ${there.toLowerCase()} map now`;
+    if (cap.textContent === text) return;
+    // A new element plays its entrance again, so the switch is noticed.
+    const next = cap.cloneNode(false) as HTMLElement;
+    next.hidden = false;
+    next.textContent = text;
+    cap.replaceWith(next);
   }
 
   private paint() {
@@ -176,7 +209,8 @@ export class Replay {
     line(this.t, "rgb(10 10 10 / .8)", 5);
     if (!this.whole) line(Infinity, "rgb(245 245 245 / .3)", 1);
     line(this.t, C.yellow, 2.5);
-    for (const m of this.marks) {
+    // Kills last, so a death on the same spot doesn't hide one.
+    for (const m of [...this.marks].sort((a, b) => Number(a.kill) - Number(b.kill))) {
       if (m.t > this.t || m.at.map !== this.shown) continue;
       const [X, Y] = P(m.at.x, m.at.y);
       if (m.kill) drawKill(ctx, X, Y); else drawDeath(ctx, X, Y);

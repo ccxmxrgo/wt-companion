@@ -212,6 +212,9 @@ pub struct OverlayConfig {
     pub top_pct_air: f64,
     /// ThunderSpots best spots for your side, for the first minutes of a battle.
     pub show_spots: bool,
+    /// What is wrong with your tank: parts out, repair time, lost crew. Hidden while
+    /// nothing is.
+    pub show_tank: bool,
 }
 
 impl Default for OverlayConfig {
@@ -229,6 +232,7 @@ impl Default for OverlayConfig {
             top_pct: 50.0,
             top_pct_air: 60.0,
             show_spots: true,
+            show_tank: true,
         }
     }
 }
@@ -274,25 +278,37 @@ impl Config {
     }
 }
 
-/// Remove a squadron tag such as `=ABC=`, `^ABC^`, `[ABC]`, `-ABC-` or `#ABC#`
-/// from the front of a nickname.
+/// The nickname alone: without the squadron tag in front (`=ABC=`, `[ABC]`, `┾ABC┿`,
+/// `.ABC.`: any pair of marks, then a space) and the game's icons. Medal lines put an
+/// icon where a tag opens: `⋇ ABC^ ⋇Name` is `^ABC^ ⋇Name`.
 pub fn strip_tag(name: &str) -> &str {
+    let mark = |c: char| !c.is_alphanumeric();
+    let bare = |s: &str| -> usize { s.trim_start_matches(|c: char| is_icon(c) || c.is_whitespace()).len() };
     let n = name.trim();
-    let mut chars = n.char_indices();
-    if let Some((_, open)) = chars.next() {
-        let close = match open {
-            '[' => ']',
-            '=' | '^' | '-' | '#' | '~' | '*' | '|' | '_' => open,
-            _ => return n,
-        };
-        if let Some(end) = n[open.len_utf8()..].find(close) {
-            let rest = &n[open.len_utf8() + end + close.len_utf8()..];
-            if !rest.trim().is_empty() {
-                return rest.trim();
-            }
+    let after_icon = &n[n.len() - bare(n)..];
+    let icon_first = n.starts_with('⋇') && n.chars().nth(1).is_some_and(char::is_whitespace);
+    let word = if icon_first { after_icon } else { n };
+    let rest = word.split_once(' ').filter(|(tag, _)| {
+        let mut c = tag.chars();
+        let opens = icon_first || c.next().is_some_and(mark);
+        opens && c.next_back().is_some_and(mark) && tag.chars().any(char::is_alphanumeric)
+    });
+    let trim = |s: &'_ str| -> (usize, usize) {
+        let front = s.len() - bare(s);
+        (front, s.trim_end_matches(|c: char| is_icon(c) || c.is_whitespace()).len())
+    };
+    for s in [rest.map(|r| r.1), Some(n)].into_iter().flatten() {
+        let (from, to) = trim(s);
+        if from < to {
+            return &s[from..to];
         }
     }
     n
+}
+
+/// Characters the game draws as icons in names.
+pub fn is_icon(c: char) -> bool {
+    matches!(c, '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}' | '\u{1f000}'..='\u{1faff}')
 }
 
 #[cfg(test)]
@@ -313,5 +329,27 @@ mod tests {
         assert_eq!(strip_tag("[TAG] Name"), "Name");
         assert_eq!(strip_tag("Plain"), "Plain");
         assert_eq!(strip_tag("-_-"), "-_-");
+        // The shapes of 2026-12's real battles.
+        for (raw, name) in [
+            ("┾123rd┿ Bob", "Bob"),
+            ("╔ABCD╕ Bob Two", "Bob Two"),
+            ("═AB6║ Bob", "Bob"),
+            (".A4B. Bob", "Bob"),
+            (".__A__. Bob_two", "Bob_two"),
+            ("-ABC*- Bob", "Bob"),
+            ("=aBCDa= ⋇Bob", "Bob"),
+            ("⋇Bob", "Bob"),
+            ("⋇\u{a0}ABCDE^ ⋇Bob", "Bob"),
+            ("⋇\u{a0}A12* Bob Two", "Bob Two"),
+            ("=4ABCD= -BOB TWO-", "-BOB TWO-"),
+            // Names of their own, not tags.
+            ("-AB-Carlos", "-AB-Carlos"),
+            ("_B7_", "_B7_"),
+            ("---carlos---", "---carlos---"),
+            ("-C a r l o s-", "-C a r l o s-"),
+            ("Old Carlos", "Old Carlos"),
+        ] {
+            assert_eq!(strip_tag(raw), name, "{raw}");
+        }
     }
 }

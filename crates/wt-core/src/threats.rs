@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::brdb::{BrDb, Domain, GameMode};
 use crate::flight::{Alert, Level};
-use crate::killfeed::{tidy, Action, FeedEvent};
+use crate::killfeed::{is_drone, tidy, Action, FeedEvent};
 
 /// How long "enemy plane" stays up as an alert.
 const CALL_S: f64 = 8.0;
@@ -18,6 +18,8 @@ const CALL_S: f64 = 8.0;
 pub enum Kind {
     Plane,
     Heli,
+    /// Looks around for a tank, or drops bombs, but nobody sits in it.
+    Drone,
     AntiAir,
 }
 
@@ -48,7 +50,7 @@ struct Sighting {
 #[derive(Debug, Default)]
 pub struct Sightings {
     seen: HashMap<(String, String), Sighting>,
-    /// When each enemy aircraft was first known to be one, and on which sortie.
+    /// When each of them was first known to be an enemy's, and on which sortie.
     called: HashMap<(String, String), (u32, f64)>,
 }
 
@@ -56,6 +58,7 @@ pub struct Sightings {
 pub fn kind_of(db: &BrDb, vehicle: &str, mode: GameMode) -> Option<(Kind, f32)> {
     let r = db.resolve(vehicle, mode, Some(Domain::Ground))?;
     let kind = match r.domain {
+        _ if is_drone(vehicle) => Kind::Drone,
         Domain::Air => Kind::Plane,
         Domain::Heli => Kind::Heli,
         Domain::Ground if db.by_id(&r.id)?.class == "exp_SPAA" => Kind::AntiAir,
@@ -100,7 +103,7 @@ impl Sightings {
                 continue;
             }
             let Some((kind, br)) = kind_of(db, vehicle, mode) else { continue };
-            if kind != Kind::AntiAir && !s.down && self.called.get(key).is_none_or(|(n, _)| *n != s.sortie) {
+            if !s.down && self.called.get(key).is_none_or(|(n, _)| *n != s.sortie) {
                 self.called.insert(key.clone(), (s.sortie, now));
             }
             out.push(Threat { kind, player: player.clone(), vehicle: vehicle.clone(), br: Some(br), kills: s.kills, t: s.t, down: s.down });
@@ -109,19 +112,42 @@ impl Sightings {
         out
     }
 
-    /// "Enemy plane: Su-25", for a few seconds after it shows up.
-    pub fn alerts(&self, now: f64, threats: &[Threat]) -> Vec<Alert> {
-        threats
+    /// They left the game.
+    pub fn gone(&mut self, player: &str) {
+        self.seen.retain(|(p, _), _| p != player);
+    }
+
+    /// "Enemy plane: Su-25", for a few seconds after it shows up. While you fly
+    /// yourself (`airborne`: since when), anti-air counts too, and what is known to
+    /// be out there is said once as you take off.
+    pub fn alerts(&self, now: f64, threats: &[Threat], airborne: Option<f64>) -> Vec<Alert> {
+        let new = |t: &Threat| self.called.get(&(t.player.clone(), t.vehicle.clone())).is_some_and(|(_, at)| now - at < CALL_S);
+        let up = |t: &&Threat| !t.down;
+        let mut out: Vec<Alert> = threats
             .iter()
-            .filter(|t| !t.down && t.kind != Kind::AntiAir)
-            .filter(|t| self.called.get(&(t.player.clone(), t.vehicle.clone())).is_some_and(|(_, at)| now - at < CALL_S))
+            .filter(up)
+            .filter(|t| matches!(t.kind, Kind::Plane | Kind::Heli) && new(t))
             .take(2)
             .map(|t| Alert {
                 level: Level::Warn,
                 code: if t.kind == Kind::Heli { "enemy_heli" } else { "enemy_plane" },
                 text: format!("Enemy {}: {}", if t.kind == Kind::Heli { "helicopter" } else { "plane" }, tidy(&t.vehicle)),
             })
-            .collect()
+            .collect();
+        if let Some(since) = airborne {
+            let taking_off = now - since < CALL_S;
+            let mut names: Vec<String> = vec![];
+            for t in threats.iter().filter(up).filter(|t| t.kind == Kind::AntiAir && (taking_off || new(t))) {
+                let name = tidy(&t.vehicle);
+                if !names.contains(&name) && names.len() < 3 {
+                    names.push(name);
+                }
+            }
+            if !names.is_empty() {
+                out.push(Alert { level: Level::Warn, code: "enemy_aa", text: format!("Enemy anti-air: {}", names.join(", ")) });
+            }
+        }
+        out
     }
 }
 
@@ -146,18 +172,35 @@ mod tests {
         let v = s.threats(60.5, &db, GameMode::Realistic, enemy);
         // Your side's plane and the enemy's tank are not on the list.
         assert_eq!(v.iter().map(|t| (t.vehicle.as_str(), t.kind, t.kills, t.down)).collect::<Vec<_>>(), [("Su-25", Kind::Plane, 1, false)]);
-        assert_eq!(s.alerts(61.0, &v)[0].text, "Enemy plane: Su-25");
-        assert!(s.alerts(70.0, &v).is_empty());
+        assert_eq!(s.alerts(61.0, &v, None)[0].text, "Enemy plane: Su-25");
+        assert!(s.alerts(70.0, &v, None).is_empty());
         // Shot down, and out again later.
         feed(&mut s, 90.0, "Bob (M247) shot down Ivan (Su-25)");
         let v = s.threats(90.0, &db, GameMode::Realistic, enemy);
-        assert!(v[0].down && s.alerts(90.0, &v).is_empty());
+        assert!(v[0].down && s.alerts(90.0, &v, None).is_empty());
         feed(&mut s, 91.0, "Ivan (Su-25) has achieved \"Avenger\"");
         assert!(s.threats(91.0, &db, GameMode::Realistic, enemy)[0].down);
         feed(&mut s, 200.0, "Ivan (Su-25) set afire Bob (M247)");
         let v = s.threats(200.0, &db, GameMode::Realistic, enemy);
         assert!(!v[0].down);
-        assert_eq!(s.alerts(201.0, &v).len(), 1);
+        assert_eq!(s.alerts(201.0, &v, None).len(), 1);
+    }
+
+    #[test]
+    fn anti_air_matters_once_you_fly() {
+        let db = BrDb::bundled();
+        let mut s = Sightings::default();
+        feed(&mut s, 60.0, "Ivan (2S6) shot down Bob (A-10A)");
+        feed(&mut s, 61.0, "Oleg (Recon Micro) set afire Bob (M247)");
+        let mut at = |t: f64, airborne| {
+            let v = s.threats(t, &db, GameMode::Realistic, |p| p != "Bob");
+            s.alerts(t, &v, airborne).into_iter().map(|a| a.text).collect::<Vec<_>>()
+        };
+        assert!(at(61.0, None).is_empty(), "no word on anti-air in a tank, nor on a drone");
+        assert_eq!(at(200.0, Some(199.0)), ["Enemy anti-air: 2S6"]);
+        assert!(at(210.0, Some(199.0)).is_empty());
+        s.gone("Ivan");
+        assert_eq!(s.threats(211.0, &db, GameMode::Realistic, |p| p != "Bob").len(), 1);
     }
 
     #[test]
@@ -166,6 +209,7 @@ mod tests {
         let kind = |v: &str| kind_of(&db, v, GameMode::Realistic).map(|k| k.0);
         assert_eq!(kind("ZSU-23-4M4"), Some(Kind::AntiAir));
         assert_eq!(kind("Mi-24V"), Some(Kind::Heli));
+        assert_eq!(kind("Recon Micro"), Some(Kind::Drone));
         assert_eq!(kind("T-80B"), None);
         assert_eq!(kind("Nothing like it"), None);
     }

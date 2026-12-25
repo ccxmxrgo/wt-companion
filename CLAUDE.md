@@ -28,7 +28,7 @@ Don't add features that cross that line.
     one JSON `Snapshot` per tick and broadcasts it. Other modules: `killfeed` (parser,
     handles nested parens), `teams` (parity union-find), `tier`, `flight`, `recorder`
     (rusqlite), `history` (debrief, medals, records, time of day), `met` (players met before),
-    `threats` (enemy air and anti-air), `tank` (condition), `testflight`, `integrations` (Discord, lights, translator), `brdb`
+    `threats` (enemy air and anti-air), `tank` (condition), `repair` (puts right what older versions recorded wrongly), `testflight`, `integrations` (Discord, lights, translator), `brdb`
     (vehicle → BR), `config`. `src/bin/wt-brgen.rs` regenerates `data/vehicles.json`.
   - `crates/wt-server` — axum: JSON API + SSE `/api/stream` + embedded UI (rust-embed of
     `ui/dist`). Settings endpoints are loopback-only; read-only endpoints are LAN-open.
@@ -230,6 +230,21 @@ Done on Windows since then (2026-12-11):
 - Temperature and WEP limits are for piston engines only (`State::piston`, "magneto 1" in `/state`). In real battles jets and
   helicopters cruise with oil at 90–128 °C, and "Oil overheated" came at anything from 65 to 109 °C, always together with
   "Engine overheated": it means the engine was hit. Learned limits more than 15 °C under the default are ignored for the same reason.
+
+- What three kinds of players found wrong before 0.3.0 (2026-12-25), and the rules that came out of it:
+  - `repair.rs` runs when the database opens. The first time it copies the whole file to `recorder-before-repair.sqlite`. Test flights
+    that passed for battles, and kill-feed lines of the battle before, go to `aside_*` tables: set aside, never deleted.
+    Positions kept under the wrong map are found by the speed they would mean (`check_maps`, once, `PRAGMA user_version`).
+  - The game changes its map without a new `map_generation`, so the map on screen is known by `maps::screen_id`, not by that number.
+  - Drones (`DRONES` and the SQL in `recorder.rs`) and `dummy_*` vehicles are neither kills, deaths nor vehicles of yours. The battle that
+    is still on is in no total (`recorder::DONE`).
+  - Lineup BR counts aircraft too: Ground RB matches by the highest BR in the lineup, whatever it is.
+  - `OverlayConfig.show_tank`: the tank plate is only there while something is wrong (`wrongWith` in `common.ts`, shared with Live).
+  - `flight.rs`: fuel time comes from the burn over the last minutes (`Burn`); the heat alarm is critical only while the temperature is over the limit
+    and still rising; helicopters (`FlightInfo.heli`) get no climb advice and teach none.
+  - `SpotsView.zones` are the capture zones with their letters. `local_only` in `wt-server` also checks who is asking, so that no
+    website can reach the endpoints that change things.
+  - `voice.ts` speaks an alert again when it gets worse, not when it calms down.
 
 Still unverified against the real game:
 - The fuel RTB alert firing for real; voice callouts heard in a battle.

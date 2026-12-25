@@ -14,6 +14,7 @@ pub mod killfeed;
 pub mod maps;
 pub mod met;
 pub mod recorder;
+mod repair;
 pub mod tank;
 pub mod teams;
 pub mod testflight;

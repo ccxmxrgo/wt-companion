@@ -164,11 +164,11 @@ Both faces are self-hosted in `ui/public/fonts` (SIL OFL), so the app looks the 
 
 ## Layout
 
-**Menu.** A framed column on the left, 10px from the edges, 266px with its margin. From top to bottom: the name; a box with what the game is doing (a 7px square, green only in a battle); "Battles" with Live, Matches, Stats and Test flights; "Windows" with the overlay, map and gauges that open on their own; the update card when there is one; Settings; the version and whether it is the latest. Thin lines run from a group's name to each of its parts. The arrows on top shrink it to its drawings (78px).
+**Menu.** A framed column on the left, 10px from the edges, 266px with its margin. From top to bottom: the name; a box with what the game is doing (a 7px square, green only in a battle); "Battles" with Live, Matches, Stats, Progress and Test flights; "Windows" with the overlay, map and gauges that open on their own; the update card when there is one; Settings; the version and whether it is the latest. Thin lines run from a group's name to each of its parts. The arrows on top shrink it to its drawings (78px).
 
 **Page.** Up to 1240px, 40px at the sides. A headline, a line of muted mono, then sections 76px apart. A section is a caption with its number ("01 — battles"), the same number as a 72px ghost behind it, and a hairline.
 
-**Live.** The verdict, its proof, and four cells: your vehicle, your BR, match top, counted. Then you on the left (this battle, map, flight or vehicle) and the match on the right (players, kill feed, chat). The width of the page, not of the window, decides (container queries): under 880px the match goes below and the map sits beside your figures; under 620px it is one column. On a monitor that stands upright (narrower than 4:5) every section has a row of its own at any width, so the map gets the full width.
+**Live.** The verdict, its proof, and four cells: your vehicle, your BR, top BR, seen. Under them one strip for right now: what is wrong with your tank, enemy aircraft that are up, who killed you last, or a muted line that says nothing is. When a battle ends the headline becomes its result ("5 kills, 2 deaths.") and the matchmaking verdict moves to the fourth cell. Then you on the left (this battle, map, flight or vehicle) and the match on the right (players, kill feed, chat). The width of the page, not of the window, decides (container queries): under 880px the match goes below and the map sits beside your figures; under 620px it is one column. On a monitor that stands upright (narrower than 4:5) every section has a row of its own at any width, so the map gets the full width.
 
 **Under 900px** the menu is one sticky row: the game's state, then the pages, which scroll sideways. The update card moves to the top of the page.
 
@@ -200,9 +200,11 @@ Square, always. State marks are 7 or 8px squares, filled for a fact and hollow f
 - **Empty state:** a short white sentence that names the state, then a muted one on what fills it.
 - **Notes:** the debrief, one short sentence per line with a small square: green for better than usual, red for worse, hollow for neither. Five at most.
 - **Battle page:** a page of its own with All battles, Older and Newer on top. Figures and notes, then the replay with the kill feed beside it, then the chart. The three share one clock: a line in the feed or a point in the chart moves the replay.
-- **Replay:** the map with your track, play, a square knob on a hairline, the time, and lowercase words for the map and the speed. It opens at the end, with the whole battle on the map.
+- **Replay:** the map with your track, play, a square knob on a hairline, the time, and lowercase words for the map and the speed. It opens at the end, with the whole battle on the map, whose name sits in the bottom left corner. A kill is drawn over a death.
 - **Form:** one column per battle, kills up in yellow and deaths down in red, newest on the right. A click opens the battle.
 - **Records:** a list in columns with a hairline under each: label, vehicle, day, and the figure on the right. Each one opens its battle.
+- **Won / Lost:** two small framed buttons, in the list and in the battle, white when marked. A second click takes the mark off.
+- **Progress** opens with its conclusion as a sentence, then the evidence.
 - **Long tables** show the first rows and a Show all button with the count.
 - **On a phone** the battle list keeps time, vehicles, kills and deaths, and the verdict as its square.
 - **Settings:** rows with a hairline between: name and hint on the left, control on the right. Optional extras and troubleshooting fold away with a reason. Errors show in red under their field.
@@ -214,14 +216,15 @@ The picture is the game's own, fitted to the battle grid. Yours are the yellow s
 A click-through window over the game with the same tokens: square black plates with a thin edge, stacked on the left (or right) from 50% of the screen height in tanks and ships and from 60% while flying. The first clears the chat, the second the flight instruments. A dragged widget leaves the column.
 
 - The verdict plate is solid black with its edge in the state colour. 40 seconds after its last change it shrinks to one line. The other plates are nearly so: the opacity the player sets (0.6 to 1) counts from halfway to solid.
-- Order: alerts, verdict, best squares, flight, fuel, enemies, chat.
+- Order: alerts, tank, verdict, best squares, flight, fuel, enemies, chat.
+- A plate is only there while it says something: the tank's while something is wrong, the turn time while turning, the climb speed while climbing at full power.
 - Labels are lighter than on the page, because `muted` is too faint over a game.
 
 **The No-ESP Rule.** The overlay shows only what the game's own API says about you and the kill feed. Nothing is ever attached to a vehicle in the 3D view.
 
 ### Phone map and gauges
 - **Map:** opens fitted to the battle grid, with a zoom button for every gesture. Grid labels carry a dark edge so they read over terrain.
-- **Gauges:** cells with hairlines between them, one dial each. A scale that is too short for the aircraft grows once to the next size. Limits are thin yellow and red marks outside the track; the value takes the colour of the limit it passes.
+- **Gauges:** cells with hairlines between them, one dial each, in the number of columns that makes the dials biggest on that screen. A scale that is too short for the aircraft grows once to the next size. Limits are thin yellow and red marks outside the track; the value takes the colour of the limit it passes, and the cell turns red only while it is still getting worse.
 
 ### Motion
 Hover and press take 150ms. A page's headline rises 8px once, when you open it; the update card comes up from the foot of the menu; recording blinks in two steps. A verdict changes at once. Under `prefers-reduced-motion` everything collapses to 1ms.

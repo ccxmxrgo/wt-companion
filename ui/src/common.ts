@@ -20,6 +20,7 @@ export interface FlightInfo {
   fuel_minutes: number | null; base_distance_km: number | null; time_to_base_min: number | null;
   /** Best climb speed here, learned from your own flights in this aircraft. */
   climb: ClimbAdvice | null;
+  heli: boolean;
 }
 
 /** `sure`: slower and faster speeds were tried too and climbed worse.
@@ -34,7 +35,7 @@ export function climbText(c: ClimbAdvice): { label: string; unit: string; off: b
 
 export interface TankInfo {
   speed_kmh: number | null; rpm: number | null; crew_total: number | null; crew_current: number | null;
-  /** Rounds in the first stage, and the most this vehicle has shown. */
+  /** Rounds ready to load (the first stage), and the most this vehicle has shown. */
   ready: number | null; ready_max: number | null;
   burning: boolean;
   /** Seconds until the running repair is done. */
@@ -49,11 +50,14 @@ export interface TankInfo {
 
 /** An enemy aircraft or anti-air vehicle, as the kill feed shows it in a ground battle. */
 export interface Threat {
-  kind: "plane" | "heli" | "anti_air"; player: string; vehicle: string; br: number | null; kills: number;
+  kind: "plane" | "heli" | "drone" | "anti_air"; player: string; vehicle: string; br: number | null; kills: number;
   /** Battle second of its last line in the feed. */
   t: number;
   down: boolean;
 }
+
+/** What got you last. `before`: how often that vehicle had got you in all your battles until then. */
+export interface LastDeath { t: number; player: string; vehicle: string; before: number }
 
 /** What you and another player did to each other in earlier battles. */
 export interface Met { battles: number; killed_you: number; you_killed: number; last: string; vehicle: string }
@@ -101,6 +105,8 @@ export interface SpotsView {
   /** The game grid the squares are named in (world metres). */
   grid_zero: [number, number];
   grid_step: number;
+  /** The capture zones' letters, on the map image (0 to 1). */
+  zones: [string, [number, number]][];
   key: string; name: string; mode: string; url: string;
   side: string | null; side_label: string | null; enemy_label: string | null;
   best: SpotView | null; enemy_best: SpotView | null; replays: number | null;
@@ -160,7 +166,7 @@ export interface OverlayCfg {
   anchor: "left" | "right";
   /** Where the widget column starts, % of screen height: in a tank or ship, and while flying. */
   top_pct: number; top_pct_air: number;
-  show_spots: boolean;
+  show_spots: boolean; show_tank: boolean;
 }
 
 /** The overlay reads the verdict and the alerts out loud. */
@@ -199,6 +205,7 @@ export interface Snapshot {
   test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg; voice: VoiceCfg;
   /** Your current vehicle is an aircraft, also in a ground battle. */
   flying: boolean;
+  last_death: LastDeath | null;
   map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
   db_generated: string; db_vehicles: number;
   /** Folder of the raw 8111 capture being written, or null. */
@@ -309,7 +316,7 @@ export const tierShort = (t: Tier): string => {
     case "full_uptier": return "Full uptier +1.0";
     case "uptier": return `Uptier +${t.uptier.toFixed(1)}`;
     case "likely_top_tier": return t.seen_far_below > 0 ? "Likely downtier" : "Likely top tier";
-    case "too_early": return "No proof yet";
+    case "too_early": return "Too early to tell";
     default: return "BR unknown";
   }
 };
@@ -323,6 +330,39 @@ export const tierChip = (label: string | null | undefined): string => {
   if (st === "down") return /downtier/i.test(l) ? "Likely downtier" : "Likely top tier";
   return "No verdict";
 };
+
+/** The verdict in a word, for a narrow column: "+0.7", "top", "down". */
+export const tierWord = (label: string | null | undefined): string => {
+  const chip = tierChip(label);
+  return chip === "No verdict" ? "–" : chip.match(/\+[\d.]+/)?.[0] ?? (/down/.test(chip) ? "down" : "top");
+};
+
+/** "4th" of 4. */
+export const nth = (n: number): string => {
+  const teen = n % 100 > 10 && n % 100 < 14;
+  return `${n}${teen ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+};
+
+/** What is wrong with your tank, worst first: [text, tone]. Empty while all is well. */
+export function wrongWith(k: TankInfo): [string, "bad" | "warn" | ""][] {
+  if (k.out) return [["Knocked out", "bad"]];
+  const list: [string, "bad" | "warn" | ""][] = [];
+  if (k.burning) list.push(["On fire", "bad"]);
+  if (k.repair_s != null) list.push([`Repairing: ${Math.ceil(k.repair_s)} s`, ""]);
+  if (k.crew_swap) list.push([`New ${k.crew_swap.role}: ${Math.ceil(k.crew_swap.seconds)} s`, "warn"]);
+  if (k.crew_total && k.crew_current != null && k.crew_current < k.crew_total) list.push([`Crew ${k.crew_current} of ${k.crew_total}`, "warn"]);
+  for (const p of k.broken) list.push([`${p.name} ${p.dead ? "out" : "damaged"}`, p.dead ? "bad" : "warn"]);
+  return list;
+}
+/** The ready ammo is down to its last fifth. */
+export const readyLow = (k: TankInfo): boolean =>
+  k.ready != null && k.ready_max != null && k.ready_max >= 5 && k.ready <= Math.max(1, Math.floor(k.ready_max / 5));
+
+/** "Su-25K, Mi-24V +2": the enemy's aircraft, or anti-air, still up. */
+export function stillUp(list: Threat[], antiAir: boolean): string {
+  const up = [...new Set(list.filter((t) => !t.down && (t.kind === "anti_air") === antiAir).map((t) => clean(t.vehicle)))];
+  return up.slice(0, 3).join(", ") + (up.length > 3 ? ` +${up.length - 3}` : "");
+}
 
 /** Convert a map marker colour to a side. Mirrors the Rust logic. */
 export function sideOf(o: MapObj): Side {

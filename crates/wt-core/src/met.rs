@@ -49,7 +49,7 @@ pub struct Regulars {
 /// A name as the same player's next battle will spell it: without the squadron tag
 /// and the game's icon characters.
 pub fn plain_name(raw: &str) -> String {
-    strip_tag(&tidy(raw)).to_lowercase()
+    tidy(strip_tag(raw)).to_lowercase()
 }
 
 impl Regulars {

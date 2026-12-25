@@ -95,8 +95,6 @@ pub fn parse_actor(s: &str) -> Option<Actor> {
     Some(Actor { player, vehicle })
 }
 
-/// Lines where the game failed to localise a message and leaked the raw key,
-/// e.g. `RushingHooktd! kd?NET_PLAYER_DISCONNECT_FROM_GAME`. Not worth showing.
 /// The game's own warning about your engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Overheat {
@@ -117,8 +115,27 @@ pub fn overheat(msg: &str) -> Option<Overheat> {
 /// A name without the icon characters the game puts around some of them, which
 /// change from one battle to the next.
 pub fn tidy(name: &str) -> String {
-    let icon = |c: char| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}' | '\u{1f000}'..='\u{1faff}');
-    name.replace('\u{a0}', " ").chars().filter(|c| !icon(*c)).collect::<String>().trim().to_string()
+    name.replace('\u{a0}', " ").chars().filter(|c| !crate::config::is_icon(*c)).collect::<String>().trim().to_string()
+}
+
+/// Drones, as the feed spells them. A tank sends one up to look around or as a streak
+/// reward: losing one is not a death, and shooting one down is not a kill.
+pub const DRONES: [&str; 5] = ["Recon Micro", "UAV Raven's Eye", "MQ-1", "Orion", "Wing Loong I"];
+
+pub fn is_drone(vehicle: &str) -> bool {
+    DRONES.contains(&vehicle)
+}
+
+/// The same for the game's own ids ("ucav_recon_micro", "uav_quadcopter").
+pub fn is_drone_id(id: &str) -> bool {
+    let id = id.rsplit('/').next().unwrap_or(id);
+    id.starts_with("ucav_") || id.starts_with("uav_")
+}
+
+/// Who left, in "[HookR] RushingHook has disconnected from the game."
+pub fn disconnected(msg: &str) -> Option<&str> {
+    let who = msg.trim().trim_end_matches('.').strip_suffix(" has disconnected from the game")?.trim();
+    (!who.is_empty()).then_some(who)
 }
 
 /// Whether the feed's shorter name can stand for this vehicle ("P-51D" for the
@@ -149,6 +166,8 @@ pub fn medal(raw: &str) -> Option<Medal> {
     (!name.is_empty()).then(|| Medal { name: name.to_string(), times })
 }
 
+/// Lines where the game failed to localise a message and leaked the raw key,
+/// e.g. `RushingHooktd! kd?NET_PLAYER_DISCONNECT_FROM_GAME`. Not worth showing.
 pub fn is_untranslated(msg: &str) -> bool {
     msg.contains("kd?")
         || msg.split_whitespace().any(|w| {
@@ -240,6 +259,18 @@ mod tests {
         assert_eq!(e.ai_target.as_deref(), Some("T-64A (1971)"));
         assert_eq!(e.actor.vehicle, "Leopard 2 (PzBtl 123)");
         assert!(parse("T-64A (1971) destroyed Bob (Leopard 1)").is_none_or(|e| e.actor.player != "T-64A"));
+    }
+
+    #[test]
+    fn knows_the_drones() {
+        let db = crate::brdb::BrDb::bundled();
+        for v in DRONES {
+            let r = db.resolve(v, crate::brdb::GameMode::Realistic, None).unwrap();
+            assert!(is_drone_id(&r.id), "{v}: {}", r.id);
+        }
+        assert!(!is_drone_id("tankModels/us_xm1_gm") && !is_drone("M1 Abrams"));
+        assert_eq!(disconnected("[HookR] RushingHook has disconnected from the game."), Some("[HookR] RushingHook"));
+        assert_eq!(disconnected("Bob (M1) destroyed Ivan (T-80B)"), None);
     }
 
     #[test]

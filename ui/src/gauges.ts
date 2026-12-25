@@ -4,13 +4,13 @@ import "./style.css";
 import { C, FONT, MONO, live, mmss, tierShort, tierState, vname, type Snapshot } from "./common";
 
 const css = `
-/* auto-fit: three tank dials spread across the screen, ten aircraft dials wrap.
+/* The dials share the whole screen: as many columns as make them biggest (arrange).
    The hairlines between dials are the gaps of the grid. */
-#g { min-height: 100vh; }
-.dials { display: grid; gap: 1px; overflow: hidden; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
-.gauge { padding: 20px 16px 16px; text-align: center; outline: 1px solid var(--ln); }
-.gauge canvas { width: 100%; aspect-ratio: 1.35; display: block; max-height: 62vh; }
-.gauge .t { margin-top: 4px; font-size: 12px; line-height: 18px; letter-spacing: .1em; text-transform: uppercase; color: var(--mu); }
+#g { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+.dials { flex: 1; display: grid; gap: 1px; overflow: hidden; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); grid-auto-rows: minmax(130px, 1fr); }
+.gauge { position: relative; padding: 0 0 34px; text-align: center; outline: 1px solid var(--ln); }
+.gauge canvas { position: absolute; inset: 0 0 34px; width: 100%; height: calc(100% - 34px); display: block; }
+.gauge .t { position: absolute; inset: auto 0 12px; font-size: clamp(12px, 1vw, 18px); line-height: 18px; letter-spacing: .1em; text-transform: uppercase; color: var(--mu); }
 .gauge.hot { background: var(--red); }
 .gauge.hot .t { color: var(--bg); }
 #g .head { gap: 8px 28px; min-height: 72px; padding: 14px 20px; }
@@ -52,7 +52,7 @@ const TANK: G[] = [
   { key: "speed", title: "Speed", min: -20, max: 80, unit: "km/h" },
   { key: "rpm", title: "Engine", min: 0, max: 4000, unit: "rpm" },
   { key: "crew", title: "Crew", min: 0, max: 6, unit: "alive", count: true },
-  { key: "ready", title: "First stage", min: 0, max: 0, unit: "rounds", count: true },
+  { key: "ready", title: "Ready ammo", min: 0, max: 0, unit: "rounds", count: true },
 ];
 
 let layout = "";
@@ -61,7 +61,20 @@ function build(gs: G[], head: string) {
   if (key === layout) { root.querySelector(".head")!.innerHTML = head; return; }
   layout = key;
   root.innerHTML = `<div class="head">${head}</div><div class="dials">${gs.map((g) => `<div class="gauge"><canvas data-k="${g.key}" role="img" aria-label="${g.title}"></canvas><div class="t">${g.title}</div></div>`).join("")}</div>`;
+  arrange();
 }
+
+/** The number of columns that makes the dials biggest on this screen. */
+function arrange() {
+  const box = root.querySelector<HTMLElement>(".dials");
+  if (!box) return;
+  const n = box.children.length, W = root.clientWidth, H = window.innerHeight - box.offsetTop;
+  const size = (cols: number) => Math.min(W / cols / 2, (Math.max(130, H / Math.ceil(n / cols)) - 34) / 1.62);
+  let best = 1;
+  for (let c = 2; c <= n; c++) if (size(c) > size(best)) best = c;
+  box.style.setProperty("--cols", String(best));
+}
+window.addEventListener("resize", arrange);
 
 /** Thickness of a dial's track. */
 const TRACK = 8;
@@ -74,15 +87,18 @@ function level(g: G, v: number | null, warn?: number, crit?: number): string {
   return "";
 }
 
-function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, critAt?: number): string {
+/** `steady`: over the limit but no longer rising, a warning instead of an alarm. */
+function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, critAt?: number, steady = false): string {
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr;
   const c = cv.getContext("2d")!;
   c.scale(dpr, dpr);
-  const cx = W / 2, cy = H * 0.62, r = Math.min(W / 2, H * 0.62) - 12;
+  // The dial is open at the bottom: 1.6 of its radius high, in the middle of its cell.
+  const r = Math.max(20, Math.min(W / 2, H / 1.62, 300) - 18);
+  const cx = W / 2, cy = (H - 1.6 * r) / 2 + r;
   const warn = warnAt ?? g.warn, crit = critAt ?? g.crit;
-  const lv = level(g, v, warn, crit);
+  const reached = level(g, v, warn, crit), lv = steady && reached === "crit" ? "warn" : reached;
   // A critical dial sits on a red ground (.hot), so it is drawn in black.
   const hot = lv === "crit";
   const col = hot ? C.bg : lv === "warn" ? C.yellow : v == null ? C.mu : C.fg;
@@ -160,6 +176,7 @@ function render(s: Snapshot) {
   const f = s.flight;
   // Jets, helicopters and air-cooled engines have no water.
   build(f && f.water_c == null ? AIR.filter((g) => g.key !== "water") : AIR, head);
+  const rising = s.alerts.some((a) => a.code === "heat" && a.level === "critical");
   if (s.vehicle?.id !== flown) { flown = s.vehicle?.id; most = {}; }
   const vals: Record<string, number | null> = f
     ? { tas: f.tas_kmh, alt: f.alt_m, vy: f.vy_ms, ny: f.ny, thr: f.throttle_pct, water: f.water_c, oil: f.oil_c, fuel: f.fuel_minutes, energy: f.energy_height_m, turn: f.turn_rate_dps }
@@ -174,7 +191,7 @@ function render(s: Snapshot) {
     }
     const crit = (g.key === "water" ? f?.water_warn_c : g.key === "oil" ? f?.oil_warn_c : null) ?? undefined;
     const warn = crit && crit - 5;
-    mark(cv, dial(cv, g, vals[g.key] ?? null, warn, crit));
+    mark(cv, dial(cv, g, vals[g.key] ?? null, warn, crit, crit != null && !rising));
   });
 }
 

@@ -14,9 +14,9 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 👥 | **Lineup tracker**: every player and vehicle seen, with BR, split into your team and the enemy team | dashboard · overlay |
 | ✈️ | **Enemy air and anti-air**: planes, helicopters and anti-air the kill feed has named, with BR and kills, and an alert when a new plane or helicopter shows up while you're in a tank | overlay · Live tab |
 | 🤝 | **Met before**: players from your earlier battles, who killed whom and in what | Live tab |
-| 🛠️ | **Tank condition**: fire, crew, broken parts, repair time and first-stage ammo, with alerts for a fire and a first stage running low | overlay · Live tab · gauges |
+| 🛠️ | **Tank condition**: fire, crew, broken parts, repair time and ready ammo, on the overlay only while something is wrong, with alerts for a fire and ready ammo running low | overlay · Live tab · gauges |
 | 🔊 | **Voice callouts**: a Windows voice says the verdict and the alerts, so your eyes stay on the sight (off until you turn it on) | overlay |
-| 🌡️ | **Engine alerts**: water and oil overheating in piston engines, WEP past its limit (with beep) | overlay · dashboard |
+| 🌡️ | **Engine alerts**: water and oil overheating in piston engines, WEP past its limit (with beep); none for jets and helicopters, where the same numbers mean nothing | overlay · dashboard |
 | ⚡ | **Energy and turn helper**: energy height, energy gain/loss rate, climb, turn rate and turn time, G | overlay · gauges |
 | ⛽ | **Fuel vs. time-to-base**: minutes of fuel left against the time to the nearest friendly airfield, with an RTB warning | overlay |
 | 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid, zoom and tap-to-measure range | `/map` |
@@ -25,13 +25,13 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
 | 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
 | 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
-| 🏁 | **Won or lost**: mark how a battle ended with one click and get your win rate per vehicle, map and time of day (the game's API doesn't say who won) | Live tab · Matches tab |
+| 🏁 | **Won or lost**: mark how a battle ended with one click, right in the list, and get your win rate per vehicle, map and time of day (the game's API doesn't say who won) | Live tab · Matches tab |
 | 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
 | 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
 | 🌐 | **Chat translator**: translates foreign team/all chat on the fly | overlay · dashboard |
-| 📍 | **ThunderSpots sync**: recognises the Ground RB map and your spawn, shows the best spot for your side and the enemy's from [ThunderSpots](https://thunderspots.com) | dashboard · map · overlay |
+| 📍 | **ThunderSpots sync**: recognises the Ground RB map and your spawn, names the capture zones (A, B, C) and shows the best spots for your side and the enemy's from [ThunderSpots](https://thunderspots.com) | dashboard · map · overlay |
 | 📷 | **In-game pictures of good positions**: on 18 maps, what each position looks like, numbered on the map, loaded from [WarDevOps](https://wardevops.github.io) | Live tab |
 
 ## Is this allowed?

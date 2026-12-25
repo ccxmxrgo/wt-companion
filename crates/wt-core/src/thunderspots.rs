@@ -335,6 +335,9 @@ pub struct SpotsView {
     /// map with this grid.
     pub grid_zero: [f64; 2],
     pub grid_step: f64,
+    /// The capture zones' letters and where they are on the map image: the game
+    /// draws the zones without saying which is which.
+    pub zones: Vec<(String, [f64; 2])>,
 }
 
 /// One side's best squares.
@@ -571,6 +574,7 @@ pub fn view(m: &IndexMap, d: &Detail, facts: &MapFacts) -> SpotsView {
         replays: m.replays,
         grid_zero: facts.frame.zero,
         grid_step: facts.frame.step,
+        zones: m.zones.iter().map(|(name, p)| (name.clone(), facts.frame.to_map(p[0], p[1], d.metres))).collect(),
     }
 }
 
@@ -853,6 +857,12 @@ mod tests {
         // Side unknown: both, North first, neither marked as yours.
         let blind = view(flanders, &d, &MapFacts { friendly_spawns: vec![], ..facts.clone() });
         assert_eq!(blind.teams.iter().map(|t| (t.side.as_str(), t.yours)).collect::<Vec<_>>(), [("north", None), ("south", None)]);
+        // The zones' letters, back where the site has them.
+        assert_eq!(v.zones.iter().map(|z| z.0.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        for (name, uv) in &v.zones {
+            let (back, site) = (f.to_site(uv[0], uv[1], d.metres), flanders.zones[name]);
+            assert!((back[0] - site[0]).abs() < 1e-9 && (back[1] - site[1]).abs() < 1e-9);
+        }
         // Round trip between the two frames.
         let uv = v.best.unwrap().uv;
         let back = f.to_site(uv[0], uv[1], 1800.0);

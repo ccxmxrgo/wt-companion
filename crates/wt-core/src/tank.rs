@@ -16,6 +16,11 @@ const COUNT_SETTLES_S: f64 = 25.0;
 const MAX_FIRED: i64 = 12;
 /// Racks smaller than this are never "running low".
 const SMALL_RACK: i64 = 5;
+/// The damage of the tank you just lost can stay up for a few seconds into the next
+/// one (1 s to 5 s in real battles).
+const DAMAGE_SETTLES_S: f64 = 6.0;
+/// Out of a tank for this long means you lost it, even when the next is the same.
+const NEW_LIFE_S: f64 = 2.0;
 /// How long the low-rounds alert stays up. The number itself stays on the page.
 const LOW_ALERT_S: f64 = 8.0;
 
@@ -77,7 +82,19 @@ pub struct TankTracker {
     ready: Option<i64>,
     max: i64,
     low_since: Option<f64>,
+    /// Since when you have been out of it, while you are.
+    away: Option<f64>,
+    /// What the last tank looked like when you left it.
+    wreck: Option<(Wreck, f64)>,
+    now: Wreck,
     pub info: TankInfo,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Wreck {
+    broken: Vec<Part>,
+    burning: bool,
+    crew: Option<i64>,
 }
 
 impl TankTracker {
@@ -85,8 +102,10 @@ impl TankTracker {
     pub fn update(&mut self, t: f64, ind: &Indicators) {
         let on = |k: &str| ind.0.num(k).is_some_and(|v| v > 0.0);
         let vehicle = ind.vehicle_type().unwrap_or_default();
-        if vehicle != self.vehicle {
-            *self = Self { vehicle: vehicle.to_string(), ..Default::default() };
+        let respawned = self.away.take().is_some_and(|since| t - since >= NEW_LIFE_S);
+        if vehicle != self.vehicle || respawned {
+            let wreck = (!self.vehicle.is_empty()).then(|| (std::mem::take(&mut self.now), t));
+            *self = Self { vehicle: vehicle.to_string(), wreck, ..Default::default() };
         }
         self.count(t, ind.0.num("first_stage_ammo").filter(|v| *v >= 0.0).map(|v| v.round() as i64));
 
@@ -97,6 +116,16 @@ impl TankTracker {
             }
         }
         let (total, left) = (ind.crew_total(), ind.crew_current());
+        self.now = Wreck { broken: broken.clone(), burning: on("burns"), crew: left.map(|c| c.round() as i64) };
+        if self.wreck.as_ref().is_some_and(|(w, since)| *w != self.now || t - since > DAMAGE_SETTLES_S) {
+            self.wreck = None;
+        }
+        // Still the last tank's damage: this one is as good as new until it says otherwise.
+        let settled = self.wreck.is_none() || (broken.is_empty() && !on("burns") && left == total);
+        if !settled {
+            self.info = TankInfo { speed_kmh: ind.speed(), rpm: ind.rpm(), ready: self.ready, ready_max: self.ready.map(|_| self.max), ..Default::default() };
+            return;
+        }
         let swap = |key: &str, role| ind.0.num(key).filter(|s| *s > 0.0).map(|seconds| CrewSwap { role, seconds });
         self.info = TankInfo {
             speed_kmh: ind.speed(),
@@ -111,6 +140,11 @@ impl TankTracker {
             crew_swap: swap("gunner_time_to_take_place", "gunner").or_else(|| swap("driver_time_to_take_place", "driver")),
             out: total.is_some_and(|t| t >= 2.0) && left.is_some_and(|l| l <= 1.0),
         };
+    }
+
+    /// No tank of yours to read: dead, choosing the next one, or flying.
+    pub fn away(&mut self, t: f64) {
+        self.away.get_or_insert(t);
     }
 
     fn count(&mut self, t: f64, now: Option<i64>) {
@@ -148,9 +182,9 @@ impl TankTracker {
         if let (Some(n), Some(since)) = (self.ready, self.low_since) {
             if t - since < LOW_ALERT_S {
                 let text = match n {
-                    0 => "First stage empty: slow reloads until it refills".to_string(),
-                    1 => "Last round in the first stage".to_string(),
-                    n => format!("First stage low: {n} rounds left"),
+                    0 => "Ready ammo empty: slow reloads until it refills".to_string(),
+                    1 => "Last ready round".to_string(),
+                    n => format!("Ready ammo low: {n} rounds left"),
                 };
                 out.push(Alert { level: Level::Warn, code: "rounds", text });
             }
@@ -209,18 +243,41 @@ mod tests {
         k.update(1.0, &rounds("m1", 14.0));
         assert!(k.alerts(1.0).is_empty());
         k.update(50.0, &rounds("m1", 3.0));
-        assert_eq!(k.alerts(50.0)[0].text, "First stage low: 3 rounds left");
+        assert_eq!(k.alerts(50.0)[0].text, "Ready ammo low: 3 rounds left");
         k.update(55.0, &rounds("m1", 4.0));
         k.update(60.0, &rounds("m1", 3.0));
         assert!(k.alerts(60.0).is_empty(), "hovering around the line must not nag");
         k.update(80.0, &rounds("m1", 9.0));
         k.update(120.0, &rounds("m1", 0.0));
-        assert_eq!(k.alerts(120.0)[0].text, "First stage empty: slow reloads until it refills");
+        assert_eq!(k.alerts(120.0)[0].text, "Ready ammo empty: slow reloads until it refills");
         // A two-round rack is always low: nothing to say.
         let mut small = TankTracker::default();
         small.update(0.0, &rounds("tow", 2.0));
         small.update(1.0, &rounds("tow", 1.0));
         assert!(small.alerts(1.0).is_empty());
+    }
+
+    #[test]
+    fn the_last_tanks_damage_is_not_this_ones() {
+        // Real battle of 2026-12-25: the new Leopard said "Gun barrel out" for three seconds.
+        let tank = |v: &str, crew: f64, barrel: f64| ind(json!({"valid": true, "army": "tank", "type": v, "crew_total": 3.0, "crew_current": crew, "barrel_dead": barrel}));
+        let mut k = TankTracker::default();
+        k.update(0.0, &tank("puma", 2.0, 1.0));
+        assert_eq!((k.info.broken.len(), k.info.crew_current), (1, Some(2.0)));
+        for (t, crew, barrel, shown) in [(20.0, 2.0, 1.0, 0), (22.0, 2.0, 1.0, 0), (23.0, 3.0, 0.0, 0), (24.0, 2.0, 1.0, 1)] {
+            k.update(t, &tank("leopard", crew, barrel));
+            assert_eq!(k.info.broken.len(), shown, "{t}");
+        }
+        // The same tank again after a while without one, truly damaged at once.
+        k.away(25.0);
+        k.away(39.0);
+        k.update(40.0, &tank("leopard", 2.0, 1.0));
+        assert!(k.info.broken.is_empty() && k.info.crew_current.is_none());
+        k.update(41.5, &tank("leopard", 2.0, 1.0));
+        k.update(43.0, &tank("leopard", 2.0, 1.0));
+        k.update(44.5, &tank("leopard", 2.0, 1.0));
+        k.update(46.5, &tank("leopard", 2.0, 1.0));
+        assert_eq!(k.info.broken.len(), 1, "damage that stays is this tank's own");
     }
 
     #[test]

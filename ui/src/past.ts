@@ -7,25 +7,37 @@ import { drawDeath, drawKill } from "./tacmap";
 const KEY = "pastMarks";
 
 export class Past {
-  private asked = "";
-  private heat: Heat | null = null;
+  private match: number | null = null;
+  /** The maps of this battle, by key: their width, and your past there once it is known. */
+  private maps = new Map<string, { width: number; heat: Heat | null }>();
+  /** The map you are looking at. */
+  private at: string | null = null;
   /** Draw the old kills and deaths on the live map. */
   marks = (() => { try { return localStorage.getItem(KEY) !== "0"; } catch { return true; } })();
 
   constructor(private changed: () => void) {}
 
-  /** Look up the map once per battle; what this battle adds is left out. */
+  /** Look up each map once per battle; what this battle adds is left out. */
   update(s: Snapshot) {
-    const key = s.map?.key;
-    if (!key || !s.match_id) return;
-    const ask = `${s.match_id}/${key}`;
-    if (ask === this.asked) return;
-    this.asked = ask;
-    this.heat = null;
-    api<Heat>(`/api/maps/${key}?before=${s.match_id}`)
-      .then((h) => { if (this.asked === ask) { this.heat = h; this.changed(); } })
+    const m = s.map;
+    if (!m?.key || !m.map_min || !m.map_max || !s.match_id) return;
+    if (s.match_id !== this.match) { this.match = s.match_id; this.maps.clear(); }
+    this.at = m.key;
+    if (this.maps.has(m.key)) return;
+    const seen = { width: m.map_max[0] - m.map_min[0], heat: null as Heat | null };
+    this.maps.set(m.key, seen);
+    api<Heat>(`/api/maps/${m.key}?before=${s.match_id}`)
+      .then((h) => { seen.heat = h; this.changed(); })
       .catch(() => { /* never been here */ });
   }
+
+  /** The map that counts is the smallest of the battle: flying over a ground battle
+   *  swaps to a much wider one, and your past on the ground stays on the page. */
+  private get main(): [string, Heat | null] | null {
+    const [first] = [...this.maps].sort((a, b) => a[1].width - b[1].width);
+    return first ? [first[0], first[1].heat] : null;
+  }
+  private get heat(): Heat | null { return this.main?.[1] ?? null; }
 
   /** The name the place goes by in your history. */
   get name(): string | null { return this.heat?.map.name ?? null; }
@@ -51,12 +63,14 @@ export class Past {
   }
 
   draw(ctx: CanvasRenderingContext2D, P: (x: number, y: number) => readonly [number, number]) {
-    if (!this.marks || !this.heat) return;
+    // On the map they belong to only: elsewhere the same spot is another place.
+    if (!this.marks || !this.heat || this.main?.[0] !== this.at) return;
     ctx.save();
     // Quieter than what is on the map now.
     ctx.globalAlpha = 0.75;
-    for (const [x, y] of this.heat.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y, 3); }
+    // Kills on top: the cross still shows around the smaller square.
     for (const [x, y] of this.heat.deaths) { const [X, Y] = P(x, y); drawDeath(ctx, X, Y, 4); }
+    for (const [x, y] of this.heat.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y, 3); }
     ctx.restore();
   }
 }
@@ -74,6 +88,6 @@ export function drawHeat(h: Heat, ctx: CanvasRenderingContext2D, P: (x: number, 
     ctx.fillRect(X, Y, cell + 0.5, cell + 0.5);
   });
   ctx.restore();
-  for (const [x, y] of h.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y); }
   for (const [x, y] of h.deaths) { const [X, Y] = P(x, y); drawDeath(ctx, X, Y); }
+  for (const [x, y] of h.kills) { const [X, Y] = P(x, y); drawKill(ctx, X, Y); }
 }

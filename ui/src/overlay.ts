@@ -7,7 +7,7 @@
 // bottom-centre weapons. A widget dragged in layout mode keeps its own place.
 
 import "./fonts.css";
-import { br, C, FONT, MONO, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
+import { br, C, FONT, MONO, esc, gameText, live, mmss, num, readyLow, tierShort, tierState, vname, wrongWith, type Snapshot, climbText } from "./common";
 import { Callouts } from "./voice";
 
 const PLATE = "10 10 10";
@@ -54,6 +54,9 @@ body.overlay { margin: 0; font: 400 13px/18px ${MONO}; color: ${C.fg}; --bg: .8;
 .grid2 .fig small { font: 400 12px/18px ${MONO}; color: #c4c4c4; margin-left: 4px; }
 .grid2 .wep { color: ${C.yellow}; }
 .grid2 .neg { color: #ff8080; }
+.w.tank { display: grid; gap: 1px; font: 600 16px/20px ${FONT}; font-variant-numeric: tabular-nums; }
+.tank .bad { color: #ff8080; }
+.tank .warn { color: ${C.yellow}; }
 .lineup .hd { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 2px; }
 .lineup .r { display: grid; grid-template-columns: 8px 34px auto; gap: 8px; align-items: center; line-height: 20px; }
 .lineup .r i { width: 8px; height: 8px; background: ${C.red}; }
@@ -80,7 +83,7 @@ col.className = "col";
 root.append(col);
 
 // Alerts first: a new engine or fuel warning outranks a verdict you have already read.
-const ORDER = ["alerts", "tier", "spots", "flight", "fuel", "lineup", "chat"] as const;
+const ORDER = ["alerts", "tank", "tier", "spots", "flight", "fuel", "lineup", "chat"] as const;
 /** Below this the plates let bright sky through the labels. */
 const MIN_OPACITY = 0.6;
 /** The setting, moved halfway to solid: the plates are black first, and only the
@@ -191,7 +194,7 @@ function render(s: Snapshot) {
   if (o.show_tier && !testDrive && t.status !== "unknown") {
     const top = t.top_min == null ? "?" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
     const head = tierShort(t);
-    const sub = t.status === "too_early" ? `You ${br(t.my_br)} · top ${top} · ${t.seen} counted` : `You ${br(t.my_br)} · top ${t.status === "uptier" ? `≥ ${br(t.top_min)}` : top} · ${t.seen} counted`;
+    const sub = t.status === "too_early" ? `You ${br(t.my_br)} · top ${top} · ${t.seen} seen` : `You ${br(t.my_br)} · top ${t.status === "uptier" ? `≥ ${br(t.top_min)}` : top} · ${t.seen} seen`;
     const words = head.split(" "), end = words.pop()!;
     tierHtml = `<div class="v">${esc(words.join(" "))} <span class="n">${esc(end)}<i class="dot"></i></span></div><div class="sub">${esc(sub)}</div>`;
     const key = `${s.match_id}|${state}|${head}`;
@@ -208,15 +211,20 @@ function render(s: Snapshot) {
 
   const f = s.flight;
   const v = (x: string, unit = "", cls = "") => `<span class="fig ${cls}">${x}${unit ? `<small>${unit}</small>` : ""}</span>`;
-  const flight = o.show_flight && f
-    ? `<div class="grid2">
-        <span class="lab">Energy</span>${v(num(f.energy_height_m), "m")}
-        <span class="lab">Energy rate</span>${v(num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "neg" : "")}
-        ${f.climb ? ((c) => `<span class="lab">${c.label}</span>${v(num(f.climb!.ias_kmh), c.unit, c.off ? "wep" : "")}`)(climbText(f.climb)) : ""}
-        <span class="lab">Turn</span>${v(num(f.turn_rate_dps, 1), "°/s")}${f.turn_time_s ? `<span class="lab">Full turn</span>${v(num(f.turn_time_s, 0), "s")}` : ""}
-        ${f.wep_active ? `<span class="lab">WEP</span>${v(mmss(f.wep_elapsed_s) + (f.wep_limit_s ? ` / ${mmss(f.wep_limit_s)}` : ""), "", "wep")}` : ""}
-      </div>`
-    : "";
+  // Nothing while the tank is whole: the game's own damage panel shows the rest.
+  const broken = o.show_tank && s.tank ? wrongWith(s.tank) : [];
+  if (broken.length && s.tank && !s.tank.out && readyLow(s.tank)) broken.push([`Ready ammo ${s.tank.ready} of ${s.tank.ready_max}`, "warn"]);
+  const tank = broken.map(([text, cls]) => `<div class="${cls}">${esc(text)}</div>`).join("");
+  // What to do with your speed and height, only while it matters: the climb speed
+  // while you climb, the turn while you turn. Nothing of it applies to a helicopter.
+  const rate = f?.energy_rate_ms ?? 0;
+  const rows = f ? [
+    f.heli ? "" : `<span class="lab">Energy</span>${v(num(f.energy_height_m), `m · ${Math.abs(rate) < 1 ? "steady" : `${rate < 0 ? "losing" : "gaining"} ${num(Math.abs(rate))} m/s`}`, rate <= -1 ? "neg" : "")}`,
+    f.climb?.hint ? ((c) => `<span class="lab">${c.label}</span>${v(num(f.climb!.ias_kmh), c.unit, c.off ? "wep" : "")}`)(climbText(f.climb)) : "",
+    !f.heli && f.turn_time_s ? `<span class="lab">Full turn</span>${v(num(f.turn_time_s, 0), "s")}` : "",
+    f.wep_active ? `<span class="lab">WEP</span>${v(mmss(f.wep_elapsed_s) + (f.wep_limit_s ? ` / ${mmss(f.wep_limit_s)}` : ""), "", "wep")}` : "",
+  ].join("") : "";
+  const flight = o.show_flight && rows ? `<div class="grid2">${rows}</div>` : "";
   const fuel = o.show_fuel && f && (f.fuel_minutes != null || f.time_to_base_min != null)
     ? `<div class="grid2"><span class="lab">Fuel</span>${v(num(f.fuel_minutes, 1), "min")}<span class="lab">Base · ${num(f.base_distance_km, 1)} km</span>${v(num(f.time_to_base_min, 1), "min")}</div>`
     : "";
@@ -238,6 +246,7 @@ function render(s: Snapshot) {
     : "";
 
   widget("alerts", alerts, edit && o.show_alerts);
+  widget("tank", tank, edit && o.show_tank);
   widget("tier", tierHtml, edit && o.show_tier, state, mini ? "mini" : "");
   widget("spots", spots, edit && o.show_spots);
   widget("flight", flight, edit && o.show_flight);

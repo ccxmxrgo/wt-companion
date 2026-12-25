@@ -283,6 +283,8 @@ export class TacMap {
         }
       }
       ctx.restore();
+      // The game draws the zones without their letters; ThunderSpots knows them.
+      for (const [name, [x, y]] of sp?.zones ?? []) { const [X, Y] = P(x, y); labels.push([name, X, Y + 4]); }
       if (snap?.spots && !sp) {
         // Say why the squares are gone instead of silently dropping them.
         ctx.font = `400 12px ${MONO}`;

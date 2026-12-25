@@ -7,7 +7,8 @@ use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Local, Timelike};
 use serde::Serialize;
 
-use crate::killfeed::{medal, short_for, tidy};
+use crate::config::strip_tag;
+use crate::killfeed::{is_drone, medal, short_for, tidy};
 use crate::maps::MapFrame;
 use crate::recorder::Recorder;
 
@@ -33,7 +34,7 @@ fn note(tone: &'static str, text: String) -> Note {
 pub struct MedalStat {
     pub name: String,
     pub count: u32,
-    /// The highest number the game put behind it (`x4`).
+    /// The most of them in one battle.
     pub best: u32,
     /// The battle you last got it in, and when that was.
     pub match_id: i64,
@@ -87,7 +88,7 @@ struct Past {
     deaths: Vec<f64>,
     /// Who killed you, in what.
     killers: Vec<(String, String)>,
-    medals: Vec<(String, u32)>,
+    medals: Vec<String>,
 }
 
 impl Past {
@@ -158,7 +159,7 @@ impl Recorder {
                 ..Default::default()
             });
         }
-        let mut q = self.db.prepare("SELECT match_id, vehicle_name FROM match_vehicles ORDER BY rowid")?;
+        let mut q = self.db.prepare("SELECT match_id, vehicle_name FROM match_vehicles WHERE vehicle_id NOT LIKE 'dummy%' ORDER BY rowid")?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
             if let Some(i) = at.get(&r.get(0)?) {
@@ -166,7 +167,7 @@ impl Recorder {
             }
         }
         let mut q = self.db.prepare(
-            "SELECT match_id, t, action, by_me, on_me, actor, actor_vehicle, raw, target_vehicle IS NOT NULL
+            "SELECT match_id, t, action, by_me, on_me, actor, actor_vehicle, raw, target_vehicle
              FROM events WHERE by_me = 1 OR on_me = 1 ORDER BY match_id, t",
         )?;
         let mut rows = q.query([])?;
@@ -175,19 +176,26 @@ impl Recorder {
             let b = &mut out[*i];
             let (t, action): (f64, String) = (r.get(1)?, r.get(2)?);
             let (by_me, on_me): (bool, bool) = (r.get(3)?, r.get(4)?);
+            // The same counting as `MY_KILL` and `MY_DEATH` in the recorder.
+            let (own, target): (String, Option<String>) = (r.get(6)?, r.get(8)?);
             match action.as_str() {
                 "destroyed" | "shot_down" => {
+                    if target.as_deref().is_some_and(is_drone) {
+                        continue;
+                    }
                     if on_me {
                         b.deaths.push(t);
-                        b.killers.push((r.get(5)?, tidy(&r.get::<_, String>(6)?)));
-                    } else if by_me && r.get(8)? {
+                        if !by_me {
+                            b.killers.push((strip_tag(&r.get::<_, String>(5)?).to_string(), tidy(&own)));
+                        }
+                    } else if by_me && target.is_some() {
                         b.kills.push(t);
-                        let v = b.own_name(&r.get::<_, String>(6)?);
+                        let v = b.own_name(&own);
                         b.kills_in.push(v);
                     }
                 }
-                "crashed" | "wrecked" if by_me => b.deaths.push(t),
-                "achievement" if by_me => b.medals.extend(medal(&r.get::<_, String>(7)?).map(|m| (m.name, m.times))),
+                "crashed" | "wrecked" if by_me && !is_drone(&own) => b.deaths.push(t),
+                "achievement" if by_me => b.medals.extend(medal(&r.get::<_, String>(7)?).map(|m| m.name)),
                 _ => {}
             }
         }
@@ -226,15 +234,27 @@ impl Recorder {
                 *n.entry(sq).or_default() += 1;
             }
         }
-        for p in before.iter().filter(|p| p.map.as_ref().is_some_and(|k| names.get(k) == Some(name))) {
+        let mut good: BTreeMap<String, u32> = BTreeMap::new();
+        let here = before.iter().filter(|p| p.map.as_ref().is_some_and(|k| names.get(k) == Some(name)));
+        for p in here.clone() {
             for t in &p.deaths {
                 if let Some(c) = square(p, *t)?.and_then(|sq| n.get_mut(&sq)) {
                     *c += 1;
                 }
             }
         }
-        let worst = n.into_iter().max_by_key(|(_, c)| *c).filter(|(_, c)| *c >= 3);
-        Ok(worst.map(|(sq, c)| note("bad", format!("{sq} has now cost you {c} lives on {name}."))))
+        let Some((worst, c)) = n.into_iter().max_by_key(|(_, c)| *c).filter(|(_, c)| *c >= 3) else { return Ok(None) };
+        for p in here.chain([b]) {
+            for t in &p.kills {
+                if let Some(sq) = square(p, *t)?.filter(|sq| *sq != worst) {
+                    *good.entry(sq).or_default() += 1;
+                }
+            }
+        }
+        // Where it goes better, when there is such a place.
+        let instead = good.into_iter().max_by_key(|(_, c)| *c).filter(|(_, c)| *c >= 3);
+        let instead = instead.map(|(sq, c)| format!(" In {sq} you scored {c} kills.")).unwrap_or_default();
+        Ok(Some(note("bad", format!("{worst} has now cost you {c} lives on {name}.{instead}"))))
     }
 
     /// The medals of one battle, in the order they came.
@@ -254,14 +274,14 @@ impl Recorder {
 fn tally(battles: &[Past]) -> Vec<MedalStat> {
     let mut out: Vec<MedalStat> = vec![];
     for b in battles {
-        for (name, times) in &b.medals {
+        for name in &b.medals {
             let i = out.iter().position(|m| m.name == *name).unwrap_or_else(|| {
                 out.push(MedalStat { name: name.clone(), count: 0, best: 0, match_id: 0, at: String::new() });
                 out.len() - 1
             });
             let m = &mut out[i];
             m.count += 1;
-            m.best = m.best.max(*times);
+            m.best = m.best.max(b.medals.iter().filter(|n| *n == name).count() as u32);
             (m.match_id, m.at) = (b.id, b.at.clone());
         }
     }
@@ -314,11 +334,8 @@ fn against_usual(b: &Past, before: &[&Past], out: &mut Vec<Note>) {
     let (kills, deaths) = (b.kills.len(), b.deaths.len());
     // How the battle went is one figure, the margin: 1 for 0 can be as good as 4 for 3.
     let margin = (kills as f64 - deaths as f64) - (k - d);
-    let tone = if margin >= 1.0 { "good" } else if margin <= -1.0 { "bad" } else { "plain" };
-    out.push(note(
-        tone,
-        format!("{} and {}. Your last {} battles average {k:.1} and {d:.1}.", plural(kills, "kill"), plural(deaths, "death"), recent.len()),
-    ));
+    let (tone, word) = if margin >= 1.0 { ("good", "Better than usual") } else if margin <= -1.0 { ("bad", "Worse than usual") } else { ("plain", "About as usual") };
+    out.push(note(tone, format!("{word}: your last {} battles average {k:.1} kills and {d:.1} deaths.", recent.len())));
     let mut lives: Vec<f64> = recent.iter().filter(|p| !p.deaths.is_empty()).map(|p| p.first_life()).collect();
     if lives.len() < USUAL_MIN || b.deaths.is_empty() {
         return;
@@ -328,17 +345,18 @@ fn against_usual(b: &Past, before: &[&Past], out: &mut Vec<Note>) {
     if life < usual * 0.5 {
         out.push(note("bad", format!("Your first life lasted {}. It usually lasts {}.", clock(life), clock(usual))));
     } else if life > usual * 2.0 {
-        out.push(note("good", format!("Your first life lasted {}, twice your usual {}.", clock(life), clock(usual))));
+        out.push(note("good", format!("Your first life lasted {}. It usually lasts {}.", clock(life), clock(usual))));
     }
 }
 
 fn repeat_killers(b: &Past, before: &[&Past], out: &mut Vec<Note>) {
     let mut done = HashSet::new();
-    for (player, vehicle) in &b.killers {
+    // Newest first: "last in" is the vehicle of the last time.
+    for (player, vehicle) in b.killers.iter().rev() {
         let n = b.killers.iter().filter(|(p, _)| p == player).count();
         if n >= 2 && done.insert(player.clone()) {
             let times = if n == 2 { "twice".to_string() } else { format!("{n} times") };
-            out.push(note("bad", format!("{} got you {times}, last in the {vehicle}.", crate::config::strip_tag(player))));
+            out.push(note("bad", format!("{} got you {times}, last in the {vehicle}.", player)));
         }
     }
     // The vehicle that kills you most, when it did it again.
@@ -348,7 +366,9 @@ fn repeat_killers(b: &Past, before: &[&Past], out: &mut Vec<Note>) {
     }
     let Some(most) = n.values().copied().max().filter(|c| *c >= 5) else { return };
     if let Some((_, v)) = b.killers.iter().find(|(_, v)| n[v.as_str()] == most) {
-        out.push(note("bad", format!("The {v} has now killed you {most} times, more than anything else.")));
+        let alone = n.values().filter(|c| **c == most).count() == 1;
+        let rank = if alone { "more than anything else" } else { "and nothing else more often" };
+        out.push(note("bad", format!("The {v} has now killed you {most} times, {rank}.")));
     }
 }
 
@@ -433,8 +453,8 @@ mod tests {
         assert_eq!(texts(&r, id), [
             "good: 4 kills: your best battle in tanks so far. It was 1.",
             "good: 4 kills in a row without dying: your longest run.",
-            "good: 4 kills and 1 death. Your last 10 battles average 1.0 and 1.0.",
-            "good: Your first life lasted 8:20, twice your usual 3:20.",
+            "good: Better than usual: your last 10 battles average 1.0 kills and 1.0 deaths.",
+            "good: Your first life lasted 8:20. It usually lasts 3:20.",
         ]);
     }
 
@@ -460,11 +480,36 @@ mod tests {
         }
         let id = battle(&r, "M1", &[(50.0, DEATH), (300.0, DEATH)]);
         assert_eq!(texts(&r, id), [
-            "bad: 0 kills and 2 deaths. Your last 10 battles average 1.0 and 1.0.",
+            "bad: Worse than usual: your last 10 battles average 1.0 kills and 1.0 deaths.",
             "bad: Your first life lasted 0:50. It usually lasts 3:20.",
             "bad: Foe got you twice, last in the T-80B.",
             "bad: The T-80B has now killed you 12 times, more than anything else.",
         ]);
+    }
+
+    #[test]
+    fn two_vehicles_can_share_the_first_place() {
+        let r = Recorder::in_memory().unwrap();
+        let other = "Foe (2S6) destroyed Me (M1)";
+        for _ in 0..4 {
+            battle(&r, "M1", &[(60.0, DEATH), (90.0, other)]);
+        }
+        let id = battle(&r, "M1", &[(60.0, DEATH), (90.0, other)]);
+        assert!(texts(&r, id).contains(&"bad: The T-80B has now killed you 5 times, and nothing else more often.".to_string()));
+    }
+
+    #[test]
+    fn scout_drones_are_neither_kills_nor_deaths() {
+        let r = Recorder::in_memory().unwrap();
+        let drone = "Me (M1) shot down Foe (Orion)";
+        let mine = "Foe (T-80B) shot down Me (Recon Micro)";
+        let id = battle(&r, "M1", &[(10.0, KILL), (20.0, drone), (30.0, mine), (40.0, DEATH)]);
+        let p = r.progress().unwrap();
+        assert_eq!((p.day.iter().map(|d| d.kills).sum::<u32>(), p.day.iter().map(|d| d.deaths).sum::<u32>()), (1, 1));
+        let row = r.match_row(id).unwrap().unwrap();
+        assert_eq!((row.kills, row.deaths), (1, 1));
+        let s = r.stats().unwrap();
+        assert_eq!((s.kills, s.deaths), (1, 1));
     }
 
     #[test]
@@ -482,6 +527,14 @@ mod tests {
         }
         assert_eq!(texts(&r, id), ["bad: D4 has now cost you 3 lives on Mozdok."]);
         assert_eq!(texts(&r, id - 1), Vec::<String>::new());
+        // With a place where it goes better, that place is named too.
+        let m = r.start_match(Some("tank"), "Me").unwrap();
+        for (t, x, line) in [(50.0, 0.15, KILL), (52.0, 0.15, KILL), (54.0, 0.15, KILL), (100.0, 0.35, DEATH)] {
+            r.add_sample(m, &Sample { t: t - 1.0, x: Some(x), y: Some(0.35), map: Some("0123456789abcdef".into()), ..Default::default() }).unwrap();
+            r.add_event(m, t, &parse(line).unwrap(), line, line == KILL, line == DEATH).unwrap();
+        }
+        r.end_match(m, 200.0, None).unwrap();
+        assert!(texts(&r, m).contains(&"bad: D4 has now cost you 4 lives on Mozdok. In D2 you scored 3 kills.".to_string()));
     }
 
     #[test]
@@ -496,7 +549,7 @@ mod tests {
         assert_eq!(rec("Most kills in one minute"), (3.0, a));
         assert_eq!(rec("Longest time without dying"), (600.0, b));
         assert_eq!(rec("Most medals in a battle"), (2.0, b));
-        assert_eq!(p.medals.iter().map(|m| (m.name.as_str(), m.count, m.best, m.match_id)).collect::<Vec<_>>(), [("Tank Rescuer", 2, 3, b), ("Avenger", 1, 1, b)]);
+        assert_eq!(p.medals.iter().map(|m| (m.name.as_str(), m.count, m.best, m.match_id)).collect::<Vec<_>>(), [("Tank Rescuer", 2, 1, b), ("Avenger", 1, 1, b)]);
         assert_eq!(r.match_medals(a).unwrap().len(), 1);
         assert_eq!(p.day.iter().map(|d| d.battles).sum::<u32>(), 2);
     }

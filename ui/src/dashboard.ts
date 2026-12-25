@@ -1,9 +1,9 @@
 import "./style.css";
 import { lineChart } from "./chart";
 import {
-  api, br, C, clean, climbText, esc, gameText, kd, live, mmss, num, plural, tierChip, tierShort, tierState, tierStateOfLabel, vname,
+  api, br, C, clean, climbText, esc, gameText, kd, live, mmss, nth, num, plural, readyLow, stillUp, tierChip, tierShort, tierState, tierStateOfLabel, tierWord, vname, wrongWith,
   type FeedLine, type Heat, type Lineup, type LineupEntry, type MapFrame, type MapSummary, type Medal, type MedalStat, type Note, type Perf, type Result,
-  type Snapshot, type SpotsView, type TankInfo, type TeamTop, type Threat, type Tier, type UpdateInfo,
+  type Snapshot, type SpotsView, type TeamTop, type Threat, type Tier, type UpdateInfo,
 } from "./common";
 import { drawHeat, Past } from "./past";
 import { Prints, recognise } from "./prints";
@@ -289,6 +289,7 @@ function buildLive() {
   <p class="sr" id="lv-say" aria-live="polite"></p>
   <section class="verdict" id="lv-verdict" data-state="wait" aria-labelledby="lv-say"></section>
   <section class="alertbar" id="lv-alerts" role="alert" hidden></section>
+  <section class="now" id="lv-now" aria-label="Right now" hidden></section>
   <div class="live" id="lv">
     <div class="stack">
     <section class="plate"><div class="head"><h2 class="h"><span id="lv-battle-h">This battle</span></h2><span id="lv-battle-more"></span></div><div class="in" id="lv-battle"></div></section>
@@ -395,26 +396,29 @@ function proofLine(t: Tier): string {
   switch (t.status) {
     case "full_uptier":
     case "uptier":
-      return `${t.status === "uptier" ? `At least +${t.uptier.toFixed(1)}: proven` : "Proven"} by ${h ? vname(h.vehicle) : "a vehicle"} at ${br(h?.br)} in the kill feed.${note}`;
+      return `${h ? vname(h.vehicle) : "A vehicle"} at ${br(h?.br)} is in this battle, ${t.status === "uptier" ? `at least ${t.uptier.toFixed(1)}` : "a full 1.0"} above your ${br(t.my_br)}.${note}`;
     case "likely_top_tier":
       return `${t.seen} vehicles seen, none above ${br(t.my_br)}${t.seen_far_below ? `, ${t.seen_far_below} far below you` : ""}. ${Math.round(t.confidence * 100)}% sure.${note}`;
     case "too_early": {
-      const range = t.top_min != null && t.top_max != null ? `Match top is between ${br(t.top_min)} and ${br(t.top_max)}. ` : "";
-      return `${range}${t.seen ? `${t.seen} seen so far, none above ${br(t.my_br)}.` : "Nothing seen yet."} Any vehicle above you proves an uptier.`;
+      const range = t.top_min != null && t.top_max != null ? ` The top BR here is between ${br(t.top_min)} and ${br(t.top_max)}.` : "";
+      return `An uptier means facing vehicles with a higher BR than yours. ${t.seen ? `${plural(t.seen, "vehicle")} seen so far, none above ${br(t.my_br)}.` : "Nothing seen yet."}${range}`;
     }
     default:
       return "Your BR isn't known yet. Spawn in a vehicle, or set your lineup BR in Settings.";
   }
 }
 
+const VERDICT_TONE = { part: "warn", up: "warn", full: "bad", down: "good", wait: "" };
+/** The note that compares a battle with your average; on Live it is part of the headline. */
+const aboutUsual = (n: Note) => n.text.includes("battles average");
+
 function renderVerdict(s: Snapshot, v: LiveView) {
   const t = v.tier;
   const el = document.getElementById("lv-verdict")!;
   const shows = v.kind === "battle" || v.kind === "last";
-  const state = shows ? tierState(t) : "wait";
+  // A finished battle is about how you did; its verdict is one of the figures.
+  const state = v.kind === "battle" ? tierState(t) : "wait";
   if (el.dataset.state !== state) el.dataset.state = state;
-  // A finished battle is a record, not an alarm: only its full stop keeps the colour.
-  el.classList.toggle("ended", v.kind === "last");
   let head: string, proof: string;
   if (v.kind === "test") {
     head = "Test drive";
@@ -423,8 +427,9 @@ function renderVerdict(s: Snapshot, v: LiveView) {
     head = tierShort(t);
     proof = proofLine(t);
   } else if (v.kind === "last") {
-    head = t.status === "too_early" ? "No verdict" : tierShort(t);
-    proof = `Last battle, ended ${ago(v.endedAt ?? 0)} after ${mmss(v.time)}. ${t.status === "too_early" ? "Not enough vehicles were seen to call it." : proofLine(t)}`;
+    head = `${plural(v.kills, "kill")}, ${plural(v.deaths, "death")}`;
+    const usual = finishedOf(v.matchId)?.notes.find(aboutUsual);
+    proof = `${usual ? `${esc(usual.text)} ` : ""}Last battle, ended ${ago(v.endedAt ?? 0)} after ${mmss(v.time)}.`;
   } else if (!s.connected) {
     head = "Game not running";
     proof = "Start War Thunder. The companion connects by itself as soon as the game's local API answers.";
@@ -444,8 +449,10 @@ function renderVerdict(s: Snapshot, v: LiveView) {
     <div class="block">
       <div><span class="lab">Your vehicle</span><span class="fig">${shows && v.vehicle ? vname(v.vehicle) : "—"}</span></div>
       <div title="${esc(brTitle)}"><span class="lab">Your BR</span><span class="fig">${shows ? br(t.my_br) : "—"} <small>${esc((MODE_SHORT[s.mode] ?? s.mode) + src)}</small></span></div>
-      <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
-      <div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Counted</span><span class="fig">${shows ? t.seen : "—"}</span></div>
+      <div title="The highest BR in the battle, as far as the kill feed shows"><span class="lab">Top BR</span><span class="fig">${top}</span></div>
+      ${v.kind === "last"
+        ? `<div title="${esc(t.label)}"><span class="lab">Matchmaking</span><span class="fig ${VERDICT_TONE[tierState(t)]}">${t.status === "too_early" ? "No verdict" : esc(tierShort(t))}</span></div>`
+        : `<div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Seen</span><span class="fig">${shows ? `${t.seen} <small>${t.seen === 1 ? "vehicle" : "vehicles"}</small>` : "—"}</span></div>`}
     </div>`);
 }
 
@@ -461,17 +468,27 @@ function renderAlerts(s: Snapshot) {
 const cell = (label: string, v: string, unit = "", cls = "") =>
   `<div><span class="lab">${label}</span><span class="fig ${cls}">${v}${unit ? `<small>${unit}</small>` : ""}</span></div>`;
 
-/** What is wrong with your tank, worst first. Nothing while all is well. */
-function condition(k: TankInfo): string {
-  if (k.out) return `<ul class="cond"><li class="bad">Knocked out</li></ul>`;
-  const li = (text: string, cls = "") => `<li class="${cls}">${text}</li>`;
-  const list = [
-    k.burning ? li("On fire", "bad") : "",
-    k.repair_s != null ? li(`Repaired in ${Math.ceil(k.repair_s)} s`) : "",
-    k.crew_swap ? li(`New ${k.crew_swap.role} in ${Math.ceil(k.crew_swap.seconds)} s`, "warn") : "",
-    ...k.broken.map((p) => li(`${esc(p.name)} ${p.dead ? "out" : "damaged"}`, p.dead ? "bad" : "warn")),
-  ].join("");
-  return list ? `<ul class="cond">${list}</ul>` : "";
+/** Seconds the last killer stays on screen: the time you choose the next vehicle. */
+const KILLER_FOR_S = 60;
+/** One line right under the headline in a ground battle: what is broken, what flies
+ *  over you, and what got you last. It keeps its place when there is nothing to say,
+ *  so the page doesn't jump. */
+function renderNow(s: Snapshot, v: LiveView) {
+  const on = v.kind === "battle" && s.army !== "air";
+  document.getElementById("lv-now")!.hidden = !on;
+  if (!on) { patch("lv-now", ""); return; }
+  const items: [string, string][] = s.tank ? wrongWith(s.tank) : [];
+  const air = stillUp(v.threats, false), aa = stillUp(v.threats, true);
+  if (air) items.push([`Enemy air up: ${air}`, "bad"]);
+  if (aa && s.flying) items.push([`Enemy anti-air up: ${aa}`, "bad"]);
+  const d = s.last_death;
+  if (d && s.battle_time_s - d.t < KILLER_FOR_S) {
+    items.push([`Killed by ${clean(d.vehicle)}${d.before ? ` · ${nth(d.before + 1)} time it got you` : ""}`, ""]);
+  }
+  const calm = s.flying ? "No enemy aircraft or anti-air seen yet." : s.tank ? "Nothing is broken. No enemy aircraft seen." : "";
+  patch("lv-now", items.length
+    ? `<ul class="cond">${items.map(([text, cls]) => `<li class="${cls}">${esc(text)}</li>`).join("")}</ul>`
+    : `<p class="calm">${calm}</p>`);
 }
 
 function renderFlight(s: Snapshot) {
@@ -489,7 +506,7 @@ function renderFlight(s: Snapshot) {
       ${cell("Fuel left", num(f.fuel_minutes, 1), "min")}
     </div><div class="figs sm">
       ${cell("Climb", num(f.vy_ms, 1), "m/s")}
-      ${f.climb ? ((c) => cell(c.label, num(f.climb!.ias_kmh), c.unit, c.off ? "warn" : ""))(climbText(f.climb)) : cell("Climb at", "—", "learning")}
+      ${f.heli ? "" : f.climb ? ((c) => cell(c.label, num(f.climb!.ias_kmh), c.unit, c.off ? "warn" : ""))(climbText(f.climb)) : cell("Climb at", "—", "learning")}
       ${cell("Energy rate", num(f.energy_rate_ms, 1), "m/s", f.energy_rate_ms != null && f.energy_rate_ms < 0 ? "bad" : "")}
       ${cell("Turn", num(f.turn_rate_dps, 1), "°/s")}
       ${cell("G load", num(f.ny, 1))}
@@ -498,9 +515,8 @@ function renderFlight(s: Snapshot) {
       ${cell(`To base · ${num(f.base_distance_km, 1)} km`, num(f.time_to_base_min, 1), "min")}
     </div></div>`);
   } else if (k) {
-    const low = k.ready != null && k.ready_max != null && k.ready_max >= 5 && k.ready <= Math.max(1, Math.floor(k.ready_max / 5));
-    patch("lv-flight", `<div class="head"><h2 class="h">Vehicle</h2></div><div class="in">${condition(k)}<div class="figs">
-      ${k.ready_max ? cell("First stage", String(k.ready), `/ ${k.ready_max}`, low ? "warn" : "") : ""}
+    patch("lv-flight", `<div class="head"><h2 class="h">Vehicle</h2></div><div class="in"><div class="figs">
+      ${k.ready_max ? cell("Ready ammo", String(k.ready), `/ ${k.ready_max}`, readyLow(k) ? "warn" : "") : ""}
       ${cell("Crew", k.crew_current == null ? "—" : String(k.crew_current), k.crew_total ? `/ ${k.crew_total}` : "", k.crew_total && k.crew_current != null && k.crew_current < k.crew_total ? "warn" : "")}
       ${cell("Speed", num(k.speed_kmh), "km/h")}
       ${cell("Engine", num(k.rpm), "rpm")}
@@ -529,8 +545,9 @@ function renderTower(v: LiveView) {
   patch("lv-count", shown && all.length ? String(all.length) : "");
   // Counts of players seen so far, never a team size: the API doesn't say how
   // big the teams are.
+  const seen = (rows: LineupEntry[]) => `<small>seen, ${plural(rows.reduce((n, r) => n + r.kills, 0), "kill")}</small>`;
   patch("lv-sides", shown && all.length
-    ? `<div class="half"><i class="tick f"></i><span>Your team <small>seen</small></span><b>${L.friendly.length}</b></div><div class="half"><i class="tick e"></i><span>Enemy <small>seen</small></span><b>${L.enemy.length}</b></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet: sides are worked out from who killed whom.</p>` : ""}`
+    ? `<div class="half"><i class="tick f"></i><span>Your team ${seen(L.friendly)}</span><b>${L.friendly.length}</b></div><div class="half"><i class="tick e"></i><span>Enemy ${seen(L.enemy)}</span><b>${L.enemy.length}</b></div>${L.unknown.length ? `<p class="unk">${L.unknown.length} not placed on a side yet: sides are worked out from who killed whom.</p>` : ""}`
     : "");
   // Once your BR is known the ranking falls into groups: what proves an uptier
   // comes first, what doesn't count towards the verdict last.
@@ -604,35 +621,37 @@ const metWords = (m: NonNullable<LineupEntry["met"]>) => {
   return `${plural(m.battles, "earlier battle")}${did ? `: ${did}` : ""}`;
 };
 
-/** Players of this battle you know from earlier ones; those who killed you lead. */
+/** Players of this battle who killed you, or whom you killed, in earlier ones. */
 function renderMet(v: LiveView) {
   const shown = v.kind === "battle" || v.kind === "last";
   const L = v.lineup;
   const list = (shown ? [...L.enemy.map((r) => ({ ...r, side: "e" })), ...L.friendly.map((r) => ({ ...r, side: "f" })), ...L.unknown.map((r) => ({ ...r, side: "" }))] : [])
-    .flatMap((r) => (r.met ? [{ ...r, met: r.met }] : []))
-    .sort((a, b) => b.met.killed_you - a.met.killed_you || b.met.you_killed - a.met.you_killed || b.met.battles - a.met.battles);
+    .flatMap((r) => (r.met && r.met.killed_you + r.met.you_killed ? [{ ...r, met: r.met }] : []))
+    .sort((a, b) => b.met.killed_you - a.met.killed_you || b.met.you_killed - a.met.you_killed);
   document.getElementById("lv-met-s")!.hidden = !list.length;
   patch("lv-met-n", String(list.length || ""));
   patch("lv-met", list.length ? `<table><tbody>${list.map((r) => {
-    const did = r.met.killed_you || r.met.you_killed;
     return `<tr><td class="tk"><i class="tick ${r.side}"></i><span class="sr">${r.side === "e" ? "Enemy" : r.side === "f" ? "Your team" : "Side unknown"}</span></td>
       <td class="veh">${vname(r.player)} <span class="muted">now ${vname(r.vehicle)}</span></td>
-      <td class="num">${did ? `${r.met.killed_you ? `<span class="bad">killed you ${r.met.killed_you}×</span>` : ""}${r.met.killed_you && r.met.you_killed ? ", " : ""}${r.met.you_killed ? `you killed them ${r.met.you_killed}×` : ""}` : plural(r.met.battles, "battle")}</td></tr>`;
+      <td class="num">${[r.met.killed_you ? `<span class="bad">killed you ${r.met.killed_you}×</span>` : "", r.met.you_killed ? `you killed them ${r.met.you_killed}×` : ""].filter(Boolean).join(", ")}</td></tr>`;
   }).join("")}</tbody></table>` : "");
 }
 
-const KIND: Record<Threat["kind"], string> = { plane: "Plane", heli: "Helicopter", anti_air: "Anti-air" };
+const KIND: Record<Threat["kind"], string> = { plane: "Plane", heli: "Helicopter", drone: "Drone", anti_air: "Anti-air" };
 /** What a tank looks up for (and a pilot dives away from), from the kill feed. */
 function renderThreats(v: LiveView) {
   const list = v.kind === "battle" ? v.threats : [];
   document.getElementById("lv-threats-s")!.hidden = !list.length;
-  const up = list.filter((t) => !t.down).length;
-  patch("lv-threats-n", list.length ? `${up} up` : "");
-  patch("lv-threats", list.length ? `<table><thead><tr><th>Type</th><th>Vehicle</th><th class="num">BR</th><th class="num">Kills</th><th class="num">Seen</th></tr></thead>
-    <tbody>${list.map((t) => `<tr class="${t.down ? "below" : ""}"><td class="${t.down ? "" : t.kind === "anti_air" ? "" : "bad"}">${KIND[t.kind]}</td>
+  const up = list.filter((t) => !t.down);
+  // Those that went down fold into one line: they only matter if they come back.
+  const down = new Map<string, number>();
+  for (const t of list) if (t.down) down.set(vname(t.vehicle), (down.get(vname(t.vehicle)) ?? 0) + 1);
+  patch("lv-threats-n", list.length ? (up.length ? `${up.length} still up` : "none up") : "");
+  patch("lv-threats", (up.length ? `<table><thead><tr><th>Type</th><th>Vehicle</th><th class="num">BR</th><th class="num">Kills</th><th class="num">Seen</th></tr></thead>
+    <tbody>${up.map((t) => `<tr><td class="${t.kind === "anti_air" ? "" : "bad"}">${KIND[t.kind]}</td>
       <td class="veh" title="${vname(t.player)}">${vname(t.vehicle)}</td><td class="fig num">${br(t.br)}</td><td class="fig num">${t.kills}</td>
-      <td class="fig num">${t.down ? "down" : `${mmss(Math.max(0, v.time - t.t))} ago`}</td></tr>`).join("")}</tbody></table>
-    <p class="legend">Only what the kill feed has named. "Down" can come back.</p>` : "");
+      <td class="fig num">${mmss(Math.max(0, v.time - t.t))} ago</td></tr>`).join("")}</tbody></table>` : "")
+    + (down.size ? `<p class="legend">Down, but they can come back: ${[...down].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ")}</p>` : ""));
 }
 
 /** Notes, medals and result of a finished battle, asked for once. */
@@ -650,11 +669,13 @@ function finishedOf(id: number | null): Finished | null {
   return null;
 }
 const notesHtml = (list: Note[]) => list.length ? `<ul class="notes">${list.map((n) => `<li data-tone="${n.tone}">${esc(clean(n.text))}</li>`).join("")}</ul>` : "";
-/** Won or lost is yours to say: the game doesn't tell. */
+/** Won or lost is yours to say: the game doesn't tell. The words around the buttons
+ *  never change, so a second click lands where the first did. */
 const resultHtml = (id: number, r: Result) => info?.is_local
-  ? `<div class="outcome" role="group" aria-label="How the battle ended"><span class="lab">${r ? "Result" : "How did it end?"}</span>${(["won", "lost"] as const).map((x) =>
-      `<button type="button" class="btn small${r === x ? " primary" : ""}" data-result="${x}" data-id="${id}" aria-pressed="${r === x}">${x === "won" ? "Won" : "Lost"}</button>`).join("")}</div>`
+  ? `<div class="outcome" role="group" aria-label="How the battle ended"><span class="lab">How did it end?</span>${resultButtons(id, r, ["Won", "Lost"], "btn small")}</div>`
   : r ? `<p class="killed"><span class="lab">Result</span> ${r === "won" ? "Won" : "Lost"}</p>` : "";
+const resultButtons = (id: number, r: Result, words: [string, string], cls: string, of = "") => (["won", "lost"] as const).map((x, i) =>
+  `<button type="button" class="${cls}${r === x ? " primary" : ""}" data-result="${x}" data-id="${id}" aria-pressed="${r === x}"${of ? ` title="${i ? "Lost" : "Won"}" aria-label="${i ? "Lost" : "Won"}, ${of}"` : ""}>${words[i]}</button>`).join("");
 
 document.addEventListener("click", async (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-result]");
@@ -662,13 +683,20 @@ document.addEventListener("click", async (e) => {
   const id = Number(b.dataset.id);
   // Pressing the marked one again takes the mark away.
   const result = (b.getAttribute("aria-pressed") === "true" ? null : b.dataset.result) as Result;
+  const focused = document.activeElement === b;
   try {
     await api(`/api/matches/${id}/result`, { method: "POST", body: JSON.stringify({ result }) });
     const f = finished.get(id);
     if (f) f.result = result;
+    const row = battles.find((m) => m.id === id);
+    if (row) row.result = result;
+    const cell = document.querySelector(`tr[data-id="${id}"] td.res`);
+    if (cell && row) cell.outerHTML = resCell(row);
     const box = document.getElementById("mt-result");
     if (box) box.innerHTML = resultHtml(id, result);
     if (tab === "live") renderLive();
+    // The button was drawn again: keep the keyboard on it.
+    if (focused) document.querySelector<HTMLElement>(`[data-result="${b.dataset.result}"][data-id="${id}"]`)?.focus();
   } catch (err) { toast(`Couldn't save that (${(err as Error).message}). Check that WT Companion is still running, then try again.`, 6000); }
 });
 
@@ -695,11 +723,13 @@ function renderSide(s: Snapshot, v: LiveView) {
     : "";
   const medals = v.medals.length ? `<p class="killed"><span class="lab">Medals</span> ${collapse(v.medals.map((m) => m.name))}</p>` : "";
   const done = v.kind === "last" ? finishedOf(v.matchId) : null;
-  patch("lv-battle", `<div class="figs big three">
+  // After a battle the headline says these three.
+  const figs = v.kind === "last" ? "" : `<div class="figs big three">
       ${cell("Kills", has ? String(v.kills) : "—")}
       ${cell("Deaths", has ? String(v.deaths) : "—")}
-      ${cell(v.kind === "last" ? "Length" : "Time", has ? mmss(v.time) : "—")}
-    </div>${done ? notesHtml(done.notes) : ""}${killedBy}${medals}${done && v.matchId != null ? resultHtml(v.matchId, done.result) : ""}${totals}`);
+      ${cell("Time", has ? mmss(v.time) : "—")}
+    </div>`;
+  patch("lv-battle", `${figs}${done ? notesHtml(done.notes.filter((n) => !aboutUsual(n))) : ""}${killedBy}${medals}${done && v.matchId != null ? resultHtml(v.matchId, done.result) : ""}${totals}`);
   renderSpots(s, v);
   const kills = v.killfeed.filter((k) => k.action !== "achievement");
   patch("lv-feed", kills.length
@@ -777,13 +807,14 @@ function renderSpots(s: Snapshot, v: LiveView) {
       `<li><span class="rk">${r.rank}</span><span class="fig">${esc(r.sq)}<small>${r.gain_pct >= 0 ? "+" : ""}${r.gain_pct}%</small></span>${r.near ? `<span class="near">${esc(r.near)}</span>` : ""}</li>`).join("")}</ol></div>`;
   };
   const known = sp.teams.some((t) => t.yours != null);
+  const top = sp.teams[0]?.spots[0];
   // The picture first, then what to read about it.
   patch("lv-spots-top", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">Open on ThunderSpots <span aria-hidden="true">↗</span></a></div>
     <div class="in"><p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p></div>`);
   patch("lv-spots-below", `${sp.teams.length
     ? `${known ? "" : `<p class="dim">Your spawn isn't recognised yet, so both sides are shown.</p>`}<div class="tops">${sp.teams.map(team).join("")}</div>`
     : `<p class="dim">No spots for this map yet; open it on ThunderSpots.</p>`}
-    <p class="credit">Where first lives score most${sp.replays ? `, from ${sp.replays} replays` : ""}. Data: ThunderSpots by Narzgel WT.</p>`);
+    <p class="credit">Squares where players score most in their first life.${top && top.gain_pct > 0 ? ` +${top.gain_pct}% means ${top.gain_pct}% more points than the average player on that side.` : ""} From ${sp.replays ? `${sp.replays} replays collected by` : ""} ThunderSpots (Narzgel WT).</p>`);
 }
 
 function renderLive() {
@@ -794,6 +825,7 @@ function renderLive() {
   const v = viewOf(s);
   renderVerdict(s, v);
   renderAlerts(s);
+  renderNow(s, v);
   renderFlight(s);
   renderThreats(v);
   renderTower(v);
@@ -818,13 +850,15 @@ async function renderStats() {
     matches: number; total_minutes: number; kills: number; deaths: number;
     per_vehicle: { vehicle: string; matches: number; kills: number; deaths: number; kd: number }[];
     top_killers: K[]; top_killer_vehicles: K[]; victims_vehicles: K[];
-    by_br: { army: string; br: number; battles: number; uptiered: number; full: number }[];
+    by_br: { army: string; br: number; played: number; kills: number; deaths: number; won: number; lost: number; battles: number; uptiered: number; full: number }[];
   };
   let ms: MatchRow[] = [];
   try {
     [s, ms] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>(ALL_BATTLES).catch(() => [])]);
   } catch (e) { app.innerHTML = failed("your stats", e); return; }
   if (tab !== "stats") return;
+  // Totals count finished battles.
+  ms = ms.filter((m) => !liveMatch(m.id));
   const junk = (n: string) => /dummy|^\w+_\w+$/i.test(n);
   const ranked = (title: string, rows: K[], withVehicle = false) => {
     const r2 = rows.filter((r) => !junk(r.name));
@@ -866,21 +900,22 @@ async function renderStats() {
       </div><p class="session">${s.kills} kills, ${s.deaths} deaths. ${ended.length ? `Won ${won} of the ${plural(ended.length, "battle")} you marked (${Math.round((won / ended.length) * 100)}%).` : "Mark a battle won or lost when it ends and your win rate shows here."}</p></div></section>
       <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2></div>
         ${called
-          ? `<div class="in"><div class="figs big three">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Top or down", pct(n("down")), "%", n("down") ? "good" : "")}</div>
+          ? `<div class="in"><div class="figs big three">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Not uptiered", pct(n("down")), "%", n("down") ? "good" : "")}</div>
              <p class="session">Out of ${called} battle${called === 1 ? "" : "s"} with a verdict${states.length > called ? ` (${states.length - called} had too little proof)` : ""}.</p></div>`
           : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
       </section>
     </div>
     <section class="plate scrollx"><div class="head"><h2 class="h">By battle rating</h2></div>
       ${s.by_br.length
-        ? `<table><thead><tr><th>BR</th><th></th><th class="num">Battles</th><th class="num">Uptiered</th><th class="num">Full uptier</th></tr></thead>
+        ? `<table><thead><tr><th>BR</th><th></th><th class="num">Battles</th><th class="num">K/D</th>${ended.length ? `<th class="num">Won</th>` : ""}<th class="num">Uptiered</th><th class="num">Full uptier</th></tr></thead>
           <tbody>${s.by_br.map((b) => {
-            // Under 20 battles luck decides more than the BR does, so those rates stay quiet.
-            const rate = (k: number) => `<td class="fig num${b.battles < 20 ? " muted" : ""}">${Math.round((k / b.battles) * 100)}%</td>`;
-            return `<tr><td class="fig">${br(b.br)}</td><td class="muted">${b.army === "tank" ? "Tanks" : b.army === "air" ? "Planes" : "Ships"}</td><td class="fig num">${b.battles}</td>${rate(b.uptiered)}${rate(b.full)}</tr>`;
+            // Under 20 battles luck decides more than the BR does, so those figures stay quiet.
+            const quiet = (n: number) => (n < 20 ? " muted" : "");
+            const rate = (k: number) => `<td class="fig num${quiet(b.battles)}">${b.battles ? `${Math.round((k / b.battles) * 100)}%<small class="muted"> of ${b.battles}</small>` : "—"}</td>`;
+            return `<tr><td class="fig">${br(b.br)}</td><td class="muted">${b.army === "tank" ? "Tanks" : b.army === "air" ? "Planes" : "Ships"}</td><td class="fig num">${b.played}</td><td class="fig num${quiet(b.played)}">${kd(b.kills, b.deaths)}</td>${ended.length ? `<td class="fig num">${b.won + b.lost ? `${b.won}<small class="muted"> of ${b.won + b.lost}</small>` : "—"}</td>` : ""}${rate(b.uptiered)}${rate(b.full)}</tr>`;
           }).join("")}</tbody></table>
-          <p class="session">By the highest BR you spawned in each battle. Something higher left unused in your lineup counts for the matchmaker but doesn't show here. Rates are grey under 20 battles: too few to compare.</p>`
-        : `<p class="empty"><b>No verdicts yet.</b> Play with the companion running to see which BR gets uptiered most.</p>`}
+          <p class="session">By the highest BR you spawned in each battle. Something higher left unused in your lineup counts for the matchmaker but doesn't show here. Grey means under 20 battles: too few to compare.</p>`
+        : `<p class="empty"><b>No battles yet.</b> Play with the companion running to see at which BR you do best and which gets uptiered most.</p>`}
     </section>
     <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${vehicles.length || ""}</span></div>
       ${vehicles.length
@@ -899,8 +934,23 @@ async function renderStats() {
       ${ranked("Vehicles you destroy most", s.victims_vehicles)}
     </div>
   </div>`;
-  renderMapsPlate();
+  const wanted = mapToName;
+  mapToName = null;
+  await renderMapsPlate(wanted ?? undefined);
+  if (wanted && tab === "stats") {
+    document.getElementById("st-maps")?.scrollIntoView();
+    document.getElementById("st-name")?.focus({ preventScroll: true });
+  }
 }
+/** A map to open in Stats, from the "Name this map" button of a battle. */
+let mapToName: string | null = null;
+document.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-name-map]");
+  if (!b) return;
+  mapToName = b.dataset.nameMap!;
+  pendingMatch = null;
+  setTab("stats");
+});
 
 // Your maps: where you drive, score and die on each map, from your own battles.
 async function renderMapsPlate(first?: string) {
@@ -917,6 +967,12 @@ async function renderMapsPlate(first?: string) {
   const won = maps.some((m) => m.won + m.lost);
   const km = (m: MapSummary) => `${Math.round((m.frame.grid_size?.[0] ?? m.frame.map_max[0] - m.frame.map_min[0]) / 100) / 10} km`;
   const title = (m: MapSummary) => m.name ? esc(m.name) : `Map ${m.number}`;
+  // Flying in a ground battle has a map of its own, many times wider, with the same name.
+  const wide = (m: MapSummary) => m.frame.map_max[0] - m.frame.map_min[0];
+  const which = (m: MapSummary) => {
+    const same = maps.filter((x) => m.name && x.name === m.name).map(wide);
+    return Math.max(...same) > 2 * Math.min(...same) ? (wide(m) > 2 * Math.min(...same) ? "in the air, " : "on the ground, ") : "";
+  };
   // A fresh element: the listeners of the last list go with it.
   const old = el;
   el = old.cloneNode(false) as HTMLElement;
@@ -925,7 +981,7 @@ async function renderMapsPlate(first?: string) {
   box.innerHTML = `${head}
     <div class="heatgrid">
       <div><table class="maplist"><thead><tr><th>Map</th><th class="num">Battles</th>${won ? `<th class="num">Won</th>` : ""}<th class="num">Hours</th></tr></thead><tbody>
-        ${maps.map((m, i) => `<tr data-key="${m.key}"${i < 16 || m.key === first ? "" : " hidden"}><td><button class="rowlink" data-map="${m.key}" aria-controls="st-heat">${title(m)}</button> <span class="muted">${km(m)}${m.name ? "" : `<span class="when"> · last ${esc(new Date(m.last_seen).toLocaleDateString())}</span>`}</span></td><td class="fig num">${m.battles}</td>${won ? `<td class="fig num">${m.won + m.lost ? `${m.won} of ${m.won + m.lost}` : "—"}</td>` : ""}<td class="fig num">${(m.minutes / 60).toFixed(1)}</td></tr>`).join("")}
+        ${maps.map((m, i) => `<tr data-key="${m.key}"${i < 16 || m.key === first ? "" : " hidden"}><td><button class="rowlink" data-map="${m.key}" aria-controls="st-heat">${title(m)}</button> <span class="muted">${which(m)}${km(m)}${m.name ? "" : `<span class="when"> · last ${esc(new Date(m.last_seen).toLocaleDateString())}</span>`}</span></td><td class="fig num">${m.battles}</td>${won ? `<td class="fig num">${m.won + m.lost ? `${m.won} of ${m.won + m.lost}` : "—"}</td>` : ""}<td class="fig num">${(m.minutes / 60).toFixed(1)}</td></tr>`).join("")}
       </tbody></table>${moreRows(16, maps.length)}</div>
       <div class="heatview">
         <canvas id="st-heat" role="img" aria-label="Heatmap"></canvas>
@@ -965,7 +1021,10 @@ async function renderMapsPlate(first?: string) {
   };
   box.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-map]");
-    if (b) show(b.dataset.map!);
+    if (!b) return;
+    show(b.dataset.map!);
+    // Where the list sits under its map, bring the map back in sight.
+    document.getElementById("st-heat")!.scrollIntoView({ block: "nearest" });
   });
   document.getElementById("st-note")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1004,10 +1063,15 @@ const dayOf = (iso: string) => {
   return back <= 0 ? "Today" : back === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { dateStyle: "medium" });
 };
 const liveMatch = (id: number) => !!snap?.in_battle && snap.match_id === id;
+/** Two lengths of the same words: a phone has room for the short one. */
+const fits = (long: string, short: string) => `<span class="long">${esc(long)}</span><span class="short">${esc(short)}</span>`;
 const chipOf = (m: MatchRow) => liveMatch(m.id)
-  ? `<span class="chip" data-state="wait">In progress</span>`
-  : `<span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(tierChip(m.tier_label))}</span>`;
-const resCell = (r: Result) => `<td class="res ${r === "won" ? "good" : r === "lost" ? "bad" : ""}">${r === "won" ? "Won" : r === "lost" ? "Lost" : "—"}</td>`;
+  ? `<span class="chip" data-state="wait">${fits("In progress", "now")}</span>`
+  : `<span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${fits(tierChip(m.tier_label), tierWord(m.tier_label))}</span>`;
+/** The result, or the two buttons to mark it. */
+const resCell = (m: MatchRow) => `<td class="res">${info?.is_local && !liveMatch(m.id)
+  ? resultButtons(m.id, m.result, ["W", "L"], "wl", `battle of ${when(m.started_at)}`)
+  : m.result === "won" ? `<span class="good">Won</span>` : m.result === "lost" ? `<span class="bad">Lost</span>` : "—"}</td>`;
 
 /** Where the list was scrolled to when a battle was opened from it. */
 let listTop = 0;
@@ -1042,6 +1106,8 @@ async function renderMatches() {
   document.getElementById("mt-list")!.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-all]")) { shown.all = true; listBattles(); return; }
+    // Marking a result stays in the list, also when a click lands beside a button.
+    if (t.closest("td.res")) return;
     const tr = t.closest<HTMLElement>("tr.click");
     if (!tr) return;
     listTop = window.scrollY;
@@ -1069,13 +1135,13 @@ function listBattles() {
   const dayRow = (i: number) => i > 0 && days[i - 1] === days[i] ? ""
     : `<tr class="grp"><td colspan="9"><span class="g">${days[i]} <em>${days.filter((x) => x === days[i]).length}</em></span></td></tr>`;
   document.getElementById("mt-list")!.innerHTML = rows.length
-    ? `<table class="battles"><thead><tr><th>Time</th><th>Vehicles</th><th class="map">Map</th><th class="num">K</th><th class="num">D</th><th class="num md">Medals</th><th class="num len">Length</th><th class="res">Result</th><th class="mm">Matchmaking</th></tr></thead>
+    ? `<table class="battles"><thead><tr><th>Time</th><th>Vehicles</th><th class="map">Map</th><th class="num">K</th><th class="num">D</th><th class="num md">Medals</th><th class="num len">Length</th><th class="res">Result</th><th class="mm">${fits("Matchmaking", "BR gap")}</th></tr></thead>
         <tbody>${rows.map((m, i) => `${dayRow(i)}<tr class="click" data-id="${m.id}">
           <td class="time"><a class="rowlink" href="#matches/${m.id}" aria-label="Battle of ${when(m.started_at)}">${clock(m.started_at)}</a></td>
           <td class="veh" title="${esc(clean(m.vehicles))}"><span class="tr-name">${m.vehicles ? vname(m.vehicles) : "—"}</span></td>
           <td class="map">${m.map_name ? esc(m.map_name) : "—"}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td><td class="fig num md">${m.medals || "—"}</td>
           <td class="fig num len">${m.duration_s ? mmss(m.duration_s) : liveMatch(m.id) ? "now" : "—"}</td>
-          ${resCell(m.result)}<td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>
+          ${resCell(m)}<td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>
         ${rows.length < hits.length ? `<p class="session"><button type="button" class="btn" data-all>Show all ${hits.length}</button></p>` : ""}`
     : `<p class="empty"><b>No battle matches.</b> Try another vehicle or map name, or All.</p>`;
 }
@@ -1120,7 +1186,7 @@ async function showMatch(id: number) {
       ${m.tier_label ? `<p class="killed"><span class="lab">Verdict</span> ${esc(clean(m.tier_label))}</p>` : ""}
       <div id="mt-result">${liveMatch(id) ? "" : resultHtml(id, f.result)}</div></div>
     </section>
-    <section class="plate"><div class="head"><h2 class="h">${track ? "Replay" : "Kill feed"}</h2></div><div class="in">
+    <section class="plate"><div class="head"><h2 class="h">${track ? "Replay" : "Kill feed"}</h2>${info?.is_local && m.map && /^Map \d+$/.test(f.map_name ?? "") ? `<button type="button" class="btn small" data-name-map="${m.map}">Name this map</button>` : ""}</div><div class="in">
       ${track ? "" : `<p class="dim">No positions were recorded in this battle, so there is no replay.</p>`}
       <div class="${track ? "detail" : ""}">
       ${track ? `<div class="replay" id="replay"></div>` : ""}
@@ -1285,6 +1351,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
   ["Overlay", [
     field("overlay.show_tier", "Matchmaking verdict", "check"),
     field("overlay.show_alerts", "Alerts", "check"),
+    field("overlay.show_tank", "Tank damage and repairs", "check", "Only while something is wrong: parts out, repair time, lost crew, ready ammo running low."),
     field("overlay.show_flight", "Energy, turn and WEP", "check"),
     field("overlay.show_fuel", "Fuel and time to base", "check"),
     field("overlay.show_lineup", "Enemy lineup", "check"),
@@ -1315,7 +1382,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("alerts.wep_warn_s", "Default WEP limit (s)", "number", "Piston aircraft without a test-flight measurement. An afterburner has no time limit.", [], { min: 10, max: 1800, step: 5 }),
     field("alerts.fuel_margin", "Fuel safety factor", "number", "Warn when fuel time is less than time to base times this.", [], { min: 1, max: 3, step: 0.1 }),
     field("alerts.enemy_air", "Enemy plane or helicopter, in a tank", "check", "When the kill feed first names one in a ground battle, or one you saw go down is back."),
-    field("alerts.tank", "Tank on fire, first stage running low", "check"),
+    field("alerts.tank", "Tank on fire, ready ammo running low", "check"),
     field("alerts.sound", "Sound on critical alerts (overlay)", "check"),
   ]],
   ["Discord", [

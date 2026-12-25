@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
-use axum::http::{header, StatusCode, Uri};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -127,11 +127,28 @@ pub fn router(engine: Engine) -> Router {
 }
 
 async fn local_only(ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
-    if addr.ip().is_loopback() {
-        next.run(req).await
-    } else {
+    if !addr.ip().is_loopback() {
         (StatusCode::FORBIDDEN, "settings can only be changed on the PC running WT Companion").into_response()
+    } else if !own_page(req.headers()) {
+        (StatusCode::FORBIDDEN, "only WT Companion's own pages can do this").into_response()
+    } else {
+        next.run(req).await
     }
+}
+
+/// A web page open in the browser of this PC also reaches us from this PC. The
+/// browser says which page is asking (`Origin`) and under which name it looked us
+/// up (`Host`): both have to be this PC, or any site could delete your battles.
+fn own_page(headers: &HeaderMap) -> bool {
+    let local = |authority: &str| {
+        let host = match authority.rsplit_once(':') {
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+            _ => authority,
+        };
+        matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    };
+    let text = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or("?"));
+    text(header::HOST).is_none_or(local) && text(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://").is_some_and(local))
 }
 
 type ApiResult = Result<Response, (StatusCode, String)>;
@@ -430,4 +447,30 @@ async fn static_file(uri: Uri) -> Response {
         }
     }
     (StatusCode::NOT_FOUND, "not found").into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_pages_may_change_things() {
+        let asks = |host: &str, origin: Option<&str>| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            own_page(&h)
+        };
+        assert!(asks("127.0.0.1:8112", None));
+        assert!(asks("127.0.0.1:8112", Some("http://127.0.0.1:8112")));
+        assert!(asks("localhost:8112", Some("http://localhost:5173")));
+        assert!(asks("[::1]:8112", Some("http://[::1]:8112")));
+        assert!(!asks("127.0.0.1:8112", Some("https://example.com")));
+        assert!(!asks("127.0.0.1:8112", Some("http://127.0.0.1.example.com")));
+        assert!(!asks("127.0.0.1:8112", Some("null")));
+        // A name that was pointed at this PC.
+        assert!(!asks("example.com:8112", Some("http://example.com:8112")));
+    }
 }

@@ -22,11 +22,17 @@ function form(rows: FormRow[]): string {
   const mean = (list: FormRow[], f: (r: FormRow) => number) => (list.reduce((n, r) => n + f(r), 0) / list.length).toFixed(1);
   const before = rows.slice(LAST, 2 * LAST);
   const per = (list: FormRow[]) => `${mean(list, (r) => r.kills)} kills and ${mean(list, (r) => r.deaths)} deaths a battle`;
+  const ratio = (list: FormRow[]) => list.reduce((n, r) => n + r.kills, 0) / Math.max(1, list.reduce((n, r) => n + r.deaths, 0));
+  const now = ratio(last), was = before.length >= 20 ? ratio(before) : 0;
+  const change = was ? now / was : 0;
+  const lead = !was ? `K/D ${now.toFixed(2)} over your last ${last.length} battles`
+    : `${change >= 1.25 ? "Better lately" : change >= 1.08 ? "A bit better lately" : change > 0.92 ? "About the same as before" : change > 0.8 ? "A bit worse lately" : "Worse lately"}: K/D ${now.toFixed(2)}, was ${was.toFixed(2)}`;
   const cols = [...last].reverse().map((r) => {
     const what = `${day(r.started_at)}: ${plural(r.kills, "kill")}, ${plural(r.deaths, "death")}${r.vehicles ? `, ${r.vehicles}` : ""}`;
     return `<a href="#matches/${r.id}" title="${esc(what)}" aria-label="${esc(what)}"><i class="k" style="height:${r.kills * 100 / top}%"></i><i class="d" style="height:${r.deaths * 100 / low}%"></i></a>`;
   }).join("");
-  return `<div class="form" style="--top:${top}fr;--low:${low}fr;--at:${(top / (top + low)).toFixed(4)}">${cols}</div>
+  return `<p class="lead">${lead}</p>
+    <div class="form" style="--top:${top}fr;--low:${low}fr;--at:${(top / (top + low)).toFixed(4)}">${cols}</div>
     <p class="legend"><span class="li"><span class="k kill"></span>Kills, most ${top}</span><span class="li"><span class="k lost"></span>Deaths, most ${low}</span><span class="li">Oldest left, newest right. Click a column to open the battle.</span></p>
     <p class="session">Your last ${last.length}: ${per(last)}.${before.length >= 20 ? ` The ${before.length} before: ${per(before)}.` : ""}</p>`;
 }
@@ -51,8 +57,8 @@ function dayParts(list: DayPart[]): string {
   const marked = list.some((p) => p.won + p.lost);
   // Under 20 battles luck decides more than the hour does.
   const quiet = (p: DayPart) => (p.battles < 20 ? " muted" : "");
-  return `<table><thead><tr><th>Part of the day</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th>${marked ? `<th class="num">Won</th>` : ""}</tr></thead>
-    <tbody>${list.map((p) => `<tr><td class="veh">${p.name} <span class="muted">${p.hours}</span></td><td class="fig num">${p.battles}</td><td class="fig num">${p.kills}</td><td class="fig num">${p.deaths}</td><td class="fig num${quiet(p)}">${kd(p.kills, p.deaths)}</td>${marked ? `<td class="fig num">${p.won + p.lost ? `${p.won} of ${p.won + p.lost}` : "—"}</td>` : ""}</tr>`).join("")}</tbody></table>
+  return `<table><thead><tr><th>Part of the day</th><th class="num">Battles</th><th class="num more">Kills</th><th class="num more">Deaths</th><th class="num">K/D</th>${marked ? `<th class="num">Won</th>` : ""}</tr></thead>
+    <tbody>${list.map((p) => `<tr><td class="veh">${p.name} <span class="muted">${p.hours}</span></td><td class="fig num">${p.battles}</td><td class="fig num more">${p.kills}</td><td class="fig num more">${p.deaths}</td><td class="fig num${quiet(p)}">${kd(p.kills, p.deaths)}</td>${marked ? `<td class="fig num">${p.won + p.lost ? `${p.won} of ${p.won + p.lost}` : "—"}</td>` : ""}</tr>`).join("")}</tbody></table>
     <p class="session">By this PC's clock. K/D is grey under 20 battles: too few to compare.</p>`;
 }
 
@@ -62,7 +68,7 @@ export function progressHtml(p: Progress, rows: FormRow[]): string {
   return `<div class="stack">
     ${plate("Your form", "", form(rows))}
     ${plate("Records", "", records(p.records))}
-    <div class="cols two">
+    <div class="cols two tables">
       ${plate("Medals", p.medals.reduce((n, m) => n + m.count, 0), medals(p.medals), "scrollx")}
       ${plate("Time of day", "", dayParts(p.day), "scrollx")}
     </div>
