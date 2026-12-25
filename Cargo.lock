@@ -5382,7 +5382,7 @@ dependencies = [
 
 [[package]]
 name = "wt-api"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "reqwest 0.12.28",
@@ -5392,7 +5392,7 @@ dependencies = [
 
 [[package]]
 name = "wt-companion"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "serde",
@@ -5404,6 +5404,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
  "winreg",
  "wt-core",
  "wt-server",
@@ -5411,7 +5412,7 @@ dependencies = [
 
 [[package]]
 name = "wt-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5430,7 +5431,7 @@ dependencies = [
 
 [[package]]
 name = "wt-mock"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -5442,7 +5443,7 @@ dependencies = [
 
 [[package]]
 name = "wt-server"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "anyhow",
  "axum",

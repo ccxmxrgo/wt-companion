@@ -2,7 +2,8 @@
 //!
 //! Built from the community datamine (github.com/gszabi99/War-Thunder-Datamine):
 //! `char.vromfs.bin_u/config/wpcost.blkx` holds each vehicle's economic rank per
-//! mode (BR = rank / 3 + 1.0) and `lang.vromfs.bin_u/lang/units.csv` holds the
+//! mode (BR = rank / 3 + 1.0), another one for aircraft in ground battles, how much
+//! guided weapons add there, and `lang.vromfs.bin_u/lang/units.csv` holds the
 //! English names the kill feed shows. A snapshot ships inside the binary and can be
 //! refreshed at runtime after a game patch.
 
@@ -97,6 +98,14 @@ pub struct Vehicle {
     pub alt_names: Vec<String>,
     /// Battle rating for [arcade, realistic, simulator].
     pub br: [f32; 3],
+    /// An aircraft's own rating in ground battles [realistic, simulator], where the
+    /// game has one: the A-10A Early is 9.0 against aircraft and 9.7 over tanks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tank_br: Option<[f32; 2]>,
+    /// What its guided weapons can add in a ground battle, in steps of a third of a
+    /// BR, lowest first. The A-10A Early is 11.0 there with Mavericks: 4 steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guided: Vec<u8>,
     pub class: String,
     pub domain: Domain,
     pub country: String,
@@ -105,6 +114,19 @@ pub struct Vehicle {
 impl Vehicle {
     pub fn br(&self, mode: GameMode) -> f32 {
         self.br[mode.idx()]
+    }
+    /// Its BR in a battle of this kind, without guided weapons.
+    pub fn br_in(&self, mode: GameMode, battle: Option<Domain>) -> f32 {
+        match (self.tank_br, mode, battle) {
+            (Some(t), GameMode::Realistic, Some(Domain::Ground)) => t[0],
+            (Some(t), GameMode::Simulator, Some(Domain::Ground)) => t[1],
+            _ => self.br(mode),
+        }
+    }
+    /// The BRs its guided weapons can give it in a ground battle, lowest first.
+    pub fn guided_brs(&self, mode: GameMode) -> Vec<f32> {
+        let rank = ((self.br_in(mode, Some(Domain::Ground)) - 1.0) * 3.0).round();
+        self.guided.iter().map(|&add| econ_to_br(f64::from(rank) + f64::from(add))).collect()
     }
     /// The name to show: the localised name without WT's icon glyphs
     /// ("▃Bf 109 F-4" for the captured US copy reads "Bf 109 F-4").
@@ -166,7 +188,8 @@ fn clean_name(s: &str, lower: bool) -> String {
     out.trim().to_string()
 }
 
-fn econ_to_br(rank: f64) -> f32 {
+/// `rank`: the game's "economic rank".
+pub(crate) fn econ_to_br(rank: f64) -> f32 {
     ((rank / 3.0 + 1.0) * 10.0).round() as f32 / 10.0
 }
 
@@ -263,8 +286,8 @@ impl BrDb {
             None => all.clone(),
         };
         let first = filtered.first()?;
-        let min = filtered.iter().map(|v| v.br(mode)).fold(f32::MAX, f32::min);
-        let max = filtered.iter().map(|v| v.br(mode)).fold(f32::MIN, f32::max);
+        let min = filtered.iter().map(|v| v.br_in(mode, domain)).fold(f32::MAX, f32::min);
+        let max = filtered.iter().map(|v| v.br_in(mode, domain)).fold(f32::MIN, f32::max);
         Some(Resolved {
             id: first.id.clone(),
             name: first.display_name().to_string(),
@@ -319,6 +342,11 @@ impl BrDb {
             ) else {
                 continue;
             };
+            let tank_br = r("economicRankTankHistorical").zip(r("economicRankTankSimulation")).map(|(h, s)| [econ_to_br(h), econ_to_br(s)]);
+            let mods = o.get("modifications").and_then(Value::as_object);
+            let mut guided: Vec<u8> = mods.into_iter().flat_map(|m| m.values()).filter_map(|m| m.get("addMrank")?.as_u64()?.try_into().ok()).collect();
+            guided.sort_unstable();
+            guided.dedup();
             let class = o.get("unitClass").and_then(Value::as_str).unwrap_or("").to_string();
             let mv = o.get("unitMoveType").and_then(Value::as_str).unwrap_or("");
             let domain = Domain::from_class(&class).unwrap_or(match mv {
@@ -358,6 +386,8 @@ impl BrDb {
                 short_names: short,
                 alt_names: alt,
                 br: [econ_to_br(a), econ_to_br(h), econ_to_br(s)],
+                tank_br,
+                guided,
                 class,
                 domain,
                 country,
@@ -434,6 +464,23 @@ mod tests {
         assert!((f.br - 4.3).abs() < 0.01, "{f:?}");
         let y = db.resolve("Yak-3", GameMode::Realistic, Some(Domain::Air)).unwrap();
         assert!((y.br - 4.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn aircraft_have_another_br_over_tanks() {
+        // Checked against 2675 lineups in the game's replays (2026-12-25).
+        let db = BrDb::bundled();
+        let a10 = db.by_id("a_10a_early").unwrap();
+        let (rb, ground) = (GameMode::Realistic, Some(Domain::Ground));
+        assert_eq!((a10.br_in(rb, Some(Domain::Air)), a10.br_in(rb, ground)), (9.0, 9.7));
+        assert_eq!(a10.br_in(GameMode::Arcade, ground), a10.br(GameMode::Arcade));
+        assert_eq!(a10.guided_brs(rb), [11.0]);
+        let mig = db.by_id("mig_23ml").unwrap();
+        assert_eq!((mig.br_in(rb, None), mig.br_in(rb, ground)), (11.7, 10.7));
+        let tank = db.by_id("us_xm1_gm").unwrap();
+        assert_eq!((tank.br_in(rb, ground), tank.guided_brs(rb)), (9.7, vec![]));
+        // The kill feed's names too, in the kind of battle they are in.
+        assert_eq!(db.resolve("A-10A", rb, ground).unwrap().br, 9.7);
     }
 
     #[test]

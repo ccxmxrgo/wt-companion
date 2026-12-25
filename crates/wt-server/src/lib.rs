@@ -102,6 +102,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/discord/test", post(discord_test))
         .route("/api/matches/:id/delete", post(delete_match))
         .route("/api/matches/:id/result", post(set_result))
+        .route("/api/lineup", post(say_lineup))
         .route("/api/maps/:key/describe", post(describe_map))
         .route("/api/captures", get(captures))
         .route("/api/captures/delete", post(delete_captures))
@@ -337,6 +338,18 @@ async fn set_result(State(e): State<Engine>, Path(id): Path<i64>, Json(b): Json<
     }
     e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_result(id, result).map_err(err)?;
     Ok(Json(json!({"ok": true})).into_response())
+}
+
+#[derive(Deserialize)]
+struct InLineup {
+    key: String,
+    counts: bool,
+}
+
+/// A vehicle is in your lineup of this battle, or isn't.
+async fn say_lineup(State(e): State<Engine>, Json(b): Json<InLineup>) -> Json<Value> {
+    e.say_lineup(&b.key, b.counts);
+    Json(json!({"ok": true}))
 }
 
 async fn progress(State(e): State<Engine>) -> ApiResult {

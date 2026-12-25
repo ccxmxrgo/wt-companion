@@ -292,6 +292,7 @@ function buildLive() {
   <div id="lv-notice"></div>
   <p class="sr" id="lv-say" aria-live="polite"></p>
   <section class="verdict" id="lv-verdict" data-state="wait" aria-labelledby="lv-say"></section>
+  <div class="mine" id="lv-mine" role="group" aria-label="Your lineup" hidden></div>
   <section class="alertbar" id="lv-alerts" role="alert" hidden></section>
   <section class="now" id="lv-now" aria-label="Right now" hidden></section>
   <div class="live" id="lv">
@@ -459,6 +460,38 @@ function renderVerdict(s: Snapshot, v: LiveView) {
         : `<div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Seen</span><span class="fig">${shows ? `${t.seen} <small>${t.seen === 1 ? "vehicle" : "vehicles"}</small>` : "—"}</span></div>`}
     </div>`);
 }
+
+/** What the app takes for your lineup, highest BR first. One click corrects it, since the
+ *  game says what you took only once the battle is over. */
+function renderMine(s: Snapshot, v: LiveView) {
+  const el = document.getElementById("lv-mine")!;
+  const list = v.kind === "battle" ? s.my_lineup : [];
+  el.hidden = !list.length;
+  const can = !!info?.is_local;
+  // Drawing the list again would take the keyboard's place in it away.
+  const at = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.taken : undefined;
+  patch("lv-mine", list.length
+    ? `<span class="lab">Your lineup</span>${list.map((t) => {
+        const words = `<i></i><span>${vname(t.name)}${t.guided ? ", guided weapons" : ""}</span> <b>${br(t.br)}</b>`;
+        const why = t.counts ? "Counts towards your BR" : "Doesn't count towards your BR";
+        return can
+          ? `<button type="button" aria-pressed="${t.counts}" data-taken="${esc(t.key)}" title="${why}. Click if that's wrong.">${words}</button>`
+          : `<span class="t" data-on="${t.counts}" title="${why}">${words}</span>`;
+      }).join("")}${can ? `<span class="how">click what's wrong</span>` : ""}`
+    : "");
+  if (at) [...el.querySelectorAll<HTMLElement>("[data-taken]")].find((b) => b.dataset.taken === at)?.focus();
+}
+
+document.addEventListener("click", async (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-taken]");
+  if (!b) return;
+  const key = b.dataset.taken!, counts = b.getAttribute("aria-pressed") !== "true";
+  try {
+    await api("/api/lineup", { method: "POST", body: JSON.stringify({ key, counts }) });
+  } catch (err) {
+    toast(`Couldn't change your lineup (${(err as Error).message}). Check that WT Companion is still running, then try again.`, 8000);
+  }
+});
 
 /** Alerts get their own strip under the verdict: in a battle they are the second
  *  thing to read, and they must not depend on the side column fitting the screen. */
@@ -845,6 +878,7 @@ function renderLive() {
   patch("lv-notice", s.player_name_set ? "" : `<div class="notice"><p>Set your in-game nickname so the kill feed knows which kills are yours and which team is which.</p><button class="btn primary" data-goto="settings">Open Settings</button></div>`);
   const v = viewOf(s);
   renderVerdict(s, v);
+  renderMine(s, v);
   renderAlerts(s);
   renderNow(s, v);
   renderFlight(s);
@@ -1374,7 +1408,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("player_name", "In-game nickname", "text", "Required. Exactly as in the kill feed, without squadron tag."),
     field("mode", "Game mode", "select", "The mode you play. The verdict uses this mode's BRs, so a wrong mode gives wrong verdicts.", [["arcade", "Arcade"], ["realistic", "Realistic"], ["simulator", "Simulator"]]),
     field("friends", "Friends and squadmates", "text", "Comma-separated. Always counted as your team."),
-    field("lineup_br_override", "Lineup BR override", "number", "Leave empty: the companion uses the highest of what you spawn and what your recent battles with the same vehicles say your lineup is. Set it only if that is wrong.", [], { min: 1, max: 15, step: 0.1 }),
+    field("lineup_br_override", "Lineup BR override", "number", "Leave empty: the companion works it out from what you spawn and your last lineup, and in a battle you can correct it with a click under the verdict. A number here is used in every battle.", [], { min: 1, max: 15, step: 0.1 }),
   ]],
   ["Overlay", [
     field("overlay.show_tier", "Matchmaking verdict", "check"),
@@ -1403,7 +1437,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("auto_update", "Update by itself", "check", "Installs a new version when you open the app or close the game, never during a battle. Off: the app only tells you, with a button to install it."),
     field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
     field("prints", "In-game pictures from WarDevOps", "check", "In Ground RB, shows what good positions look like on the maps WarDevOps has pictures for. They load from wardevops.github.io (about 1.5 MB each, only the ones on screen); nothing about you is sent."),
-    field("replay_results", "Won or lost, from the game's replays", "check", "When a battle ends, reads from the replay the game saved who won. Only if you stayed to the end: before that nobody has won yet. It never changes the files, or a result you marked."),
+    field("replay_results", "Results and lineups from the game's replays", "check", "When a battle ends, reads from the replay the game saved who won, which lineup you took and the battle's highest BR. Who won is only there if you stayed to the end. It never changes the files, or a result you marked."),
   ]],
   ["Alerts", [
     field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "Piston engines. The game's own warnings set it per aircraft; this is the start.", [], { min: 50, max: 150, step: 1 }),

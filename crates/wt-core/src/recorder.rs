@@ -37,6 +37,19 @@ pub struct MatchRow {
     pub map_name: Option<String>,
 }
 
+/// See [`Recorder::past_lineup`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastLineup {
+    /// Vehicle ids, in lower case.
+    pub vehicles: Vec<String>,
+    /// Seen shortly before, and not in the last one.
+    pub maybe: Vec<String>,
+    /// The BR the game gave it, when a replay said so.
+    pub br: Option<f32>,
+    /// When that battle ended (seconds since 1970).
+    pub ended: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Sample {
     pub t: f64,
@@ -235,8 +248,9 @@ impl Recorder {
         // The highest BR seen against you and, when you set it, your lineup's own BR.
         // Won or lost and who said so ("you", also when you took the mark off, or
         // "replay"), the last thing the game's mission status said, and the map most of
-        // the battle was on.
-        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "result_from TEXT", "game_status TEXT", "map TEXT"] {
+        // the battle was on. From the replay: your lineup (vehicle ids, with commas), its
+        // BR and the highest BR in the battle.
+        for column in ["top_seen REAL", "lineup_br REAL", "result TEXT", "result_from TEXT", "game_status TEXT", "map TEXT", "lineup TEXT", "real_br REAL", "real_top REAL"] {
             add_column(&db, "matches", column)?;
         }
         db.execute_batch(
@@ -298,12 +312,12 @@ impl Recorder {
         Ok(())
     }
 
-    /// How your battles went at each BR, and how often you were uptiered there, by the highest BR you spawned in
-    /// the battle (or the lineup BR you set). The lineup the app guesses is left
-    /// out: a guess that is too high would hide uptiers.
+    /// How your battles went at each BR, and how often you were uptiered there: by what
+    /// the replay says, else by the lineup BR you set or the highest BR you spawned. The
+    /// lineup the app guesses is left out: a guess that is too high would hide uptiers.
     pub fn by_br(&self) -> Result<Vec<BrStat>> {
         let mut q = self.db.prepare(&format!(
-            "SELECT army, COALESCE(lineup_br, (SELECT max(br) FROM match_vehicles v WHERE v.match_id = m.id)), top_seen, tier_label, result,
+            "SELECT army, COALESCE(real_br, lineup_br, (SELECT max(br) FROM match_vehicles v WHERE v.match_id = m.id)), COALESCE(real_top, top_seen), tier_label, result,
                  (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_KILL}),
                  (SELECT count(*) FROM events e WHERE e.match_id = m.id AND {MY_DEATH})
              FROM matches m WHERE ended_at IS NOT NULL AND army IS NOT NULL",
@@ -352,17 +366,40 @@ impl Recorder {
         Ok(())
     }
 
-    /// Vehicle ids you took into your last `n` finished battles that included
-    /// `vehicle_id`: your usual lineup around that vehicle.
-    pub fn lineup_with(&self, vehicle_id: &str, n: usize) -> Result<Vec<String>> {
+    /// The last battle of this kind with one of these vehicles in the lineup. Where no
+    /// replay said what the lineup was, it's what you spawned, and the two battles
+    /// before it say what else there may be.
+    pub fn past_lineup(&self, army: &str, vehicles: &[&str]) -> Result<Option<PastLineup>> {
         let mut q = self.db.prepare(
-            "SELECT DISTINCT vehicle_id FROM match_vehicles WHERE match_id IN (
-                 SELECT v.match_id FROM match_vehicles v JOIN matches m ON m.id = v.match_id
-                 WHERE v.vehicle_id = ?1 AND m.ended_at IS NOT NULL
-                 ORDER BY v.match_id DESC LIMIT ?2)",
+            "SELECT lineup, real_br, CAST(strftime('%s', ended_at) AS INTEGER),
+                 (SELECT group_concat(vehicle_id) FROM match_vehicles v WHERE v.match_id = matches.id)
+             FROM matches WHERE army = ?1 AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 500",
         )?;
-        let rows = q.query_map(params![vehicle_id, n as i64], |r| r.get::<_, String>(0))?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+        let id = |v: &str| v.rsplit('/').next().unwrap_or(v).to_lowercase();
+        let mine: Vec<String> = vehicles.iter().map(|v| id(v)).collect();
+        let mut rows = q.query([army])?;
+        let mut found: Option<PastLineup> = None;
+        let mut guessed = 0;
+        while let Some(r) = rows.next()? {
+            let (lineup, spawned): (Option<String>, Option<String>) = (r.get(0)?, r.get(3)?);
+            let known = lineup.is_some();
+            let took: Vec<String> = lineup.or(spawned).unwrap_or_default().split(',').filter(|v| !v.is_empty()).map(id).collect();
+            if !took.iter().any(|v| mine.contains(v)) {
+                continue;
+            }
+            match &mut found {
+                None => found = Some(PastLineup { vehicles: took, maybe: vec![], br: r.get(1)?, ended: r.get(2)? }),
+                Some(f) => {
+                    let new = took.into_iter().filter(|v| !f.vehicles.contains(v) && !f.maybe.contains(v)).collect::<Vec<_>>();
+                    f.maybe.extend(new);
+                }
+            }
+            guessed += 1;
+            if known || guessed == 3 {
+                break;
+            }
+        }
+        Ok(found)
     }
 
     /// How often this vehicle got you, in every battle so far.
@@ -596,14 +633,30 @@ impl Recorder {
         Ok(())
     }
 
-    /// Finished battles whose result nobody has said yet.
-    pub fn undecided(&self) -> Result<Vec<crate::replays::Battle>> {
+    /// Finished battles a replay could still tell something about.
+    pub fn unread(&self) -> Result<Vec<crate::replays::Battle>> {
         let mut q = self.db.prepare(
             "SELECT id, CAST(strftime('%s', started_at) AS INTEGER), coalesce(duration_s, 0) FROM matches
-             WHERE result IS NULL AND result_from IS NULL AND ended_at IS NOT NULL ORDER BY id",
+             WHERE (lineup IS NULL OR result IS NULL AND result_from IS NULL) AND ended_at IS NOT NULL ORDER BY id",
         )?;
         let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What you took into a battle, as the game's replay says.
+    pub fn set_replay_lineup(&self, id: i64, l: &crate::replays::Taken) -> Result<bool> {
+        let n = self.db.execute(
+            "UPDATE matches SET lineup = ?2, real_br = ?3, real_top = ?4 WHERE id = ?1 AND lineup IS NULL",
+            params![id, l.vehicles.join(","), l.br, l.top],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Your lineup's BR and the battle's highest, when a replay said so.
+    pub fn real_brs(&self, id: i64) -> Result<Option<(f32, f32)>> {
+        let brs = self.db.query_row("SELECT real_br, real_top FROM matches WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)));
+        let (br, top): (Option<f32>, Option<f32>) = brs.optional()?.unwrap_or_default();
+        Ok(br.zip(top))
     }
 
     /// Won or lost, as the game's replay says. What you marked stays.
@@ -678,19 +731,21 @@ impl Recorder {
                  result,
                  (SELECT count(*) FROM events e WHERE e.match_id = matches.id AND e.by_me = 1 AND e.action = 'achievement'),
                  map,
-                 CASE WHEN result IS NULL THEN NULL ELSE coalesce(result_from, 'you') END
+                 CASE WHEN result IS NULL THEN NULL ELSE coalesce(result_from, 'you') END, real_br, real_top
                FROM matches WHERE ?2 IS NULL OR id = ?2 ORDER BY id DESC LIMIT ?1"#,
         ))?;
         let names = self.map_names()?;
         let rows = q.query_map(params![limit, only], |r| {
             let map: Option<String> = r.get(11)?;
+            let real: (Option<f32>, Option<f32>) = (r.get(13)?, r.get(14)?);
             Ok(MatchRow {
                 id: r.get(0)?,
                 started_at: r.get(1)?,
                 ended_at: r.get(2)?,
                 duration_s: r.get(3)?,
                 army: r.get(4)?,
-                tier_label: r.get(5)?,
+                // What the replay says beats what the kill feed proved.
+                tier_label: real.0.zip(real.1).map_or_else(|| r.get(5), |(br, top)| Ok(Some(crate::tier::known(br, top).label)))?,
                 vehicles: r.get(6)?,
                 kills: r.get(7)?,
                 deaths: r.get(8)?,
@@ -946,9 +1001,14 @@ mod tests {
         // Marked and taken off again: you want it open.
         r.set_result(m[2], Some("won")).unwrap();
         r.set_result(m[2], None).unwrap();
-        // The last one is still on.
-        assert_eq!(r.undecided().unwrap().iter().map(|b| b.0).collect::<Vec<_>>(), [m[0], m[3]]);
-        assert_eq!(r.undecided().unwrap()[0].2, 300.0);
+        // The last one is still on. The others have no lineup yet; without a result only two.
+        let unread = || r.unread().unwrap().iter().map(|b| b.0).collect::<Vec<_>>();
+        assert_eq!(unread(), m[..4]);
+        assert_eq!(r.unread().unwrap()[0].2, 300.0);
+        let took = crate::replays::Taken { vehicles: vec!["us_xm1_gm".into(), "a_10a_early".into()], br: 9.7, top: 10.0 };
+        assert_eq!([0, 1, 2, 3, 3].map(|i| r.set_replay_lineup(m[i], &took).unwrap()), [true, true, true, true, false]);
+        assert_eq!(unread(), [m[0], m[3]]);
+        assert_eq!((r.real_brs(m[0]).unwrap(), r.real_brs(m[4]).unwrap(), r.real_brs(99).unwrap()), (Some((9.7, 10.0)), None, None));
         assert_eq!(m.iter().map(|id| r.set_replay_result(*id, true).unwrap()).collect::<Vec<_>>()[..4], [true, false, false, true]);
         let said = |id: i64| r.match_row(id).unwrap().map(|x| (x.result, x.result_from)).unwrap();
         let (won, lost, you, replay) = (Some("won".to_string()), Some("lost".to_string()), Some("you".to_string()), Some("replay".to_string()));
@@ -961,6 +1021,11 @@ mod tests {
         // Marked by a version that didn't say who by: it was you.
         r.db.execute("UPDATE matches SET result = 'won', result_from = NULL WHERE id = ?1", [m[2]]).unwrap();
         assert_eq!(said(m[2]), (won, you));
+        // With the real BRs the verdict and the figures by BR are facts, whatever was seen.
+        r.save_brs(m[0], None, Some(10.3)).unwrap();
+        assert_eq!(r.match_row(m[0]).unwrap().unwrap().tier_label.as_deref(), Some("Uptier: +0.3 (match top 10.0)"));
+        let s = &r.by_br().unwrap()[0];
+        assert_eq!((s.br, s.battles, s.uptiered, s.full), (9.7, 4, 4, 0));
     }
 
     #[test]
@@ -1042,13 +1107,10 @@ mod tests {
         battle(&["leo1", "tam"], true);
         battle(&["gepard", "jet"], true); // other lineup
         battle(&["leo1", "leo2"], false); // the battle running now: ignored
-        let mut l = r.lineup_with("leo1", 1).unwrap();
-        l.sort();
-        assert_eq!(l, ["leo1", "tam"]);
-        let mut l = r.lineup_with("leo1", 3).unwrap();
-        l.sort();
-        assert_eq!(l, ["leo1", "old_a", "tam"]);
-        assert!(r.lineup_with("unknown", 3).unwrap().is_empty());
+        let l = r.past_lineup("tank", &["tankModels/leo1"]).unwrap().unwrap();
+        assert_eq!((l.vehicles, l.maybe, l.br), (vec!["leo1".to_string(), "tam".into()], vec!["old_a".to_string()], None));
+        assert_eq!(r.past_lineup("tank", &["unknown"]).unwrap(), None);
+        assert_eq!(r.past_lineup("air", &["leo1"]).unwrap(), None);
     }
 
     #[test]

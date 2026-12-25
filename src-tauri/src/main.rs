@@ -60,6 +60,25 @@ fn since_opened() -> Duration {
     OPENED.lock().unwrap_or_else(PoisonError::into_inner).map_or(Duration::MAX, |t| t.elapsed())
 }
 
+/// After this long without a key or the mouse, nobody is using the dashboard.
+const AWAY: Duration = Duration::from_secs(60);
+
+/// How long nobody has touched the keyboard or the mouse.
+#[cfg(windows)]
+fn untouched() -> Duration {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `last` is a valid LASTINPUTINFO with its size filled in, as the call wants.
+    let ms = unsafe { (GetLastInputInfo(&mut last) != 0).then(|| GetTickCount().wrapping_sub(last.dwTime)) };
+    Duration::from_millis(ms.unwrap_or(0).into())
+}
+
+#[cfg(not(windows))]
+fn untouched() -> Duration {
+    Duration::ZERO
+}
+
 /// You opened the app: show the dashboard, and look for an update right then.
 fn opened(app: &AppHandle) {
     *OPENED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
@@ -195,8 +214,10 @@ async fn auto_update(app: &AppHandle, engine: &Engine, u: Update) {
         }
         if let Some(m) = Moment::from_snapshot(&engine.snapshot_json()) {
             closed_since = if m.connected { None } else { closed_since.or_else(|| Some(Instant::now())) };
-            let using_dashboard =
-                since_opened() > JUST_OPENED && dashboard().is_some_and(|w| w.is_focused().unwrap_or(false));
+            // In front is not in use: left like that, the app would never update.
+            let using_dashboard = since_opened() > JUST_OPENED
+                && untouched() < AWAY
+                && dashboard().is_some_and(|w| w.is_focused().unwrap_or(false));
             let busy = engine.overlay_edit() || engine.test_mode() || using_dashboard;
             if may_install(m, busy, since_opened(), closed_since.map(|t| t.elapsed()).unwrap_or_default()) {
                 break;

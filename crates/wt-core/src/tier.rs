@@ -142,9 +142,22 @@ pub fn estimate(my_br: Option<f32>, seen: &[(String, f32)]) -> TierEstimate {
     }
 }
 
+/// The verdict once the battle's replay has said both BRs: nothing left to estimate.
+pub fn known(my_br: f32, top: f32) -> TierEstimate {
+    let uptier = ((top - my_br).max(0.0) * 10.0).round() / 10.0;
+    let (status, label) = if uptier >= 0.95 {
+        (TierStatus::FullUptier, format!("Full uptier: +1.0 (match top {top:.1})"))
+    } else if uptier > 0.05 {
+        (TierStatus::Uptier, format!("Uptier: +{uptier:.1} (match top {top:.1})"))
+    } else {
+        (TierStatus::LikelyTopTier, format!("Top tier: nobody above your {my_br:.1}"))
+    };
+    TierEstimate { status, my_br: Some(my_br), top_min: Some(top), top_max: Some(top), uptier, label, confidence: 1.0, ..Default::default() }
+}
+
 impl TierEstimate {
-    /// `vehicle` was in your lineup lately but not last time. If it's still there an
-    /// uptier would be smaller, or none, so the verdict says so.
+    /// `vehicle` was in your lineup lately and may still be there. Then an uptier would
+    /// be smaller, or none, so the verdict says so.
     pub fn doubt(&mut self, br: f32, vehicle: &str) {
         let uptier = matches!(self.status, TierStatus::Uptier | TierStatus::FullUptier);
         if uptier && self.my_br.is_some_and(|me| br > me + 0.05) {

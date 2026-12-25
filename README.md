@@ -1,8 +1,8 @@
 # WT Companion
 
 A War Thunder companion app that reads the telemetry the game serves on
-`http://127.0.0.1:8111` while it's running and, once a battle is over, who won it from the
-replay the game saved. **Nothing else**: it never injects code, reads game memory or modifies
+`http://127.0.0.1:8111` while it's running and, once a battle is over, who won it and with
+which lineups from the replay the game saved. **Nothing else**: it never injects code, reads game memory or modifies
 game files.
 
 Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop app).
@@ -12,6 +12,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | | Feature | Where |
 |---|---|---|
 | 🎯 | **Up/downtier detector**: works out the match's BR range from the kill feed | overlay · dashboard · Discord |
+| 🧮 | **Your real BR**: your lineup's highest BR from your last real lineup, with the BR aircraft have in ground battles and guided weapons. One click corrects it in a battle | Live tab |
 | 👥 | **Lineup tracker**: every player and vehicle seen, with BR, split into your team and the enemy team | dashboard · overlay |
 | ✈️ | **Enemy air and anti-air**: planes, helicopters and anti-air the kill feed has named, with BR and kills, and an alert when a new plane or helicopter shows up while you're in a tank | overlay · Live tab |
 | 🤝 | **Met before**: players from your earlier battles, who killed whom and in what | Live tab |
@@ -45,8 +46,9 @@ WT Companion is designed to stay on the right side of that line:
 - It only shows data about **your own vehicle**, the **kill feed** and the **minimap**, all
   of which you can already see in-game.
 - It never attaches anything to enemies in the 3D view (no name tags, no boxes).
-- From the game's replay files it takes two things, when the battle began and who won, and
-  only after the battle. It never changes them, and **Settings → App** turns it off.
+- From the game's replay files it takes when the battle began, who won, **your** lineup with
+  its BR, and the highest BR in the battle (a number, not whose), and only after the battle.
+  It never changes them, and **Settings → App** turns it off.
 - The tactical map is on a second screen, and it shows exactly what the minimap shows.
   The only things added are ThunderSpots' community statistics and the numbers of
   WarDevOps' positions: fixed places per spawn, the same for everyone, never anything
@@ -144,16 +146,21 @@ Limits worth knowing:
 
 - The API has no scoreboard, so the detector **needs a few kills** before it knows anything.
 - The matchmaker uses your **lineup's highest BR**, but the API only sees the vehicle
-  you're in. The companion remembers which vehicles you spawned in your last battle with
-  it, so from the first spawn it uses the highest BR of that lineup (the verdict says
-  **from lineup** next to your BR when it does). After you take a vehicle out, it can count
-  for one more battle, and an uptier that hangs on it says so. If that's wrong, set
-  **Lineup BR override** in Settings. (If the kill feed shows something more than 1.0 above you, it
+  you're in. The companion starts from your last real lineup with that vehicle, which the
+  game's replay tells once a battle is over. Straight after a battle all of it counts. After
+  five minutes in the hangar, something higher that you haven't spawned yet doesn't, and an
+  uptier that hangs on it says so. The list stands under the verdict in a battle: **click a
+  vehicle** to put it in or take it out. (If the kill feed shows something more than 1.0 above you, it
   adjusts automatically and says so.)
 - The API has no list of your teammates or their vehicles: the only places other players'
   vehicles appear are the kill feed and chat. Until the first kills, the verdict shows the
   possible range of the match's top BR (your BR to your BR + 1.0).
-- In ground battles, aircraft and helicopters are ignored for tier purposes.
+- In ground battles, other players' aircraft and helicopters are ignored for tier purposes.
+  Yours count, with the BR they have in ground battles, which is often another one: the
+  A-10A Early is 9.0 against aircraft and 9.7 over tanks. Guided weapons raise it further
+  (to 11.0), and they are on the list as an item of their own.
+- Once the battle is over the replay settles it: your lineup's BR and the highest BR in the
+  battle replace the estimate, in Matches and in the uptier rates by BR.
 - Vehicle names that the game shares between several vehicles resolve to the **lowest**
   matching BR (marked `*`), so it never over-claims an uptier.
 

@@ -19,7 +19,7 @@ use crate::flight::{Alert, FlightInfo, FlightTracker, Level, VehicleLimits};
 use crate::integrations::{looks_foreign, post_discord, LightState, Lights, MatchSummary, Translator};
 use crate::killfeed::{self, FeedEvent, Medal};
 use crate::met::{Met, Regulars};
-use crate::recorder::{Recorder, Sample};
+use crate::recorder::{PastLineup, Recorder, Sample};
 use crate::tank::{TankInfo, TankTracker};
 use crate::teams::{Team, TeamGraph};
 use crate::testflight::{Perf, TestFlight};
@@ -104,11 +104,34 @@ pub struct SessionTotals {
     pub since: Option<i64>,
 }
 
+impl SessionTotals {
+    /// Count a verdict, or take it back with -1.
+    fn count(&mut self, verdict: TierStatus, by: i32) {
+        let add = |n: &mut u32, yes: bool| *n = n.saturating_add_signed(if yes { by } else { 0 });
+        add(&mut self.uptiers, matches!(verdict, TierStatus::Uptier | TierStatus::FullUptier));
+        add(&mut self.full_uptiers, verdict == TierStatus::FullUptier);
+        add(&mut self.top_or_down, verdict == TierStatus::LikelyTopTier);
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct VehicleView {
     pub id: String,
     pub name: String,
     pub br: Option<f32>,
+}
+
+/// A vehicle of the lineup you took into this battle, as far as the app knows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Taken {
+    /// To say that it is in the lineup or isn't (see [`Shared::say_lineup`]).
+    pub key: String,
+    pub name: String,
+    pub br: f32,
+    /// This is the vehicle with its guided weapons, which raise its BR.
+    pub guided: bool,
+    pub counts: bool,
+    pub spawned: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -180,6 +203,8 @@ pub struct Snapshot {
     pub tank: Option<TankInfo>,
     pub alerts: Vec<Alert>,
     pub tier: TierEstimate,
+    /// Your lineup in this battle, whose highest BR is yours. Empty when you set the BR.
+    pub my_lineup: Vec<Taken>,
     pub lineup: Lineup,
     /// The enemy's planes, helicopters and anti-air in a ground battle.
     pub threats: Vec<Threat>,
@@ -274,13 +299,12 @@ struct Battle {
     from_hangar: bool,
     /// When map objects first arrived.
     map_since: Option<Instant>,
-    /// Your lineup's BR as learnt from your recent battles with these vehicles,
-    /// and the vehicle that sets it. The matchmaker uses the lineup's highest BR,
-    /// which you may not have spawned yet.
-    lineup_guess: Option<(f32, String)>,
-    /// Something higher from the battles just before that one: taken out of the
-    /// lineup since, or still in it and not spawned last time.
-    lineup_doubt: Option<(f32, String)>,
+    /// When it began, in seconds since 1970.
+    began: i64,
+    /// Your last lineup with one of the vehicles spawned so far. The matchmaker uses the
+    /// lineup's highest BR, which you may not have spawned yet.
+    past: Option<PastLineup>,
+    my_lineup: Vec<Taken>,
     /// Filled in by a background lookup once the map is recognised. Per battle, so
     /// a late answer can never land in the next battle.
     spots: Arc<Mutex<Option<SpotsView>>>,
@@ -308,6 +332,8 @@ pub struct Shared {
     capture: Arc<RawCapture>,
     /// See [`Snapshot::replay_results`].
     replay_results: AtomicU32,
+    /// What you said about your lineup in this battle: in it or not, by [`Taken::key`].
+    lineup_said: Mutex<HashMap<String, bool>>,
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
     pub thunderspots: ThunderSpots,
@@ -353,6 +379,7 @@ impl Shared {
             chat_note: Mutex::new(None),
             capture,
             replay_results: AtomicU32::new(0),
+            lineup_said: Mutex::new(HashMap::new()),
             show_dashboard: tokio::sync::Notify::new(),
             update: RwLock::new(UpdateInfo::default()),
             check_update: tokio::sync::Notify::new(),
@@ -362,33 +389,44 @@ impl Shared {
         })
     }
 
-    /// Mark the battles whose replay says who won. The game saves it as the battle
-    /// ends, so this is asked then, when the app starts and when the settings change.
+    /// Take from the game's replays who won, your lineup and the battle's highest BR. The
+    /// game saves one as the battle ends, so this is asked then, when the app starts and
+    /// when the settings change.
     pub fn read_replays(&self) {
         let cfg = self.config();
         if !cfg.replay_results {
             return;
         }
         let rec = || self.recorder.lock().unwrap_or_else(PoisonError::into_inner);
-        let battles = match rec().undecided() {
+        let battles = match rec().unread() {
             Ok(b) => b,
-            Err(e) => return tracing::warn!("battles without a result: {e:#}"),
+            Err(e) => return tracing::warn!("battles without a replay: {e:#}"),
         };
         let Some(first) = battles.iter().map(|b| b.1).min() else { return };
         let folders = crate::replays::folders(&cfg.replay_dir);
         // Not while holding the recorder: these are files on a disk.
-        let results = crate::replays::results(&battles, &crate::replays::saved_since(&folders, first));
-        let mut marked = 0;
-        for (id, won) in results {
-            match rec().set_replay_result(id, won) {
-                Ok(new) => marked += u32::from(new),
-                Err(e) => tracing::warn!("result of battle {id}: {e:#}"),
+        let replays = crate::replays::saved_since(&folders, first);
+        let (mut marked, mut lineups) = (0, 0);
+        for (id, r) in crate::replays::matched(&battles, &replays) {
+            let rec = rec();
+            let won = r.won.map_or(Ok(false), |won| rec.set_replay_result(id, won));
+            let lineup = r.lineup.as_ref().map_or(Ok(false), |l| rec.set_replay_lineup(id, l));
+            for e in [&won, &lineup].into_iter().filter_map(|r| r.as_ref().err()) {
+                tracing::warn!("replay of battle {id}: {e:#}");
             }
+            marked += u32::from(won.unwrap_or(false));
+            lineups += u32::from(lineup.unwrap_or(false));
         }
-        if marked > 0 {
-            self.replay_results.fetch_add(marked, Ordering::Relaxed);
-            tracing::info!("{marked} battles marked from the game's replays");
+        if marked + lineups > 0 {
+            self.replay_results.fetch_add(marked + lineups, Ordering::Relaxed);
+            tracing::info!("from the game's replays: {marked} battles marked won or lost, {lineups} lineups");
         }
+    }
+
+    /// A vehicle is in your lineup of this battle, or isn't. Forgotten when the next one
+    /// starts: by then the replay has told.
+    pub fn say_lineup(&self, key: &str, counts: bool) {
+        self.lineup_said.lock().unwrap_or_else(PoisonError::into_inner).insert(key.to_string(), counts);
     }
 
     pub fn snapshot_json(&self) -> Arc<String> {
@@ -475,8 +513,9 @@ impl Shared {
 fn load_brdb_override() -> Option<BrDb> {
     let p = crate::config::app_dir().join("vehicles.json");
     let s = std::fs::read_to_string(p).ok()?;
-    let f = serde_json::from_str(&s).ok()?;
-    Some(BrDb::from_file(f))
+    let f: crate::brdb::BrDbFile = serde_json::from_str(&s).ok()?;
+    // Downloaded before 0.3.5: without the aircraft's BRs in ground battles.
+    f.vehicles.iter().any(|v| v.tank_br.is_some()).then(|| BrDb::from_file(f))
 }
 
 /// Run forever.
@@ -545,6 +584,8 @@ struct Runner {
     /// Climbs learned in the aircraft flown now; outlives battles, saved into
     /// the aircraft's perf every few seconds when it finds something.
     climb: Option<ClimbRun>,
+    /// [`Snapshot::replay_results`] when it was last looked at.
+    replays_seen: u32,
 }
 
 struct ClimbRun {
@@ -585,6 +626,7 @@ impl Runner {
             map_saved: false,
             map_named: false,
             climb: None,
+            replays_seen: 0,
         }
     }
 
@@ -647,6 +689,7 @@ impl Runner {
         }
 
         self.sync_capture(&cfg);
+        self.take_in_replays();
 
         if self.in_battle {
             self.classify_session();
@@ -781,7 +824,13 @@ impl Runner {
         self.in_battle = true;
         (self.map_id, self.map_key) = (None, None);
         self.map_keys.clear();
-        self.battle = Battle { started: Some(Instant::now()), from_hangar: self.seen_hangar, ..Default::default() };
+        self.battle = Battle {
+            started: Some(Instant::now()),
+            began: chrono::Utc::now().timestamp(),
+            from_hangar: self.seen_hangar,
+            ..Default::default()
+        };
+        self.e.lineup_said.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.sync_anchors(cfg);
         let army = self.ind.army().map(str::to_string);
         self.battle.army = army.clone();
@@ -832,15 +881,7 @@ impl Runner {
             t.battles += 1;
             t.kills += b.my_kills;
             t.deaths += b.my_deaths;
-            match b.tier.status {
-                TierStatus::Uptier => t.uptiers += 1,
-                TierStatus::FullUptier => {
-                    t.uptiers += 1;
-                    t.full_uptiers += 1;
-                }
-                TierStatus::LikelyTopTier => t.top_or_down += 1,
-                _ => {}
-            }
+            t.count(b.tier.status, 1);
             t.since.get_or_insert(chrono::Utc::now().timestamp());
             // Usually saved by now. Once more for a slow disk.
             read_replays_after(&self.e, &[1, 30]);
@@ -911,7 +952,7 @@ impl Runner {
         let (name, br) = {
             let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
             match db.by_id(&raw) {
-                Some(v) => (v.display_name(), Some(v.br(cfg.mode))),
+                Some(v) => (v.display_name(), Some(v.br_in(cfg.mode, self.domain()))),
                 None => (raw.rsplit('/').next().unwrap_or(&raw).to_string(), None),
             }
         };
@@ -919,7 +960,7 @@ impl Runner {
             let _ = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner).add_vehicle(id, &raw, &name, br);
         }
         self.battle.my_vehicles.push((raw, name, br));
-        self.guess_lineup(cfg);
+        self.find_past_lineup();
         self.battle.flight.reset();
     }
 
@@ -967,23 +1008,43 @@ impl Runner {
         });
     }
 
-    /// Learn the lineup BR from your last battles with the vehicles you have
-    /// spawned so far (same kind of vehicle as this battle).
-    fn guess_lineup(&mut self, cfg: &Config) {
+    fn find_past_lineup(&mut self) {
+        let Some(army) = self.battle.army.as_deref() else { return };
         let mine: Vec<&str> = self.battle.my_vehicles.iter().map(|(id, _, _)| id.as_str()).collect();
         let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
-        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
-        let (guess, doubt) = learn_lineup(&rec, &db, cfg.mode, self.domain(), &mine);
-        drop((rec, db));
-        self.battle.lineup_guess = guess;
-        self.battle.lineup_doubt = doubt;
+        self.battle.past = rec.past_lineup(army, &mine).unwrap_or_else(|e| {
+            tracing::warn!("your last lineup: {e:#}");
+            None
+        });
+    }
+
+    /// The replays told something new: the last battle's verdict is a fact now, and the
+    /// lineup of the one that is running may be known better.
+    fn take_in_replays(&mut self) {
+        let n = self.e.replay_results.load(Ordering::Relaxed);
+        if n == self.replays_seen {
+            return;
+        }
+        self.replays_seen = n;
+        if let Some(last) = &mut self.last {
+            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((br, top)) = last.match_id.and_then(|id| rec.real_brs(id).ok().flatten()) {
+                let known = tier::known(br, top);
+                self.totals.count(last.tier.status, -1);
+                self.totals.count(known.status, 1);
+                last.tier = known;
+            }
+        }
+        if self.in_battle {
+            self.find_past_lineup();
+        }
     }
 
     fn current_vehicle(&self, cfg: &Config) -> Option<VehicleView> {
         let raw = self.ind.vehicle_type()?;
         let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
         Some(match db.by_id(raw) {
-            Some(v) => VehicleView { id: v.id.clone(), name: v.display_name(), br: Some(v.br(cfg.mode)) },
+            Some(v) => VehicleView { id: v.id.clone(), name: v.display_name(), br: Some(v.br_in(cfg.mode, self.domain())) },
             None => VehicleView { id: raw.into(), name: raw.rsplit('/').next().unwrap_or(raw).into(), br: None },
         })
     }
@@ -1496,15 +1557,21 @@ impl Runner {
         let domain = self.domain();
         let me = me_key(cfg);
         let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
-        let spawned = self.battle.my_vehicles.iter().filter_map(|(_, _, br)| *br).fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))));
-        // Your lineup BR: your setting, else the higher of what you spawned and what
-        // your recent lineups with these vehicles say. Underestimating it would
-        // invent uptiers, so the learnt lineup only ever raises it.
-        let (my_br, note) = match (cfg.lineup_br_override, spawned, &self.battle.lineup_guess) {
-            (Some(o), _, _) => (Some(o), Some("set in Settings".to_string())),
-            (None, s, Some((g, v))) if s.is_none_or(|s| *g > s + 0.01) => (Some(*g), Some(format!("your lineup ({v})"))),
-            (None, s, _) => (s, None),
+        // Your lineup's BR: your setting, else the highest of what you spawned and what
+        // your last lineup with these vehicles still seems to hold.
+        let spawned: Vec<&str> = self.battle.my_vehicles.iter().map(|(id, _, _)| id.as_str()).collect();
+        let away_s = self.battle.past.as_ref().map_or(0, |p| self.battle.began - p.ended);
+        let (taken, doubt) = {
+            let said = self.e.lineup_said.lock().unwrap_or_else(PoisonError::into_inner);
+            my_lineup(&db, cfg.mode, domain, &spawned, self.battle.past.as_ref(), away_s, &said)
         };
+        let top = taken.iter().filter(|v| v.counts).max_by(|a, b| a.br.total_cmp(&b.br).then(a.spawned.cmp(&b.spawned)));
+        let (my_br, note, doubt) = match (cfg.lineup_br_override, top) {
+            (Some(o), _) => (Some(o), Some("set in Settings".to_string()), None),
+            (None, Some(v)) => (Some(v.br), (!v.spawned).then(|| format!("your lineup ({})", v.name)), doubt),
+            (None, None) => (None, None, None),
+        };
+        self.battle.my_lineup = if cfg.lineup_br_override.is_some() { vec![] } else { taken };
         let mut seen: HashMap<String, f32> = HashMap::new();
         for (player, info) in &self.battle.players {
             if *player == me {
@@ -1530,8 +1597,8 @@ impl Runner {
         }
         if self.battle.tier.my_br == my_br {
             self.battle.tier.my_br_note = note;
-            if let (None, Some((br, vehicle))) = (cfg.lineup_br_override, &self.battle.lineup_doubt) {
-                self.battle.tier.doubt(*br, vehicle);
+            if let Some((br, vehicle)) = doubt {
+                self.battle.tier.doubt(br, &vehicle);
             }
         }
         if self.battle.kind == SessionKind::TestDrive {
@@ -1676,6 +1743,7 @@ impl Runner {
             },
             alerts,
             tier: self.battle.tier.clone(),
+            my_lineup: self.battle.my_lineup.clone(),
             lineup,
             threats,
             medals: self.battle.medals.clone(),
@@ -1784,25 +1852,75 @@ fn me_key(cfg: &Config) -> String {
     }
 }
 
-type LineupTop = Option<(f32, String)>;
+/// Longer than this in the hangar (seconds) and the lineup may well have changed. In 61
+/// battles with a replay the last lineup's BR was right 9 times in 10; most misses came
+/// after a break like that.
+const BREAK_S: i64 = 5 * 60;
 
-/// The highest BR you took into recent battles with the vehicles in `mine`, and the
-/// vehicle that had it: first from the last battle with each of them, then anything
-/// higher from the two before, which may have left the lineup since. In a ground
-/// battle the matchmaker counts your planes and helicopters too.
-fn learn_lineup(rec: &Recorder, db: &BrDb, mode: GameMode, domain: Option<Domain>, mine: &[&str]) -> (LineupTop, LineupTop) {
-    let top = |battles: usize| -> LineupTop {
-        mine.iter()
-            .flat_map(|id| rec.lineup_with(id, battles).unwrap_or_default())
-            .filter_map(|id| db.by_id(&id))
-            .filter(|v| !killfeed::is_drone_id(&v.id))
-            .filter(|v| domain.is_none_or(|d| v.domain == d || d == Domain::Ground && matches!(v.domain, Domain::Air | Domain::Heli)))
-            .map(|v| (v.br(mode), v.display_name()))
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-    };
-    let last = top(1);
-    let before = top(3).filter(|b| last.as_ref().is_none_or(|l| b.0 > l.0 + 0.01));
-    (last, before)
+/// The lineup you seem to have: what you spawned, what the last lineup with one of these
+/// vehicles held and what you said about it. Something higher that you haven't spawned
+/// only counts straight after that battle; after a break it is the doubt returned with it.
+/// In a ground battle the matchmaker counts your planes and helicopters too, and their
+/// guided weapons.
+fn my_lineup(
+    db: &BrDb,
+    mode: GameMode,
+    domain: Option<Domain>,
+    spawned: &[&str],
+    past: Option<&PastLineup>,
+    away_s: i64,
+    said: &HashMap<String, bool>,
+) -> (Vec<Taken>, Option<(f32, String)>) {
+    let ground = domain == Some(Domain::Ground);
+    let fits = |d: Domain| domain.is_none_or(|mine| d == mine || ground && matches!(d, Domain::Air | Domain::Heli));
+    let look = |id: &str| db.by_id(id).filter(|v| fits(v.domain) && !killfeed::is_drone_id(&v.id));
+    let mine: Vec<_> = spawned.iter().filter_map(|id| look(id)).collect();
+    let br = |v: &crate::brdb::Vehicle| v.br_in(mode, domain);
+    let highest = |of: &[&crate::brdb::Vehicle]| of.iter().map(|v| br(v)).fold(0.0, f32::max);
+    let flown = highest(&mine);
+    let held: Vec<_> = past.iter().flat_map(|p| &p.vehicles).filter_map(|id| look(id)).collect();
+    let maybe: Vec<_> = past.iter().flat_map(|p| &p.maybe).filter_map(|id| look(id)).collect();
+    // The BR the game gave that lineup, where guided weapons made it higher than the vehicles'.
+    let raised = past.and_then(|p| p.br).filter(|b| ground && *b > highest(&held) + 0.05);
+    let fresh = away_s < BREAK_S;
+
+    let mut out: Vec<Taken> = vec![];
+    let mut asked: Vec<(f32, String)> = vec![];
+    for (v, is_mine, was_in) in mine
+        .iter()
+        .map(|v| (*v, true, true))
+        .chain(held.iter().map(|v| (*v, false, true)))
+        .chain(maybe.iter().map(|v| (*v, false, false)))
+    {
+        if out.iter().any(|t| t.key == v.id) {
+            continue;
+        }
+        let guess = is_mine || was_in && (fresh || br(v) <= flown + 0.05);
+        let counts = said.get(&v.id).copied().unwrap_or(guess);
+        if !counts && !said.contains_key(&v.id) {
+            asked.push((br(v), v.display_name()));
+        }
+        out.push(Taken { key: v.id.clone(), name: v.display_name(), br: br(v), guided: false, counts, spawned: is_mine });
+        if !ground || !counts {
+            continue;
+        }
+        for g in v.guided_brs(mode) {
+            let key = format!("{}@{g:.1}", v.id);
+            let had = raised.is_some_and(|b| (b - g).abs() < 0.05);
+            let counts = said.get(&key).copied().unwrap_or(had && fresh);
+            if had && !counts && !said.contains_key(&key) {
+                asked.push((g, format!("{} with guided weapons", v.display_name())));
+            }
+            out.push(Taken { key, name: v.display_name(), br: g, guided: true, counts, spawned: false });
+        }
+    }
+    // Weapons that would change nothing aren't worth a word.
+    let top = out.iter().filter(|t| t.counts && !t.guided).map(|t| t.br).fold(0.0, f32::max);
+    out.retain(|t| !t.guided || t.br > top + 0.05);
+    out.sort_by(|a, b| b.br.total_cmp(&a.br));
+    let top = out.iter().filter(|t| t.counts).map(|t| t.br).fold(0.0, f32::max);
+    let doubt = asked.into_iter().filter(|(b, _)| *b > top + 0.05).max_by(|a, b| a.0.total_cmp(&b.0));
+    (out, doubt)
 }
 
 fn limits_of(cfg: &AlertConfig, vehicle: Option<&str>, piston: bool, perf: &Perf) -> VehicleLimits {
@@ -1848,7 +1966,7 @@ mod tests {
         let result = |id: i64| e.recorder.lock().unwrap().match_row(id).unwrap().unwrap().result;
         e.read_replays();
         assert_eq!((result(won), e.replay_results.load(Ordering::Relaxed)), (None, 0));
-        std::fs::write(dir.join("#a.wrpl"), crate::replays::tests::file(now, 301.0, Some("success"))).unwrap();
+        std::fs::write(dir.join("#a.wrpl"), crate::replays::tests::file(now, 301.0, Some("success"), Some((&["us_xm1_gm", "a_10a_early"], 26)), 27)).unwrap();
         // Not while it's turned off.
         *e.config.write().unwrap() = Config { replay_results: false, ..config.clone() };
         e.read_replays();
@@ -1856,48 +1974,106 @@ mod tests {
         *e.config.write().unwrap() = config;
         e.read_replays();
         e.read_replays();
-        assert_eq!((result(won).as_deref(), e.replay_results.load(Ordering::Relaxed)), (Some("won"), 1));
+        assert_eq!((result(won).as_deref(), e.replay_results.load(Ordering::Relaxed)), (Some("won"), 2));
         // The one still on has no result.
         assert_eq!(result(left), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Your BR, the doubt about it, and what is on the list, highest first.
+    fn lineup_of(rec: &Recorder, mine: &[&str], away_s: i64, said: &[(&str, bool)]) -> (f32, Option<f32>, Vec<Taken>) {
+        let said = said.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        let past = rec.past_lineup("tank", mine).unwrap();
+        let (list, doubt) = my_lineup(&BrDb::bundled(), GameMode::Realistic, Some(Domain::Ground), mine, past.as_ref(), away_s, &said);
+        let br = list.iter().filter(|t| t.counts).map(|t| t.br).fold(0.0, f32::max);
+        (br, doubt.map(|d| d.0), list)
+    }
+
+    fn battle_with(rec: &Recorder, spawned: &[&str], replay: Option<(&[&str], f32)>) {
+        let m = rec.start_match(Some("tank"), "Carlos").unwrap();
+        for v in spawned {
+            rec.add_vehicle(m, v, v, None).unwrap();
+        }
+        rec.end_match(m, 300.0, None).unwrap();
+        if let Some((vehicles, br)) = replay {
+            let vehicles = vehicles.iter().map(|v| v.to_string()).collect();
+            assert!(rec.set_replay_lineup(m, &crate::replays::Taken { vehicles, br, top: br }).unwrap());
+        }
+    }
+
+    const XM1: &str = "tankModels/us_xm1_gm";
+
     #[test]
-    fn a_vehicle_taken_out_of_the_lineup_stops_setting_its_br() {
+    fn the_last_real_lineup_says_what_you_have() {
+        // The user's battles of 2026-12-25: the Stingray II (10.0) went out overnight, and
+        // the app went on saying 10.0 for a 9.7 lineup.
+        let rec = Recorder::in_memory().unwrap();
+        battle_with(&rec, &[XM1], Some((&["us_xm1_gm", "us_stingray_2", "a_10a_early"], 10.0)));
+        // Straight after it, the Stingray still counts though it was never spawned.
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[]).0, 10.0);
+        // After a break it is only a doubt.
+        let (br, doubt, list) = lineup_of(&rec, &[XM1], 680 * 60, &[]);
+        assert_eq!((br, doubt), (9.7, Some(10.0)));
+        let list: Vec<_> = list.iter().map(|t| (t.key.as_str(), t.br, t.counts, t.spawned)).collect();
+        assert_eq!(
+            list,
+            [
+                ("a_10a_early@11.0", 11.0, false, false),
+                ("us_stingray_2", 10.0, false, false),
+                ("us_xm1_gm", 9.7, true, true),
+                ("a_10a_early", 9.7, true, false),
+            ]
+        );
+        // Unless you say so, or spawn it.
+        assert_eq!(lineup_of(&rec, &[XM1], 680 * 60, &[("us_stingray_2", true)]).0, 10.0);
+        assert_eq!(lineup_of(&rec, &[XM1, "tankModels/us_stingray_2"], 680 * 60, &[]).0, 10.0);
+        // And straight after a battle you can say it is gone. Then nothing is in doubt.
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[("us_stingray_2", false)]).1, None);
+        // A tank the game lent you mid-battle was never in the lineup.
+        let lav = "tankModels/us_lav_ad";
+        battle_with(&rec, &[XM1, lav], Some((&["us_xm1_gm", "a_10a_early"], 9.7)));
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[]).0, 9.7);
+        assert_eq!(lineup_of(&rec, &[XM1, lav], 30, &[("us_lav_ad", false)]).0, 9.7);
+        // An air battle in between says nothing about your tanks.
+        let m = rec.start_match(Some("air"), "Carlos").unwrap();
+        rec.add_vehicle(m, "a_10a_early", "A-10A", None).unwrap();
+        rec.end_match(m, 300.0, None).unwrap();
+        assert_eq!(lineup_of(&rec, &["a_10a_early"], 30, &[]).2.len(), 3);
+    }
+
+    #[test]
+    fn guided_weapons_raise_your_br() {
+        let rec = Recorder::in_memory().unwrap();
+        battle_with(&rec, &[XM1], Some((&["us_xm1_gm", "a_10a_early"], 11.0)));
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[]).0, 11.0);
+        assert_eq!(lineup_of(&rec, &[XM1], 3600, &[]), (9.7, Some(11.0), lineup_of(&rec, &[XM1], 3600, &[]).2));
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[("a_10a_early@11.0", false)]).0, 9.7);
+        // Without the plane its weapons don't count either.
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[("a_10a_early", false)]).0, 9.7);
+    }
+
+    #[test]
+    fn without_replays_what_you_spawned_is_the_lineup() {
         // Real battles of 2026-12-24/25: the Wolfpack (10.3) and the LAV-AD (10.0) went
         // out of a 9.7 lineup, and the app went on saying 10.3.
         let rec = Recorder::in_memory().unwrap();
-        let db = BrDb::bundled();
-        let battle = |vehicles: &[&str]| {
-            let m = rec.start_match(Some("tank"), "Carlos").unwrap();
-            for v in vehicles {
-                rec.add_vehicle(m, v, v, None).unwrap();
-            }
-            rec.end_match(m, 300.0, None).unwrap();
-        };
-        let (wolfpack, xm1, lav, mbt) =
-            ("tankModels/us_m1128_wolfpack", "tankModels/us_xm1_gm", "tankModels/us_lav_ad", "tankModels/us_mbt_70");
-        let learn = |mine: &[&str]| learn_lineup(&rec, &db, GameMode::Realistic, Some(Domain::Ground), mine);
-        let br = |id: &str| db.by_id(id).unwrap().br(GameMode::Realistic);
-        battle(&["a_10a_early", wolfpack]);
-        battle(&[wolfpack, "tankModels/us_stingray_2", xm1]);
-        // Straight after a battle with it, the Wolfpack still counts.
-        assert_eq!(learn(&[xm1]).0.unwrap().0, br(wolfpack));
-        battle(&["a_10a_early", lav, xm1]);
-        battle(&["a_10a_early", mbt, xm1]);
-        let (guess, doubt) = learn(&["a_10a_early", xm1]);
-        assert_eq!(guess.unwrap().0, br(xm1));
+        let (wolfpack, lav, mbt) = ("tankModels/us_m1128_wolfpack", "tankModels/us_lav_ad", "tankModels/us_mbt_70");
+        battle_with(&rec, &["a_10a_early", wolfpack], None);
+        battle_with(&rec, &[wolfpack, "tankModels/us_stingray_2", XM1], None);
+        assert_eq!(lineup_of(&rec, &[XM1], 30, &[]).0, 10.3);
+        battle_with(&rec, &["a_10a_early", lav, XM1], None);
+        battle_with(&rec, &["a_10a_early", mbt, XM1], None);
         // It may also just not have been spawned, so it's kept as a doubt.
-        assert_eq!(doubt.unwrap().0, br(wolfpack));
-        battle(&["a_10a_early", xm1]);
-        battle(&["a_10a_early", xm1]);
-        battle(&["a_10a_early", xm1]);
-        assert_eq!(learn(&["a_10a_early", xm1]).1, None);
+        let (br, doubt, _) = lineup_of(&rec, &["a_10a_early", XM1], 30, &[]);
+        assert_eq!((br, doubt), (9.7, Some(10.3)));
+        for _ in 0..3 {
+            battle_with(&rec, &["a_10a_early", XM1], None);
+        }
+        assert_eq!(lineup_of(&rec, &["a_10a_early", XM1], 30, &[]).1, None);
         // A helicopter above your tanks sets the BR (real battle of 2026-12-24).
-        let (tigre, vt) = ("tiger_had_spain", "tankModels/germ_leopard_2a4");
-        assert!(br(tigre) > br(vt), "{} {}", br(tigre), br(vt));
-        battle(&[vt, tigre]);
-        assert_eq!(learn(&[vt]).0.unwrap().0, br(tigre));
+        let (tigre, vt) = ("tiger_had_spain", "tankModels/germ_leopard_2a4_pzbtl_123");
+        battle_with(&rec, &[vt, tigre], None);
+        assert_eq!(lineup_of(&rec, &[vt], 30, &[]).0, 11.3);
     }
 
     #[test]

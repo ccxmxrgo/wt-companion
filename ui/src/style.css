@@ -236,6 +236,19 @@ main:focus { outline: none; }
 .verdict .block .fig { display: block; margin-top: 6px; font-size: 22px; line-height: 26px; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .verdict .block small { font: 400 12px/18px var(--mono); letter-spacing: 0; color: var(--mu); }
 
+/* Your lineup under the verdict: a filled square counts towards your BR, an empty one doesn't. */
+.mine { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; padding: 10px 0; border-bottom: 1px solid var(--ln); color: var(--mu); }
+.mine[hidden] { display: none; }
+.mine button, .mine .t { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 0; border: 0; background: none; color: var(--mu); font: 400 14px/20px var(--sans); }
+.mine button { cursor: pointer; transition: color .15s ease; }
+.mine i { flex: none; width: 9px; height: 9px; border: 1px solid currentColor; }
+.mine b { font: 400 13px/20px var(--mono); }
+.mine :is([aria-pressed="true"], [data-on="true"]) { color: var(--fg); }
+.mine :is([aria-pressed="true"], [data-on="true"]) i { background: currentColor; }
+.mine :is([aria-pressed="false"], [data-on="false"]) > span { text-decoration: line-through; }
+.mine button:hover { color: var(--fg); }
+.mine .how { font: 400 12px/18px var(--mono); }
+
 /* alert strip under the verdict: solid, it has to be caught mid-fight */
 .alertbar { display: grid; gap: 8px; margin-top: 16px; }
 .alertbar[hidden] { display: none; }

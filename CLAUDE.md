@@ -129,17 +129,24 @@ Done on Windows since then (2026-12-11):
   map isn't known. In the desktop app `/api/open-url` hands those links to the `guide` window (`open_guide`), which
   shows the site's own page untouched and sends every other address to the browser; headless and phones use the
   browser.
-- Uptiers by BR (`Recorder::by_br`, Stats tab): grouped by the highest BR you spawned, or the lineup BR set in
-  Settings, never by the guessed lineup (a guess that is too high hides uptiers). `matches.top_seen` and
+- Uptiers by BR (`Recorder::by_br`, Stats tab): by the replay's BRs (`real_br`, `real_top`), else grouped by the highest BR
+  you spawned, or the lineup BR set in Settings, never by the guessed lineup (a guess that is too high hides uptiers). `matches.top_seen` and
   `lineup_br` are kept from 0.2.9 on; older battles are read back from `tier_label`, and left out when it can't tell.
 - Desktop: Ctrl+Shift+O toggles the overlay (global-shortcut plugin); Start with Windows
   writes HKCU `Run` (never touched when `WTC_DATA_DIR` is set).
-- Faster own BR: `engine::learn_lineup` takes the vehicles you spawned in the last battle
-  with each vehicle you spawn now, and `my_br` uses the highest of them (`tier.my_br_note`).
-  Only the last one: with 3, a vehicle taken out of the lineup went on setting its BR for 3
-  battles. Something higher from the 2 battles before is a doubt, added to an uptier's label.
-  The game's own save lists slot presets, but it still had vehicles the player had replaced,
-  so it isn't used.
+- Own BR (0.3.5): `engine::my_lineup` starts from what you spawned and the last lineup with one of those vehicles
+  (`Recorder::past_lineup`: the replay's, or what you spawned then when there is no replay). Something higher you haven't
+  spawned counts straight after that battle; after `BREAK_S` in the hangar it is a doubt, added to an uptier's label.
+  Over 61 real battles: right in 54 at the first spawn and 58 at the end, against 48 and 51 before, and too high in 1 and 2
+  instead of 6 and 10. Nothing live says what the lineup is. The game's own save lists slot presets, but it still
+  had vehicles the player had taken out (seen twice), so it isn't used. `Snapshot.my_lineup` shows the list and
+  `POST /api/lineup` corrects it (`Shared::say_lineup`, forgotten with the battle).
+  - Aircraft have another BR in ground battles: `Vehicle.tank_br` (`economicRankTank*` in wpcost), and guided weapons add
+    `Vehicle.guided` steps (`addMrank` of the modifications). With it 2573 of 2675 lineups in 100 replays come out exactly
+    and none too high; without it 274 were too high. Use `br_in(mode, domain)`, not `br(mode)`, in anything about a battle.
+  - In 19 of 61 battles the player drove something the replay doesn't list in the lineup, mostly anti-air (why isn't known).
+    It counts until you click it away, which was wrong once; the replay puts it right afterwards.
+  - After the battle `tier::known` replaces the estimate (`take_in_replays`, `match_rows`). `tier_label` keeps what was said live.
 
 - Vehicle domains come from the class, not `unitMoveType` (`brdb::Domain::from_class`):
   the old generator fell back to Air when the move type was missing and matched
@@ -182,7 +189,8 @@ Done on Windows since then (2026-12-11):
   push a `vX.Y.Z` tag. The v0.3.0 tag has no release for that reason: 0.3.1 is the same thing.
 - Automatic install (`wt-core/src/update.rs` decides, `src-tauri` installs): on by default
   (`auto_update`), within 2 min of opening the app (start, shortcut or tray) or once the game's API
-  has been silent for 60 s, never in a battle or with the dashboard focused. It checks 3 s after
+  has been silent for 60 s, never in a battle or while you use the dashboard (focused, and a key or the mouse touched in the last
+  minute: left in front with nobody there, it once kept an update waiting for good). It checks 3 s after
   start, every 30 min, whenever the app is opened and on `POST /api/app/check-update`.
   `set_update()` in `src-tauri/src/main.rs` is the one place that reports the step, to the tray and
   to `Snapshot.update`, which the dashboard shows on the update card and under the menu. `update-tried.json` in the data dir stops a failed install
@@ -257,7 +265,8 @@ Done on Windows since then (2026-12-11):
   - A replay is matched to the battle it shares over half its time with. Read at start, 1 and 31 s after a battle, and when settings are saved.
   - `matches.result_from`: "you" or "replay". What the user marked, or unmarked, is never replaced.
   - `Snapshot.replay_results` goes up when battles were marked, and the pages ask again.
-  - The block also has every player's lineup and highest BR. Not read. Never read a replay during a battle.
+  - The block also has every player's entry (`uiScriptsData/playersInfo`: `rank`, `mrank`, `crafts`). Yours is found by
+    `authorUserId`; of the others only the highest `mrank` is taken. Never read a replay during a battle.
   - Never put a real replay in the repo: it holds players' names and ids. The tests build their own.
 - Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
   starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the

@@ -23,7 +23,7 @@ Turn the game's own local telemetry (the same JSON the in-game browser map uses,
 
 ## Positioning
 
-Everything comes from the game's public 8111 telemetry, read-only, except who won: that is read from the replay file the game saves, after the battle. No memory reading, no injection, nothing attached to enemies in the 3D view (no ESP). Matchmaking and team claims are proven from the kill feed and never guessed: an uptier is claimed only when a higher-BR vehicle has actually appeared in the feed.
+Everything comes from the game's public 8111 telemetry, read-only, except who won, your lineup and the battle's highest BR: those are read from the replay file the game saves, after the battle. No memory reading, no injection, nothing attached to enemies in the 3D view (no ESP). Matchmaking and team claims are proven from the kill feed and never guessed: an uptier is claimed only when a higher-BR vehicle has actually appeared in the feed.
 
 ## Operating Context
 
@@ -38,7 +38,7 @@ Everything comes from the game's public 8111 telemetry, read-only, except who wo
 - Around the battle: tank condition, enemy air and anti-air from the kill feed, players met before, your past on the map, voice callouts. After it: debrief, battle replay, medals, records, form, and a won/lost mark.
 - Your totals count what you did to other players: no AI targets or drones, crashes are deaths, test flights are not battles.
 - The API never says who won, so that is always the player's own click.
-- Your own BR comes from the vehicles you spawn in, aircraft included (Ground RB matches by the highest BR in the lineup, whatever it is); the game does not expose lineups, so a manual lineup BR override exists.
+- Your own BR comes from the vehicles you spawn in and your last real lineup, aircraft included (Ground RB matches by the highest BR in the lineup, whatever it is, and aircraft have their own BR there). The game says what you took only after the battle, so during it the list under the verdict can be corrected with a click; a manual lineup BR override exists too.
 - Players and vehicles are only known once they appear in the kill feed; many will stay "team not known yet".
 - Hard rule: no feature may behave like ESP (no enemy markers in the 3D view).
 - Stack: Vite + plain TypeScript, no framework, embedded into the Rust server.

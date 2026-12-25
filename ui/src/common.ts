@@ -77,6 +77,9 @@ export interface Tier {
   my_br_note: string | null;
 }
 
+/** A vehicle of your lineup in this battle, as far as the app knows. */
+export interface Taken { key: string; name: string; br: number; guided: boolean; counts: boolean; spawned: boolean }
+
 export type FeedLine = { t: number; text: string; action: string | null; by_me: boolean; on_me: boolean };
 export type Lineup = { friendly: LineupEntry[]; enemy: LineupEntry[]; unknown: LineupEntry[] };
 export type VehicleView = { id: string; name: string; br: number | null };
@@ -198,6 +201,8 @@ export interface Snapshot {
   mode: "arcade" | "realistic" | "simulator"; player_name_set: boolean;
   vehicle: VehicleView | null;
   flight: FlightInfo | null; tank: TankInfo | null; alerts: Alert[]; tier: Tier;
+  /** Your lineup in this battle, highest BR first. Empty when you set the BR yourself. */
+  my_lineup: Taken[];
   lineup: Lineup;
   threats: Threat[];
   medals: Medal[];
@@ -224,7 +229,7 @@ export interface Snapshot {
   chat_note: string | null;
   /** Show WarDevOps' in-game pictures under the map. */
   prints: boolean;
-  /** Battles marked from the game's replays since the app started: when it goes up,
+  /** What the game's replays told (results, lineups) since the app started: when it goes up,
    *  ask for the results again. */
   replay_results: number;
   /** Totals since the app started. */
@@ -326,7 +331,7 @@ export const tierShort = (t: Tier): string => {
   switch (t.status) {
     case "full_uptier": return "Full uptier +1.0";
     case "uptier": return `Uptier +${t.uptier.toFixed(1)}`;
-    case "likely_top_tier": return t.seen_far_below > 0 ? "Likely downtier" : "Likely top tier";
+    case "likely_top_tier": return t.confidence >= 1 ? "Top tier" : t.seen_far_below > 0 ? "Likely downtier" : "Likely top tier";
     case "too_early": return "Too early to tell";
     default: return "BR unknown";
   }
@@ -338,7 +343,7 @@ export const tierChip = (label: string | null | undefined): string => {
   const st = tierStateOfLabel(l);
   if (st === "full") return "Full uptier +1.0";
   if (st === "up" || st === "part") return `Uptier ${l.match(/\+\d+(\.\d+)?/)?.[0] ?? ""}`.trim();
-  if (st === "down") return /downtier/i.test(l) ? "Likely downtier" : "Likely top tier";
+  if (st === "down") return /^top tier/i.test(l) ? "Top tier" : /downtier/i.test(l) ? "Likely downtier" : "Likely top tier";
   return "No verdict";
 };
 
