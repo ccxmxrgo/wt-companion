@@ -283,9 +283,12 @@ Done on Windows since then (2026-12-11):
   Pictures: `static.encyclopedia.warthunder.com/images/<id in lower case>.png`, loaded by the page itself (`vehicle_pictures` in Settings), never kept.
   Flags: the game's, from `gui_skin/country_<nation>.svg` on the same host (the user wants these, the old German one included), never
   put in the repo; `ui/src/flags.ts` has plain drawings of our own for when they don't load.
-- Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
-  starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the
-  instruments. So the list stands beside the column and ends by 60 %.
+- Overlay heights, from the game's interface files (`reactivegui/tankhud.nut`, `airhudleftpanel.nut`, `activeorder.nut`, `hudlogs.nut`,
+  `hud/dmgindicatorstate.nut`) and what the user reported at 2560×1440. The left edge is one stack from the bottom: damage panel, chat,
+  active order (40 % of the height wide, about 17 % high, up to 22 %). In a tank the order moves with the chat: about 28 to 45 % with it,
+  46 to 63 % without, a little higher with a bigger damage panel. In a plane room is kept for the chat, so the order ends near 53 % and
+  the flight instruments are above it. Free: a tank's top left corner, but for the radar of anti-air vehicles (up to 40 % of the height
+  square). Until 0.3.7 the column started at 50 % in tanks, on the order; `Config::from_json` moves that saved default.
 
 Still unverified against the real game:
 - The fuel RTB alert firing for real; voice callouts heard in a battle.

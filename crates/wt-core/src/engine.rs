@@ -222,6 +222,9 @@ pub struct Snapshot {
     /// You are in an aircraft right now, also in a ground battle: the game shows its
     /// flight HUD, so the overlay uses its flying height.
     pub flying: bool,
+    /// You are in an anti-air vehicle right now: the game may draw its radar in the
+    /// top left corner, so the overlay stands beside it.
+    pub anti_air: bool,
     pub overlay: OverlayConfig,
     pub voice: VoiceConfig,
     pub map: Option<MapView>,
@@ -1115,6 +1118,11 @@ impl Runner {
         })
     }
 
+    fn in_anti_air(&self) -> bool {
+        let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
+        self.ind.vehicle_type().and_then(|raw| db.by_id(raw)).is_some_and(|v| v.class == "exp_SPAA")
+    }
+
     /// Outside battles, read and discard the kill feed and chat so the next
     /// battle starts after the last message of this one (the game keeps old
     /// messages in its buffer, and ids keep counting across battles).
@@ -1822,6 +1830,7 @@ impl Runner {
             test_perf: self.test.as_ref().map(|(_, _, t)| t.perf.clone()),
             overlay_edit: self.e.overlay_edit(),
             flying: self.battle.flying,
+            anti_air: self.in_battle && self.in_anti_air(),
             overlay: cfg.overlay.clone(),
             voice: cfg.voice.clone(),
             map: if self.in_battle && self.map_info.valid {

@@ -230,9 +230,13 @@ pub struct OverlayConfig {
     /// Screen edge the widget column sits on: "left" or "right".
     pub anchor: String,
     /// Where the column starts in a tank or ship, in percent of the screen height
-    /// from the top: above the game's chat.
-    pub top_pct: f64,
-    /// The same while you fly: below the game's flight instruments.
+    /// from the top: above the active order, which stands on the game's chat.
+    pub top_pct_ground: f64,
+    /// Its name until 0.3.7, when it started on the order. Only read (see
+    /// [`Config::from_json`]).
+    #[serde(skip_serializing)]
+    pub top_pct: Option<f64>,
+    /// The same while you fly: below the game's flight instruments and the order.
     pub top_pct_air: f64,
     /// ThunderSpots best spots for your side, for the first minutes of a battle.
     pub show_spots: bool,
@@ -253,7 +257,8 @@ impl Default for OverlayConfig {
             scale: 1.0,
             opacity: 0.8,
             anchor: "left".into(),
-            top_pct: 50.0,
+            top_pct_ground: 6.0,
+            top_pct: None,
             top_pct_air: 60.0,
             show_spots: true,
             show_tank: true,
@@ -279,8 +284,21 @@ impl Config {
     pub fn load_or_default() -> Self {
         std::fs::read_to_string(Self::path())
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| Self::from_json(&s).ok())
             .unwrap_or_default()
+    }
+
+    /// A saved config, also one from an older version. Every version saved the overlay's
+    /// height, chosen or not, so one that was the default then gets today's. On the right
+    /// edge it stays: the hit camera is up there.
+    fn from_json(s: &str) -> serde_json::Result<Self> {
+        let mut c: Self = serde_json::from_str(s)?;
+        if let Some(old) = c.overlay.top_pct.take() {
+            if c.overlay.anchor == "right" || ![38.0, 50.0].contains(&old) {
+                c.overlay.top_pct_ground = old;
+            }
+        }
+        Ok(c)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -340,9 +358,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlay_height_from_an_older_config_is_kept() {
-        let c: Config = serde_json::from_str(r#"{"overlay":{"top_pct":45.0}}"#).unwrap();
-        assert_eq!(c.overlay.top_pct, 45.0);
+    fn overlay_height_from_an_older_config() {
+        let ground = |s: &str| Config::from_json(s).unwrap().overlay.top_pct_ground;
+        // Chosen by the player: kept.
+        assert_eq!(ground(r#"{"overlay":{"top_pct":45.0}}"#), 45.0);
+        // The defaults of older versions, on the game's active order: moved off it.
+        assert_eq!(ground(r#"{"overlay":{"top_pct":50.0}}"#), 6.0);
+        assert_eq!(ground(r#"{"overlay":{"top_pct":38.0,"anchor":"left"}}"#), 6.0);
+        assert_eq!(ground(r#"{"overlay":{"top_pct":50.0,"anchor":"right"}}"#), 50.0);
+        assert_eq!(ground("{}"), 6.0);
+        // Once saved, 50 is what the player wants.
+        let mut c = Config::from_json(r#"{"overlay":{"top_pct":50.0}}"#).unwrap();
+        c.overlay.top_pct_ground = 50.0;
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("\"top_pct\""));
+        assert_eq!(ground(&saved), 50.0);
         assert_eq!(c.overlay.top_pct_air, 60.0);
     }
 

@@ -5397,7 +5397,7 @@ dependencies = [
 
 [[package]]
 name = "wt-api"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "reqwest 0.12.28",
@@ -5407,7 +5407,7 @@ dependencies = [
 
 [[package]]
 name = "wt-companion"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "serde",
@@ -5427,7 +5427,7 @@ dependencies = [
 
 [[package]]
 name = "wt-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5447,7 +5447,7 @@ dependencies = [
 
 [[package]]
 name = "wt-mock"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "wt-server"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "axum",

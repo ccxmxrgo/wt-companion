@@ -170,7 +170,7 @@ export interface OverlayCfg {
   opacity: number;
   anchor: "left" | "right";
   /** Where the widget column starts, % of screen height: in a tank or ship, and while flying. */
-  top_pct: number; top_pct_air: number;
+  top_pct_ground: number; top_pct_air: number;
   show_spots: boolean; show_tank: boolean;
 }
 
@@ -211,7 +211,7 @@ export interface Snapshot {
   my_kills: number; my_deaths: number; match_id: number | null;
   test_mode: boolean; test_perf: Perf | null; overlay_edit: boolean; overlay: OverlayCfg; voice: VoiceCfg;
   /** Your current vehicle is an aircraft, also in a ground battle. */
-  flying: boolean;
+  flying: boolean; anti_air: boolean;
   last_death: LastDeath | null;
   map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
   db_generated: string; db_vehicles: number;

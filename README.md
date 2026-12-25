@@ -73,10 +73,10 @@ LICENSE).
 3. Start WT Companion. The dashboard opens: go to **Settings** and enter your in-game
    nickname (without your squadron tag), plus any friends you usually squad with.
 4. Play. The overlay is click-through and only shows during battles. Its widgets stack in
-   one column on the left edge, away from the game's own HUD: at 50% of the screen height
-   in tanks and ships (above the chat) and at 60% while you fly (below the flight
-   instruments). The enemy lineup stands beside the column, so it stays off the
-   chat too. **Settings → Overlay** moves the column to the right edge, changes where it starts
+   one column on the left edge, away from the game's own HUD: near the top in tanks and
+   ships (above the active order and the chat), beside the radar in anti-air vehicles, and
+   at 60% of the screen height while you fly (below the flight instruments and the active
+   order). The enemy lineup stands beside the column. **Settings → Overlay** moves the column to the right edge, changes where it starts
    and how see-through it is. The matchmaking verdict shrinks to a small chip 40 seconds
    after it last changed.
 

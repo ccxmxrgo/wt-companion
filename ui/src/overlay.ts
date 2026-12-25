@@ -3,10 +3,10 @@
 // game's own API exposes about you or the kill feed — no ESP.
 //
 // Layout: the widgets stack in one column on a screen edge (Settings → Overlay),
-// away from the game's own HUD in the corners, the top-centre score and the
-// bottom-centre weapons. The enemy list, the only long one, stands beside the
-// column: under it, it would run into the game's chat. A widget dragged in layout
-// mode keeps its own place.
+// away from the game's own HUD: on the left edge, from the bottom up, the damage
+// panel, the chat and the active order; at the top centre the score. The enemy
+// list, the only long one, stands beside the column: under it, it would run into
+// those. A widget dragged in layout mode keeps its own place.
 
 import "./fonts.css";
 import { br, C, FONT, MONO, esc, gameText, live, mmss, num, readyLow, tierShort, tierState, vname, wrongWith, type Snapshot, climbText } from "./common";
@@ -102,8 +102,11 @@ const HOME: Record<typeof ORDER[number], HTMLElement> = {
   alerts: above, tank: above, tier: stack, spots: stack, flight: stack, fuel: stack, lineup: beside, chat: below,
 };
 /** How far down the enemy list may reach, in screen heights from where the column
- *  starts: the game's chat begins a little under that. */
-const LIST_REACH = 0.1;
+ *  starts. In a tank the active order can begin a little under that. */
+const LIST_REACH = 0.14, LIST_REACH_AIR = 0.1;
+/** The game's radar in an anti-air vehicle: the top left corner, this much of the
+ *  screen height across at most, its frame included. */
+const RADAR = 0.44;
 /** Its frame and heading, and one row (px). */
 const LIST_HEAD = 38, LIST_ROW = 20;
 /** Below this the plates let bright sky through the labels. */
@@ -200,11 +203,12 @@ function render(s: Snapshot) {
   document.body.style.setProperty("--bg", String(plateAlpha(o.opacity ?? 0.8)));
   const right = o.anchor === "right";
   col.classList.toggle("right", right);
-  col.style.left = right ? "" : "20px";
-  col.style.right = right ? "20px" : "";
-  // The flight instruments and the chat share this edge, so each HUD has its own height.
-  const topPct = s.flying ? o.top_pct_air ?? 60 : o.top_pct ?? 50;
+  // Each HUD leaves another part of this edge free, so each has its own height.
+  const topPct = s.flying ? o.top_pct_air ?? 60 : o.top_pct_ground ?? 6;
+  const radar = s.anti_air && !right && topPct < RADAR * 100;
   // The zoom above also stretches vh.
+  col.style.left = right ? "" : radar ? `${RADAR * 100 / scale}vh` : "20px";
+  col.style.right = right ? "20px" : "";
   col.style.top = `${Math.min(85, Math.max(0, topPct)) / scale}vh`;
   const show = s.in_battle || edit;
   if (!show) { clearWidgets(); tierKey = ""; callouts.update(s, s.voice); return; }
@@ -255,10 +259,10 @@ function render(s: Snapshot) {
     : "";
   widget("alerts", alerts, edit && o.show_alerts);
   widget("tank", tank, edit && o.show_tank);
-  // The strongest first, as many as fit above the chat. A list you dragged somewhere
-  // else has the room for all eight.
+  // The strongest first, as many as fit above what the game has under them. A list
+  // you dragged somewhere else has the room for all eight.
   const mine = t.my_br;
-  const room = (window.innerHeight * LIST_REACH) / scale - above.offsetHeight - LIST_HEAD;
+  const room = (window.innerHeight * (s.flying ? LIST_REACH_AIR : LIST_REACH)) / scale - above.offsetHeight - LIST_HEAD;
   const fit = pos.lineup ? 8 : Math.min(8, Math.max(3, Math.floor(room / LIST_ROW)));
   const enemies = s.lineup.enemy.slice().sort((a, b) => (b.br ?? -1) - (a.br ?? -1)).slice(0, fit);
   const lineup = o.show_lineup && !testDrive && enemies.length
