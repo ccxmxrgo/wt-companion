@@ -95,7 +95,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .m-card .dots { margin-top: 12px; }
 @keyframes dots { to { background-position-x: 192px; } }
 @media (hover: hover) {
-  .rail :is(li > a, li > button, .m-foot button, .m-top button):not([aria-current]):hover { background: #ffffff0d; color: var(--fg); }
+  .rail :is(li > button, .m-foot button, .m-top button):not([aria-current]):hover { background: #ffffff0d; color: var(--fg); }
 }
 
 @media (min-width: 900px) {
@@ -109,13 +109,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
   #rec { margin-left: auto; }
   .m-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; padding: 0 12px 16px; }
   .m-list section { padding-block: 10px 12px; }
-  .m-list section + section { border-top: 1px solid #262626; }
   .m-list h2 { padding: 8px 6px; font: 400 13px/18px var(--sans); letter-spacing: .02em; text-transform: uppercase; color: #a0a0a0; }
   /* A line runs down from the name of the group to each of its parts. */
   .m-tree li { padding: 1px 0 1px 24px; }
   .m-tree li::before { content: ""; position: absolute; left: 11px; top: 0; width: 9px; height: 50%; border: solid #4a4a4a; border-width: 0 0 1px 1px; }
   .m-tree li:not(:last-child, :has(+ .narrow))::after { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; border-left: 1px solid #4a4a4a; }
-  .m-tree :is(a, button), .m-foot button { width: 100%; min-height: 38px; padding: 0 10px; }
+  .m-tree button, .m-foot button { width: 100%; min-height: 38px; padding: 0 10px; }
   .m-card { margin: 8px 12px 12px; }
   .m-foot { flex: none; padding: 8px 12px; border-top: 1px solid #262626; }
   .m-ver { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; padding: 0 22px 14px; font: 400 12px/18px var(--sans); color: #a0a0a0; }
@@ -129,8 +128,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   html[data-slim] .m-words { position: absolute; right: 6px; top: 6px; }
   html[data-slim] .m-tree li { padding: 1px 0; }
   html[data-slim] .m-tree li::before, html[data-slim] .m-tree li::after { content: none !important; }
-  html[data-slim] :is(.m-tree, .m-foot) :is(a, button) { justify-content: center; padding: 0; background-position-x: 62%; }
-  html[data-slim] :is(.m-tree, .m-foot) :is(a, button) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html[data-slim] :is(.m-tree, .m-foot) button { justify-content: center; padding: 0; background-position-x: 62%; }
+  html[data-slim] :is(.m-tree, .m-foot) button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   html[data-slim] .page > #upd-top:not(:empty) { display: block; margin-bottom: 32px; }
 }
 @media (max-width: 899px) {
@@ -138,7 +137,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   :root { --top: 49px; }
   .page { padding: 36px var(--edge) 72px; }
   .rail { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; height: 49px; border-bottom: 1px solid #262626; background: var(--bg); }
-  .m-top, .m-foot, .m-ver, .rail > .m-more, .m-list h2, .m-list section + section, .m-now > .ic, .rail .rec { display: none; }
+  .m-top, .m-foot, .m-ver, .rail > .m-more, .m-list h2, .m-now > .ic, .rail .rec { display: none; }
   .m-now { flex: none; height: 48px; padding: 0 12px 0 var(--edge); border-right: 1px solid #262626; }
   .m-words { display: flex; flex-direction: row-reverse; align-items: center; gap: 9px; }
   .m-st > span { display: none; }

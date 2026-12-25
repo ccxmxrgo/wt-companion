@@ -164,7 +164,7 @@ Both faces are self-hosted in `ui/public/fonts` (SIL OFL), so the app looks the 
 
 ## Layout
 
-**Menu.** A framed column on the left, 10px from the edges, 266px with its margin. From top to bottom: the name; a box with what the game is doing (a 7px square, green only in a battle); "Battles" with Live, Matches, Stats, Progress and Test flights; "Windows" with the overlay, map and gauges that open on their own; the update card when there is one; Settings; the version and whether it is the latest. Thin lines run from a group's name to each of its parts. The arrows on top shrink it to its drawings (78px).
+**Menu.** A framed column on the left, 10px from the edges, 266px with its margin. From top to bottom: the name; a box with what the game is doing (a 7px square, green only in a battle); "Battles" with Live, Matches, Stats, Progress and Test flights; the update card when there is one; Settings; the version and whether it is the latest. Thin lines run from a group's name to each of its parts. The arrows on top shrink it to its drawings (78px).
 
 **Page.** Up to 1240px, 40px at the sides. A headline, a line of muted mono, then sections 76px apart. A section is a caption with its number ("01 — battles"), the same number as a 72px ghost behind it, and a hairline.
 
