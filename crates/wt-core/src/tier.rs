@@ -142,6 +142,17 @@ pub fn estimate(my_br: Option<f32>, seen: &[(String, f32)]) -> TierEstimate {
     }
 }
 
+impl TierEstimate {
+    /// `vehicle` was in your lineup lately but not last time. If it's still there an
+    /// uptier would be smaller, or none, so the verdict says so.
+    pub fn doubt(&mut self, br: f32, vehicle: &str) {
+        let uptier = matches!(self.status, TierStatus::Uptier | TierStatus::FullUptier);
+        if uptier && self.my_br.is_some_and(|me| br > me + 0.05) {
+            self.label += &format!(" — less if the {vehicle} ({br:.1}) is still in your lineup");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +173,20 @@ mod tests {
         let e = estimate(Some(4.0), &s(&[("A", 4.7)]));
         assert_eq!(e.status, TierStatus::Uptier);
         assert!((e.uptier - 0.7).abs() < 1e-4);
+    }
+
+    #[test]
+    fn says_when_an_uptier_hangs_on_an_older_lineup() {
+        let mut e = estimate(Some(9.7), &s(&[("A", 10.7)]));
+        e.doubt(10.3, "M1128 Wolfpack");
+        assert_eq!(e.label, "Full uptier: +1.0 (match top 10.7) — less if the M1128 Wolfpack (10.3) is still in your lineup");
+        // A lineup that isn't higher changes nothing, and neither does a verdict without an uptier.
+        let mut e = estimate(Some(10.3), &s(&[("A", 10.7)]));
+        e.doubt(10.3, "M1128 Wolfpack");
+        assert!(!e.label.contains("lineup"));
+        let mut e = estimate(Some(9.7), &s(&[("A", 9.3)]));
+        e.doubt(10.3, "M1128 Wolfpack");
+        assert!(!e.label.contains("lineup"));
     }
 
     #[test]

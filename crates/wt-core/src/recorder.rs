@@ -71,6 +71,19 @@ pub struct Killer {
     pub vehicle: Option<String>,
 }
 
+/// Your battles at one BR, in tanks or in planes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BrStat {
+    /// "tank", "air" or "ship".
+    pub army: String,
+    pub br: f64,
+    /// Battles with a verdict.
+    pub battles: i64,
+    /// Something above your BR was seen; `full` of them at +1.0.
+    pub uptiered: i64,
+    pub full: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Stats {
     pub matches: i64,
@@ -81,6 +94,7 @@ pub struct Stats {
     pub top_killers: Vec<Killer>,
     pub top_killer_vehicles: Vec<Killer>,
     pub victims_vehicles: Vec<Killer>,
+    pub by_br: Vec<BrStat>,
 }
 
 impl Recorder {
@@ -153,6 +167,13 @@ impl Recorder {
         if !has_map {
             db.execute("ALTER TABLE samples ADD COLUMN map TEXT", [])?;
         }
+        // The highest BR seen against you and, when you set it, your lineup's own BR.
+        for column in ["top_seen", "lineup_br"] {
+            let has: bool = db.prepare("SELECT 1 FROM pragma_table_info('matches') WHERE name = ?1")?.exists([column])?;
+            if !has {
+                db.execute(&format!("ALTER TABLE matches ADD COLUMN {column} REAL"), [])?;
+            }
+        }
         db.execute_batch(
             r#"
             CREATE INDEX IF NOT EXISTS samples_map ON samples(map);
@@ -188,6 +209,46 @@ impl Recorder {
             params![id, now(), duration_s, tier_label],
         )?;
         Ok(())
+    }
+
+    /// What [`Recorder::by_br`] needs from a finished battle: the highest BR seen
+    /// (`None` without a verdict) and the lineup BR set in Settings, if any.
+    pub fn save_brs(&self, id: i64, top_seen: Option<f32>, lineup_br: Option<f32>) -> Result<()> {
+        self.db.execute("UPDATE matches SET top_seen = ?2, lineup_br = ?3 WHERE id = ?1", params![id, top_seen, lineup_br])?;
+        Ok(())
+    }
+
+    /// How often you were uptiered at each BR, by the highest BR you spawned in
+    /// the battle (or the lineup BR you set). The lineup the app guesses is left
+    /// out: a guess that is too high would hide uptiers.
+    pub fn by_br(&self) -> Result<Vec<BrStat>> {
+        let mut q = self.db.prepare(
+            "SELECT army, COALESCE(lineup_br, (SELECT max(br) FROM match_vehicles v WHERE v.match_id = m.id)), top_seen, tier_label
+             FROM matches m WHERE ended_at IS NOT NULL AND army IS NOT NULL",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<String>>(3)?))
+        })?;
+        let mut out: Vec<BrStat> = vec![];
+        for row in rows {
+            let (army, br, top, label) = row?;
+            let Some(br) = br.map(|b| (b * 10.0).round() / 10.0) else { continue };
+            // Battles from before `top_seen` was kept only have the verdict's words.
+            let Some(gap) = top.or_else(|| top_from_label(label.as_deref()?, br)).map(|t| t - br) else { continue };
+            // More than +1.0 above what you spawned: your lineup had something higher, so its BR isn't known.
+            if gap > 1.05 {
+                continue;
+            }
+            let i = out.iter().position(|s| s.army == army && s.br == br).unwrap_or_else(|| {
+                out.push(BrStat { army, br, battles: 0, uptiered: 0, full: 0 });
+                out.len() - 1
+            });
+            out[i].battles += 1;
+            out[i].uptiered += i64::from(gap > 0.05);
+            out[i].full += i64::from(gap >= 0.95);
+        }
+        out.sort_by(|a, b| b.army.cmp(&a.army).then(a.br.total_cmp(&b.br)));
+        Ok(out)
     }
 
     pub fn set_army(&self, id: i64, army: &str) -> Result<()> {
@@ -458,6 +519,7 @@ impl Recorder {
             top_killers,
             top_killer_vehicles,
             victims_vehicles,
+            by_br: self.by_br()?,
         })
     }
 
@@ -501,6 +563,19 @@ impl Recorder {
     }
 }
 
+/// The highest BR seen, read back from a stored verdict. "None above" a BR higher
+/// than yours doesn't say whether anything was above you, so that gives nothing.
+fn top_from_label(label: &str, br: f64) -> Option<f64> {
+    let after = |mark: &str| -> Option<f64> {
+        let rest = label.split_once(mark)?.1.trim_start_matches(['≥', ' ']);
+        rest.split(|c: char| !c.is_ascii_digit() && c != '.').next()?.parse().ok()
+    };
+    if label.starts_with("Likely") {
+        return after("none above ").filter(|top| *top <= br + 0.05);
+    }
+    after("match top ")
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
@@ -529,6 +604,36 @@ mod tests {
         let rows = r.matches(10).unwrap();
         assert_eq!(rows[0].kills, 1);
         assert_eq!(rows[0].vehicles, "P-51D-5");
+    }
+
+    #[test]
+    fn counts_uptiers_by_the_br_you_played() {
+        let r = Recorder::in_memory().unwrap();
+        let battle = |brs: &[f32], label: &str, seen: Option<(Option<f32>, Option<f32>)>| {
+            let m = r.start_match(Some("tank"), "Carlos").unwrap();
+            for br in brs {
+                r.add_vehicle(m, &format!("v{br}"), "V", Some(*br)).unwrap();
+            }
+            r.end_match(m, 300.0, Some(label)).unwrap();
+            if let Some((top, lineup)) = seen {
+                r.save_brs(m, top, lineup).unwrap();
+            }
+        };
+        // Older battles: only the words of the verdict.
+        battle(&[9.7, 9.0], "Full uptier: +1.0 (match top 10.7)", None);
+        battle(&[9.7], "Uptier: at least +0.3 (match top ≥ 10.0)", None);
+        battle(&[9.7], "Likely downtier: 40 vehicles seen, none above 9.7", None);
+        // The verdict used a guessed 10.3 lineup: a top of 10.7 was a full uptier for
+        // a 9.7, and "none above 10.3" says nothing about 9.7.
+        battle(&[9.7], "Uptier: at least +0.4 (match top ≥ 10.7)", None);
+        battle(&[9.7], "Likely downtier: 40 vehicles seen, none above 10.3", None);
+        battle(&[9.7], "Too early: 2 vehicle(s) seen, none above 9.7", None);
+        battle(&[6.0], "Full uptier: +1.0 (match top 9.7) — your lineup BR must be ≥ 8.7", None);
+        // Newer ones keep the numbers, and a lineup BR set in Settings counts.
+        battle(&[9.7], "Likely downtier: 40 vehicles seen, none above 10.3", Some((Some(10.0), None)));
+        battle(&[9.7], "Likely top tier: 9 vehicles seen, none above 10.3", Some((Some(10.3), Some(10.3))));
+        let at = |br, battles, uptiered, full| BrStat { army: "tank".into(), br, battles, uptiered, full };
+        assert_eq!(r.by_br().unwrap(), [at(9.7, 5, 4, 2), at(10.3, 1, 0, 0)]);
     }
 
     #[test]

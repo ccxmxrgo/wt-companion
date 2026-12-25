@@ -662,6 +662,7 @@ async function renderStats() {
     matches: number; total_minutes: number; kills: number; deaths: number;
     per_vehicle: { vehicle: string; matches: number; kills: number; deaths: number; kd: number }[];
     top_killers: K[]; top_killer_vehicles: K[]; victims_vehicles: K[];
+    by_br: { army: string; br: number; battles: number; uptiered: number; full: number }[];
   };
   let ms: MatchRow[] = [];
   try {
@@ -714,6 +715,17 @@ async function renderStats() {
           : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
       </section>
     </div>
+    <section class="plate scrollx"><div class="head"><h2 class="h">By battle rating</h2></div>
+      ${s.by_br.length
+        ? `<table><thead><tr><th>BR</th><th></th><th class="num">Battles</th><th class="num">Uptiered</th><th class="num">Full uptier</th></tr></thead>
+          <tbody>${s.by_br.map((b) => {
+            // Under 20 battles luck decides more than the BR does, so those rates stay quiet.
+            const rate = (k: number) => `<td class="fig num${b.battles < 20 ? " muted" : ""}">${Math.round((k / b.battles) * 100)}%</td>`;
+            return `<tr><td class="fig">${br(b.br)}</td><td class="muted">${b.army === "tank" ? "Tanks" : b.army === "air" ? "Planes" : "Ships"}</td><td class="fig num">${b.battles}</td>${rate(b.uptiered)}${rate(b.full)}</tr>`;
+          }).join("")}</tbody></table>
+          <p class="session">By the highest BR you spawned in each battle. Something higher left unused in your lineup counts for the matchmaker but doesn't show here. Rates are grey under 20 battles: too few to compare.</p>`
+        : `<p class="empty"><b>No verdicts yet.</b> Play with the companion running to see which BR gets uptiered most.</p>`}
+    </section>
     <section class="plate scrollx"><div class="head"><h2 class="h">By vehicle</h2><span class="count">${vehicles.length || ""}</span></div>
       ${vehicles.length
         ? `<table><thead><tr><th>Vehicle</th><th class="num">Battles</th><th class="num">Kills</th><th class="num">Deaths</th><th class="num">K/D</th><th class="num">Uptiered</th></tr></thead>

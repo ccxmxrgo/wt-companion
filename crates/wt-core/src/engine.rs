@@ -238,6 +238,9 @@ struct Battle {
     /// and the vehicle that sets it. The matchmaker uses the lineup's highest BR,
     /// which you may not have spawned yet.
     lineup_guess: Option<(f32, String)>,
+    /// Something higher from the battles just before that one: taken out of the
+    /// lineup since, or still in it and not spawned last time.
+    lineup_doubt: Option<(f32, String)>,
     /// Filled in by a background lookup once the map is recognised. Per battle, so
     /// a late answer can never land in the next battle.
     spots: Arc<Mutex<Option<SpotsView>>>,
@@ -625,6 +628,9 @@ impl Runner {
                 let _ = rec.delete_match(id);
             } else {
                 let _ = rec.end_match(id, dur, Some(&b.tier.label));
+                let called = !matches!(b.tier.status, TierStatus::Unknown | TierStatus::TooEarly);
+                let top = b.tier.highest_seen.as_ref().filter(|_| called).map(|v| v.br);
+                let _ = rec.save_brs(id, top, cfg.lineup_br_override);
             }
         }
         self.save_test_flight();
@@ -768,26 +774,13 @@ impl Runner {
     /// Learn the lineup BR from your last battles with the vehicles you have
     /// spawned so far (same kind of vehicle as this battle).
     fn guess_lineup(&mut self, cfg: &Config) {
-        let domain = self.domain();
-        let ids: Vec<String> = {
-            let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut ids: Vec<String> = vec![];
-            for (raw, _, _) in &self.battle.my_vehicles {
-                for id in rec.lineup_with(raw, 3).unwrap_or_default() {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
-            ids
-        };
+        let mine: Vec<&str> = self.battle.my_vehicles.iter().map(|(id, _, _)| id.as_str()).collect();
+        let rec = self.e.recorder.lock().unwrap_or_else(PoisonError::into_inner);
         let db = self.e.brdb.read().unwrap_or_else(PoisonError::into_inner);
-        self.battle.lineup_guess = ids
-            .iter()
-            .filter_map(|id| db.by_id(id))
-            .filter(|v| domain.is_none_or(|d| v.domain == d))
-            .map(|v| (v.br(cfg.mode), v.display_name()))
-            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (guess, doubt) = learn_lineup(&rec, &db, cfg.mode, self.domain(), &mine);
+        drop((rec, db));
+        self.battle.lineup_guess = guess;
+        self.battle.lineup_doubt = doubt;
     }
 
     fn current_vehicle(&self, cfg: &Config) -> Option<VehicleView> {
@@ -1254,6 +1247,9 @@ impl Runner {
         self.battle.tier = tier::estimate(my_br, &seen);
         if self.battle.tier.my_br == my_br {
             self.battle.tier.my_br_note = note;
+            if let (None, Some((br, vehicle))) = (cfg.lineup_br_override, &self.battle.lineup_doubt) {
+                self.battle.tier.doubt(*br, vehicle);
+            }
         }
         if self.battle.kind == SessionKind::TestDrive {
             self.battle.tier.label = "Test drive: not a battle, not recorded".into();
@@ -1487,9 +1483,61 @@ fn me_key(cfg: &Config) -> String {
     }
 }
 
+type LineupTop = Option<(f32, String)>;
+
+/// The highest BR you took into recent battles with the vehicles in `mine`, and the
+/// vehicle that had it: first from the last battle with each of them, then anything
+/// higher from the two before, which may have left the lineup since.
+fn learn_lineup(rec: &Recorder, db: &BrDb, mode: GameMode, domain: Option<Domain>, mine: &[&str]) -> (LineupTop, LineupTop) {
+    let top = |battles: usize| -> LineupTop {
+        mine.iter()
+            .flat_map(|id| rec.lineup_with(id, battles).unwrap_or_default())
+            .filter_map(|id| db.by_id(&id))
+            .filter(|v| domain.is_none_or(|d| v.domain == d))
+            .map(|v| (v.br(mode), v.display_name()))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let last = top(1);
+    let before = top(3).filter(|b| last.as_ref().is_none_or(|l| b.0 > l.0 + 0.01));
+    (last, before)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vehicle_taken_out_of_the_lineup_stops_setting_its_br() {
+        // Real battles of 2026-12-24/25: the Wolfpack (10.3) and the LAV-AD (10.0) went
+        // out of a 9.7 lineup, and the app went on saying 10.3.
+        let rec = Recorder::in_memory().unwrap();
+        let db = BrDb::bundled();
+        let battle = |vehicles: &[&str]| {
+            let m = rec.start_match(Some("tank"), "Carlos").unwrap();
+            for v in vehicles {
+                rec.add_vehicle(m, v, v, None).unwrap();
+            }
+            rec.end_match(m, 300.0, None).unwrap();
+        };
+        let (wolfpack, xm1, lav, mbt) =
+            ("tankModels/us_m1128_wolfpack", "tankModels/us_xm1_gm", "tankModels/us_lav_ad", "tankModels/us_mbt_70");
+        let learn = |mine: &[&str]| learn_lineup(&rec, &db, GameMode::Realistic, Some(Domain::Ground), mine);
+        let br = |id: &str| db.by_id(id).unwrap().br(GameMode::Realistic);
+        battle(&["a_10a_early", wolfpack]);
+        battle(&[wolfpack, "tankModels/us_stingray_2", xm1]);
+        // Straight after a battle with it, the Wolfpack still counts.
+        assert_eq!(learn(&[xm1]).0.unwrap().0, br(wolfpack));
+        battle(&["a_10a_early", lav, xm1]);
+        battle(&["a_10a_early", mbt, xm1]);
+        let (guess, doubt) = learn(&["a_10a_early", xm1]);
+        assert_eq!(guess.unwrap().0, br(xm1));
+        // It may also just not have been spawned, so it's kept as a doubt.
+        assert_eq!(doubt.unwrap().0, br(wolfpack));
+        battle(&["a_10a_early", xm1]);
+        battle(&["a_10a_early", xm1]);
+        battle(&["a_10a_early", xm1]);
+        assert_eq!(learn(&["a_10a_early", xm1]).1, None);
+    }
 
     #[test]
     fn keeps_only_current_battle_messages() {

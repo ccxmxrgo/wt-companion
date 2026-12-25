@@ -126,11 +126,17 @@ Done on Windows since then (2026-12-11):
   map isn't known. In the desktop app `/api/open-url` hands those links to the `guide` window (`open_guide`), which
   shows the site's own page untouched and sends every other address to the browser; headless and phones use the
   browser.
+- Uptiers by BR (`Recorder::by_br`, Stats tab): grouped by the highest BR you spawned, or the lineup BR set in
+  Settings, never by the guessed lineup (a guess that is too high hides uptiers). `matches.top_seen` and
+  `lineup_br` are kept from 0.2.9 on; older battles are read back from `tier_label`, and left out when it can't tell.
 - Desktop: Ctrl+Shift+O toggles the overlay (global-shortcut plugin); Start with Windows
   writes HKCU `Run` (never touched when `WTC_DATA_DIR` is set).
-- Faster own BR: `recorder.lineup_with` remembers which vehicles went into the last 3
-  battles with the vehicle you spawn, and `my_br` uses the highest of them
-  (`tier.my_br_note`).
+- Faster own BR: `engine::learn_lineup` takes the vehicles you spawned in the last battle
+  with each vehicle you spawn now, and `my_br` uses the highest of them (`tier.my_br_note`).
+  Only the last one: with 3, a vehicle taken out of the lineup went on setting its BR for 3
+  battles. Something higher from the 2 battles before is a doubt, added to an uptier's label.
+  The game's own save lists slot presets, but it still had vehicles the player had replaced,
+  so it isn't used.
 
 - Vehicle domains come from the class, not `unitMoveType` (`brdb::Domain::from_class`):
   the old generator fell back to Air when the move type was missing and matched

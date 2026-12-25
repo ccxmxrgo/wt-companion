@@ -304,6 +304,15 @@ async fn main() -> anyhow::Result<()> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(8111);
     let speed: f64 = arg("--speed").and_then(|p| p.parse().ok()).unwrap_or(1.0);
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("wt-mock [--port 8111] [--speed 1.0] [--replay <capture folder>]");
+        return Ok(());
+    }
+    // Windows lets us bind 127.0.0.1 next to the game's 0.0.0.0, and the companion would
+    // then record the fake battle as yours.
+    if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+        anyhow::bail!("port {port} is in use (is War Thunder running?): pick another with --port");
+    }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     if let Some(path) = arg("--replay") {
         let r = replay::Replay::load(std::path::Path::new(&path), speed)?;

@@ -18,7 +18,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid, zoom and tap-to-measure range | `/map` |
 | 🎛️ | **Second-screen gauges**: big dials for speed, altitude, climb, G, throttle, temps, fuel and energy (tanks: speed, rpm, crew) | `/gauges` |
 | 📼 | **Flight recorder**: every battle saved to SQLite, with altitude/speed/energy charts, kill/death markers and a ground track | Matches tab |
-| 📊 | **Personal stats**: K/D per vehicle, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
+| 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |
 | 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
@@ -130,10 +130,11 @@ Limits worth knowing:
 
 - The API has no scoreboard, so the detector **needs a few kills** before it knows anything.
 - The matchmaker uses your **lineup's highest BR**, but the API only sees the vehicle
-  you're in. The companion remembers which vehicles you took into your last battles, so
-  from the first spawn it uses the highest BR of the lineup you've been playing (the
-  verdict shows **LINEUP** next to your BR when it does). If that's wrong, set **Lineup BR
-  override** in Settings. (If the kill feed shows something more than 1.0 above you, it
+  you're in. The companion remembers which vehicles you spawned in your last battle with
+  it, so from the first spawn it uses the highest BR of that lineup (the verdict says
+  **from lineup** next to your BR when it does). After you take a vehicle out, it can count
+  for one more battle, and an uptier that hangs on it says so. If that's wrong, set
+  **Lineup BR override** in Settings. (If the kill feed shows something more than 1.0 above you, it
   adjusts automatically and says so.)
 - The API has no list of your teammates or their vehicles: the only places other players'
   vehicles appear are the kill feed and chat. Until the first kills, the verdict shows the
