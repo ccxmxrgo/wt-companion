@@ -110,7 +110,22 @@ Done on Windows since then (2026-12-11):
   the site's own when published, else its `describe()` ported.
   Side = vote of friendly `respawn_base_tank` points. Only `data/maps.json` (daily) and a
   slim copy of `data/<map>.json` per site version are fetched/cached. Links open through
-  loopback-only `POST /api/open-url`, which only allows the ThunderSpots site.
+  loopback-only `POST /api/open-url`, which only allows ThunderSpots and WarDevOps.
+- WarDevOps (`ui/src/prints.ts`, `renderPrints` in `dashboard.ts`, setting `prints`): in-game pictures of
+  positions under the map, on the 18 maps that have them (2026-12-25). Everything there is all rights
+  reserved: the page loads the pictures and the positions (`assets/data/maptactic.json`) from their site at
+  run time, unchanged and credited. Never put any of it in the repo or a release; if the owners object, take
+  the feature out (`prints.ts`, `prints-data.ts`, `scripts/prints-data.py`).
+  The map is recognised by its picture: the battle grid cut from `/map.img` has the same framing as their
+  drawing, so positions are % of the grid. `prints-data.ts` holds a fingerprint per drawing, the tank spawns
+  and, where layouts share a drawing, the capture points; `scripts/prints-data.py` rebuilds it. On the maps of
+  71 real battles the right one scored 0.50 or more and a wrong one 0.33 at most (limit 0.42). Your side = the
+  colour whose spawns are within 15% of your team's (real battles: under 4, or over 40 when the mode has other
+  spawns, and then the sides are named by where they start).
+- WarDevOps' own pages (`wt-core/src/guide.rs`, the Map guide button): `maps/<name>/`, or the front page when the
+  map isn't known. In the desktop app `/api/open-url` hands those links to the `guide` window (`open_guide`), which
+  shows the site's own page untouched and sends every other address to the browser; headless and phones use the
+  browser.
 - Desktop: Ctrl+Shift+O toggles the overlay (global-shortcut plugin); Start with Windows
   writes HKCU `Run` (never touched when `WTC_DATA_DIR` is set).
 - Faster own BR: `recorder.lineup_with` remembers which vehicles went into the last 3

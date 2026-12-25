@@ -39,6 +39,8 @@ pub struct Config {
     pub auto_update: bool,
     /// Look up ground maps on ThunderSpots (thunderspots.com) for the best spots.
     pub thunderspots: bool,
+    /// Show WarDevOps' in-game pictures of positions under the map.
+    pub prints: bool,
 }
 
 impl Default for Config {
@@ -61,6 +63,7 @@ impl Default for Config {
             start_with_windows: false,
             auto_update: true,
             thunderspots: true,
+            prints: true,
         }
     }
 }

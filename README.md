@@ -24,6 +24,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 💡 | **RGB and smart lights**: flashes red when you're hit, orange when overheating, amber on low fuel, blue on WEP | Wooting SDK · any webhook (Home Assistant) |
 | 🌐 | **Chat translator**: translates foreign team/all chat on the fly | overlay · dashboard |
 | 📍 | **ThunderSpots sync**: recognises the Ground RB map and your spawn, shows the best spot for your side and the enemy's from [ThunderSpots](https://thunderspots.com) | dashboard · map · overlay |
+| 📷 | **In-game pictures of good positions**: on 18 maps, what each position looks like, numbered on the map, loaded from [WarDevOps](https://wardevops.github.io) | Live tab |
 
 ## Is this allowed?
 
@@ -36,8 +37,9 @@ WT Companion is designed to stay on the right side of that line:
   of which you can already see in-game.
 - It never attaches anything to enemies in the 3D view (no name tags, no boxes).
 - The tactical map is on a second screen, and it shows exactly what the minimap shows.
-  The only thing added to it is ThunderSpots' community statistics: a fixed grid square
-  per spawn, the same for everyone, never anything about where players are.
+  The only things added are ThunderSpots' community statistics and the numbers of
+  WarDevOps' positions: fixed places per spawn, the same for everyone, never anything
+  about where players are.
 
 Gaijin can change the rules or the API at any time, so use it at your own risk (see
 LICENSE).
@@ -165,6 +167,18 @@ It downloads the site's small map list once a day and a few numbers per map (cac
 `%APPDATA%\wt-companion\thunderspots\`); nothing about you is sent. Turn it off in
 **Settings → App → Map tips from ThunderSpots**. Only Ground RB Domination maps are
 covered, because that's what the site analyses.
+
+## In-game pictures from WarDevOps
+
+[WarDevOps](https://wardevops.github.io) is a fan project by WarDevOps and 부릉부릉 with
+routes and positions for every ground map, and in-game pictures of the positions on 18 of
+them. When you play one of those, the pictures for your side show under the map on the
+Live tab, each with its number on the map; click one to enlarge it.
+
+The pictures belong to their authors (all rights reserved). None come with WT Companion:
+the page loads them from their site as they are, with credit, and **Map guide** opens
+their page. Nothing about you is sent. Turn them off in **Settings → App → In-game
+pictures from WarDevOps**.
 
 ## Setting up the integrations
 

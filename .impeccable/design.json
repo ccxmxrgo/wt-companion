@@ -145,6 +145,11 @@
         "purpose": "Page: under it Live is one column."
       },
       {
+        "name": "upright",
+        "value": "aspect ratio under 4/5",
+        "purpose": "Window: Live is one column at any width, with the map at full width."
+      },
+      {
         "name": "phone",
         "value": "700px",
         "purpose": "Window: 16px at the sides, fewer table columns, settings labels above their fields."

@@ -192,6 +192,8 @@ pub struct Snapshot {
     /// Why this battle has no ThunderSpots view (Conquest, uncovered map…),
     /// once the lookup has given up.
     pub spots_note: Option<String>,
+    /// The user wants WarDevOps' in-game pictures under the map.
+    pub prints: bool,
     pub session_totals: SessionTotals,
     /// The desktop app's updater (`off` in headless mode).
     pub update: UpdateInfo,
@@ -268,6 +270,9 @@ pub struct Shared {
     pub check_update: tokio::sync::Notify,
     /// Raised when the dashboard asks the desktop shell to install it.
     pub install_update: tokio::sync::Notify,
+    /// The `guide` page to show. Only the desktop shell listens; without it the
+    /// page opens in the browser.
+    pub guide_page: tokio::sync::watch::Sender<Option<String>>,
 }
 
 pub type Engine = Arc<Shared>;
@@ -297,6 +302,7 @@ impl Shared {
             update: RwLock::new(UpdateInfo::default()),
             check_update: tokio::sync::Notify::new(),
             install_update: tokio::sync::Notify::new(),
+            guide_page: tokio::sync::watch::Sender::new(None),
             thunderspots: ThunderSpots::new(crate::config::app_dir().join("thunderspots")),
         })
     }
@@ -1420,6 +1426,7 @@ impl Runner {
             } else {
                 None
             },
+            prints: cfg.prints,
             spots_note: if self.in_battle && self.battle.kind == SessionKind::Battle {
                 self.battle.spots_note.lock().unwrap_or_else(PoisonError::into_inner).clone()
             } else {

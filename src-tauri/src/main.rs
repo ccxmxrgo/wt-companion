@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -512,6 +513,57 @@ fn open_dashboard(app: &AppHandle) {
     open_page(app, "main", "", "WT Companion", (1320.0, 900.0), (760.0, 520.0));
 }
 
+// ---------- map guide ----------
+
+/// WarDevOps' page for a map, in a window of its own, whole and as its owner made
+/// it. Anything that leads away from that site goes to the normal browser.
+fn open_guide(app: &AppHandle, page: &str) {
+    let Ok(target) = page.parse::<tauri::Url>() else { return };
+    if let Some(w) = app.get_webview_window("guide") {
+        // Already on that map: keep the side and the pictures you had open.
+        if w.url().map_or(true, |now| now.path() != target.path()) {
+            let _ = w.navigate(target);
+        }
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let outside = |url: &tauri::Url| {
+        if matches!(url.scheme(), "http" | "https") {
+            if let Err(e) = wt_server::open_in_browser(url.as_str()) {
+                tracing::warn!("open {url}: {e}");
+            }
+        }
+    };
+    let built = WebviewWindowBuilder::new(app, "guide", WebviewUrl::External(target))
+        .title("WarDevOps map guide")
+        // Under 760 px the site switches to its phone layout: tap a tank, no hover.
+        .inner_size(1240.0, 940.0)
+        .min_inner_size(360.0, 420.0)
+        .visible(false)
+        .on_navigation(move |url| {
+            let stays = wt_core::guide::is_page(url.as_str());
+            if !stays {
+                outside(url);
+            }
+            stays
+        })
+        .on_new_window(move |url, _| {
+            outside(&url);
+            NewWindowResponse::Deny
+        })
+        .build();
+    match built {
+        Ok(w) => {
+            restore_placement(&w);
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        Err(e) => tracing::warn!("guide window: {e}"),
+    }
+}
+
 // ---------- overlay ----------
 
 fn overlay(app: &AppHandle) -> Option<WebviewWindow> {
@@ -626,6 +678,19 @@ fn main() {
                         engine.show_dashboard.notified().await;
                         let h = handle.clone();
                         let _ = handle.run_on_main_thread(move || opened(&h));
+                    }
+                });
+            }
+
+            // The dashboard asks for a map's page in the guide window.
+            {
+                let handle = app.handle().clone();
+                let mut page = running.engine.guide_page.subscribe();
+                tauri::async_runtime::spawn(async move {
+                    while page.changed().await.is_ok() {
+                        let Some(url) = page.borrow_and_update().clone() else { continue };
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || open_guide(&h, &url));
                     }
                 });
             }

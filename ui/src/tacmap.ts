@@ -46,6 +46,7 @@ export class TacMap {
   private ctx: CanvasRenderingContext2D;
   private img = new Image();
   private imgGen: number | null | undefined = undefined;
+  private shownGen: number | null | undefined = undefined;
   private snap: Snapshot | null = null;
   private opts: TacMapOptions;
   zoom = 1;
@@ -58,7 +59,12 @@ export class TacMap {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d")!;
     this.opts = opts;
-    this.img.onload = () => this.draw();
+    this.img.onload = () => { this.shownGen = this.imgGen; this.draw(); };
+  }
+
+  /** The game's map picture, once the current battle's one has loaded. */
+  get picture(): HTMLImageElement | null {
+    return this.imgGen !== undefined && this.shownGen === this.imgGen ? this.img : null;
   }
 
   /** Feed a new snapshot; loads the map image when the battle's map changes. */
@@ -69,10 +75,11 @@ export class TacMap {
         // A new map: start fitted to its battle area.
         if (this.imgGen === undefined || this.opts.lockFit) this.fitGrid();
         this.imgGen = s.map.generation;
+        this.shownGen = undefined;
         this.img.src = this.opts.imageUrl?.(s.map) ?? `/map.img?gen=${s.map.generation ?? ""}&t=${Date.now()}`;
       }
     } else {
-      this.imgGen = undefined;
+      this.imgGen = this.shownGen = undefined;
       this.measure = null;
     }
     if (this.opts.lockFit) this.fitGrid();

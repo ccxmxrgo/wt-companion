@@ -168,7 +168,7 @@ Both faces are self-hosted in `ui/public/fonts` (SIL OFL), so the app looks the 
 
 **Page.** Up to 1240px, 40px at the sides. A headline, a line of muted mono, then sections 76px apart. A section is a caption with its number ("01 — battles"), the same number as a 72px ghost behind it, and a hairline.
 
-**Live.** The verdict, its proof, and four cells: your vehicle, your BR, match top, counted. Then you on the left (this battle, map, flight or vehicle) and the match on the right (players, kill feed, chat). The width of the page, not of the window, decides (container queries): under 880px the match goes below and the map sits beside your figures; under 620px it is one column.
+**Live.** The verdict, its proof, and four cells: your vehicle, your BR, match top, counted. Then you on the left (this battle, map, flight or vehicle) and the match on the right (players, kill feed, chat). The width of the page, not of the window, decides (container queries): under 880px the match goes below and the map sits beside your figures; under 620px it is one column. On a monitor that stands upright (narrower than 4:5) every section has a row of its own at any width, so the map gets the full width.
 
 **Under 900px** the menu is one sticky row: the game's state, then the pages, which scroll sideways. The update card moves to the top of the page.
 
@@ -201,7 +201,7 @@ Square, always. State marks are 7 or 8px squares, filled for a fact and hollow f
 - **Settings:** rows with a hairline between: name and hint on the left, control on the right. Optional extras and troubleshooting fold away with a reason. Errors show in red under their field.
 
 ### Map and best squares
-The picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, plain white until your side is known. The top three per side get a dashed outline and a small square tab. The page credits ThunderSpots, and says why when there is nothing to show.
+The picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, plain white until your side is known. The top three per side get a dashed outline and a small square tab. On Live the name of the map is above the picture and the list of squares below it, then WarDevOps' in-game pictures of positions, then a button to the map's guide on their site. The pictures are shown whole and in their own colours, two or more in a row, each captioned with its number (P1), square and tank type; the same number sits on the map as a small black tab with a light edge, inverted while you point at the picture. A click enlarges it.
 
 ### Overlay
 A click-through window over the game with the same tokens: square black plates with a thin edge, stacked on the left (or right) from 50% of the screen height in tanks and ships and from 60% while flying. The first clears the chat, the second the flight instruments. A dragged widget leaves the column.

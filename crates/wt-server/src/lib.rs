@@ -27,7 +27,7 @@ use wt_core::config::{app_dir, Config};
 use wt_core::integrations::{post_discord, MatchSummary};
 use wt_core::recorder::Recorder;
 use wt_core::update::Step;
-use wt_core::{Engine, Shared};
+use wt_core::{guide, Engine, Shared};
 
 pub mod logging;
 
@@ -174,24 +174,36 @@ async fn install_update(State(e): State<Engine>) -> ApiResult {
 }
 
 /// Open a link in the user's normal browser (the app's windows are embedded
-/// webviews). Only links to sites the app itself links to are allowed.
-async fn open_url(Json(body): Json<Value>) -> Response {
+/// webviews), or in the desktop app's guide window. Only links to sites the app
+/// itself links to are allowed.
+async fn open_url(State(e): State<Engine>, Json(body): Json<Value>) -> Response {
     let Some(url) = body.get("url").and_then(Value::as_str) else { return StatusCode::BAD_REQUEST.into_response() };
-    let allowed = [wt_core::thunderspots::SITE];
-    if !allowed.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c == '"') {
+    let guide = guide::is_page(url);
+    let spots = url.starts_with(wt_core::thunderspots::SITE) && !url.chars().any(|c| c.is_whitespace() || c == '"');
+    if !guide && !spots {
         return StatusCode::FORBIDDEN.into_response();
     }
-    #[cfg(windows)]
-    let r = std::process::Command::new("explorer.exe").arg(url).spawn();
-    #[cfg(not(windows))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
-    match r {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
+    // The desktop app has a window for the map guide.
+    if guide && e.guide_page.receiver_count() > 0 {
+        e.guide_page.send_replace(Some(url.to_string()));
+        return Json(json!({ "ok": true })).into_response();
+    }
+    match open_in_browser(url) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => {
             tracing::warn!("open {url}: {e}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+/// Hand a web address to the user's normal browser.
+pub fn open_in_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let program = "explorer.exe";
+    #[cfg(not(windows))]
+    let program = "xdg-open";
+    std::process::Command::new(program).arg(url).spawn().map(|_| ())
 }
 
 async fn info(State(e): State<Engine>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Json<Value> {

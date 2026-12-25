@@ -4,6 +4,7 @@ import {
   api, br, C, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
   type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotsView, type TeamTop, type Tier, type UpdateInfo, climbText } from "./common";
 import { TacMap } from "./tacmap";
+import { Prints } from "./prints";
 
 const app = document.getElementById("app")!;
 const TITLES: Record<string, string> = { live: "Live", stats: "Stats", matches: "Matches", perf: "Test flights", settings: "Settings" };
@@ -255,7 +256,9 @@ function buildLive() {
     <section class="plate spots" id="lv-spots" hidden>
       <div id="lv-spots-top"></div>
       <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
-      <div id="lv-spots-credit"></div>
+      <div class="below" id="lv-spots-below"></div>
+      <div class="prints" id="lv-prints"></div>
+      <div class="guide" id="lv-guide"></div>
     </section>
     <section class="plate" id="lv-flight" hidden></section>
     </div>
@@ -273,6 +276,15 @@ function buildLive() {
     <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
     </div>
   </div>`;
+  const shots = document.getElementById("lv-prints")!;
+  shots.addEventListener("click", (e) => prints.click(e.target as HTMLElement));
+  const point = (t: EventTarget | null) => { if (prints.point(t as HTMLElement | null)) spotMap?.draw(); };
+  shots.addEventListener("pointerover", (e) => point(e.target));
+  shots.addEventListener("pointerleave", () => point(null));
+  shots.addEventListener("focusin", (e) => point(e.target));
+  shots.addEventListener("focusout", () => point(null));
+  // A picture that no longer loads leaves instead of showing a broken frame.
+  shots.addEventListener("error", (e) => (e.target as HTMLElement).closest(".shot")?.remove(), true);
   const seg = document.getElementById("lv-seg")!;
   const paintSeg = () => seg.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
     b.classList.toggle("on", b.dataset.f === filter);
@@ -570,6 +582,23 @@ function renderSide(s: Snapshot, v: LiveView) {
  *  the map. It sits right under "This battle" for the whole battle. */
 
 let spotMap: TacMap | null = null;
+
+/** WarDevOps' MapTactic: routes and positions for every ground map, with in-game
+ *  pictures on some, which show under the map (prints.ts). */
+const GUIDE = "https://wardevops.github.io/";
+const prints = new Prints(() => { renderLive(); spotMap?.draw(); });
+function renderPrints(s: Snapshot, v: LiveView, name: string | null) {
+  // For tanks only: the site covers ground battles.
+  const on = s.prints && (v.kind === "battle" ? !!s.map && s.army !== "air" : v.kind === "last" && prints.has(v.matchId));
+  if (on && v.kind === "battle") prints.update(s, spotMap?.picture ?? null);
+  patch("lv-prints", on ? prints.html() : "");
+  const map = (on && prints.name) || name;
+  const slug = (on && prints.slug) || (map === "Test Site" ? "test-site-2271" : map?.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+  const guide = v.kind === "battle" ? !!s.map && s.army !== "air" : !!name;
+  patch("lv-guide", guide ? `<a class="btn" data-external href="${GUIDE}${slug ? `maps/${slug}/` : ""}" target="_blank" rel="noopener">Map guide <span aria-hidden="true">↗</span></a>
+    <span class="dim">${on && prints.none ? "WarDevOps has no in-game pictures for this map yet. " : ""}${slug ? "Its routes and positions are on WarDevOps." : "Routes and positions are on WarDevOps. Pick the map there."}</span>` : "");
+}
+
 function renderSpots(s: Snapshot, v: LiveView) {
   const el = document.getElementById("lv-spots")!;
   const sp = v.kind === "battle" || v.kind === "last" ? v.spots : null;
@@ -581,17 +610,18 @@ function renderSpots(s: Snapshot, v: LiveView) {
   link.hidden = !showMap;
   if (showMap) {
     const cv = document.getElementById("lv-spotmap") as HTMLCanvasElement;
-    if (spotMap?.canvas !== cv) spotMap = new TacMap(cv, { compact: true, lockFit: true });
+    if (spotMap?.canvas !== cv) spotMap = new TacMap(cv, { compact: true, lockFit: true, overlay: (ctx, P) => { if (snap?.prints) prints.draw(ctx, P); } });
     spotMap.update(s);
     const d = spotMap.describe();
     if (cv.getAttribute("aria-label") !== d) cv.setAttribute("aria-label", d);
   }
+  renderPrints(s, v, sp?.name ?? null);
   if (!sp) {
     patch("lv-spots-top", showMap
       ? `<div class="head"><h2 class="h">Map</h2><a class="ext" href="/map" target="_blank">Open full map <span aria-hidden="true">↗</span></a></div>
-        <div class="in">${s.spots_note ? `<p class="lab">${esc(s.spots_note)}</p>` : ""}</div>`
+        <div class="in">${s.prints && prints.has(s.match_id) ? `<p class="mapname"><b>${esc(prints.name!)}</b></p>` : ""}${s.spots_note ? `<p class="lab">${esc(s.spots_note)}</p>` : ""}</div>`
       : "");
-    patch("lv-spots-credit", "");
+    patch("lv-spots-below", "");
     return;
   }
   // Each side's top 3 squares in two columns: yours, then the enemy's.
@@ -602,12 +632,13 @@ function renderSpots(s: Snapshot, v: LiveView) {
       `<li><span class="rk">${r.rank}</span><span class="fig">${esc(r.sq)}<small>${r.gain_pct >= 0 ? "+" : ""}${r.gain_pct}%</small></span>${r.near ? `<span class="near">${esc(r.near)}</span>` : ""}</li>`).join("")}</ol></div>`;
   };
   const known = sp.teams.some((t) => t.yours != null);
+  // The picture first, then what to read about it.
   patch("lv-spots-top", `<div class="head"><h2 class="h">Map</h2><a class="ext" data-external href="${esc(sp.url)}" target="_blank" rel="noopener">Open on ThunderSpots <span aria-hidden="true">↗</span></a></div>
-    <div class="in"><p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p>
-    ${sp.teams.length
-      ? `${known ? "" : `<p class="dim">Your spawn isn't recognised yet, so both sides are shown.</p>`}<div class="tops">${sp.teams.map(team).join("")}</div>`
-      : `<p class="dim">No spots for this map yet; open it on ThunderSpots.</p>`}</div>`);
-  patch("lv-spots-credit", `<p class="credit">Where first lives score most${sp.replays ? `, from ${sp.replays} replays` : ""}. Data: ThunderSpots by Narzgel WT.</p>`);
+    <div class="in"><p class="mapname"><b>${esc(sp.name)}</b> ${esc(sp.mode)}${sp.side_label ? ` · you spawn ${esc(sp.side_label)}` : ""}</p></div>`);
+  patch("lv-spots-below", `${sp.teams.length
+    ? `${known ? "" : `<p class="dim">Your spawn isn't recognised yet, so both sides are shown.</p>`}<div class="tops">${sp.teams.map(team).join("")}</div>`
+    : `<p class="dim">No spots for this map yet; open it on ThunderSpots.</p>`}
+    <p class="credit">Where first lives score most${sp.replays ? `, from ${sp.replays} replays` : ""}. Data: ThunderSpots by Narzgel WT.</p>`);
 }
 
 function renderLive() {
@@ -996,6 +1027,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
     field("auto_update", "Update by itself", "check", "Installs a new version when you open the app or close the game, never during a battle. Off: the app only tells you, with a button to install it."),
     field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
+    field("prints", "In-game pictures from WarDevOps", "check", "In Ground RB, shows what good positions look like on the maps WarDevOps has pictures for. They load from wardevops.github.io (about 1.5 MB each, only the ones on screen); nothing about you is sent."),
   ]],
   ["Alerts", [
     field("alerts.water_temp_warn_c", "Water temp limit (°C)", "number", "", [], { min: 50, max: 150, step: 1 }),
