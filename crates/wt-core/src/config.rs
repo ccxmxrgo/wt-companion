@@ -42,6 +42,8 @@ pub struct Config {
     pub thunderspots: bool,
     /// Show WarDevOps' in-game pictures of positions under the map.
     pub prints: bool,
+    /// Show the War Thunder Wiki's pictures of your vehicles in Stats.
+    pub vehicle_pictures: bool,
     /// Read who won from the replay the game saves of each battle.
     pub replay_results: bool,
     /// Where those replays are. Empty: the companion looks for the game itself.
@@ -70,6 +72,7 @@ impl Default for Config {
             auto_update: true,
             thunderspots: true,
             prints: true,
+            vehicle_pictures: true,
             replay_results: true,
             replay_dir: String::new(),
         }

@@ -479,6 +479,35 @@ canvas.seekable { cursor: crosshair; }
 .playhead { position: absolute; left: 0; top: 38px; bottom: 28px; width: 1px; background: var(--fg); pointer-events: none; }
 .playhead[hidden] { display: none; }
 
+/* Nations: lineups, each a row of its vehicles, then every vehicle you drove. The
+   pictures stand on the page itself, with nothing around them. */
+.nation ul { list-style: none; padding: 0; }
+.nation .part { margin-top: 36px; }
+.nation h3 { padding-bottom: 10px; border-bottom: 1px solid var(--ln); font: 600 16px/24px var(--sans); }
+.nation h3 span { margin-left: 6px; font: 400 13px/20px var(--mono); color: var(--mu); }
+.nation p.fig { font-size: 20px; line-height: 26px; letter-spacing: -.01em; }
+.nation .fig small { margin-left: 6px; font: 400 12px/18px var(--mono); letter-spacing: 0; color: var(--mu); }
+.nation .did { font-size: 12px; line-height: 18px; color: var(--mu); }
+.lineups > li { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 20px 28px; padding: 20px 0; border-bottom: 1px solid var(--ln); }
+.lineups > li[hidden], .car[hidden] { display: none; }
+.lineups .sum .fig:first-child { font-size: 32px; line-height: 36px; letter-spacing: -.02em; }
+.lineups .sum .fig + .fig { margin-top: 8px; }
+.lineups .also { margin-top: 14px; }
+.cars { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 24px 20px; }
+.cars.all { padding-top: 20px; }
+.car { min-width: 0; }
+.car img { display: block; width: 100%; height: auto; margin-bottom: 6px; }
+.car .who { font: 600 14px/20px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.car.unused img { opacity: .4; }
+.car.unused .who { color: var(--mu); }
+@container page (max-width: 620px) {
+  .lineups > li { grid-template-columns: minmax(0, 1fr); }
+  .lineups .sum { display: grid; grid-template-columns: auto 1fr; gap: 0 24px; align-items: baseline; }
+  .lineups .sum .fig + .fig { margin-top: 0; }
+  .lineups .sum .did { grid-column: 1 / -1; }
+  .cars { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 20px 16px; }
+}
+
 .lead { margin-top: 18px; font: 700 22px/28px var(--sans); letter-spacing: -.02em; text-wrap: balance; }
 /* Your form: a column per battle, kills up and deaths down from the line. */
 .form { display: flex; gap: 2px; height: 240px; margin-top: 20px; }

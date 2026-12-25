@@ -28,6 +28,7 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 🧭 | **Your past on this map**: where you scored and died here before, your best and worst squares, and your own note | Live tab · Stats tab |
 | 🏅 | **Medals, records and form**: every medal you earned, your best battles, kills and deaths of your last 50 battles, and how you do by time of day | Progress tab |
 | 🏁 | **Won or lost**: read from the replay the game saves of each battle you stay in to the end, or marked with one click. Filter your battles by it, and get your win rate per vehicle, map and time of day | Live tab · Matches tab |
+| 🏳️ | **Nations**: your lineups and vehicles by nation, with pictures, K/D and wins for each lineup and K/D for each vehicle in it | Stats tab |
 | 📊 | **Personal stats**: K/D per vehicle, how often each BR gets uptiered, who kills you most, which vehicles kill you most, what you destroy most | Stats tab |
 | 🧪 | **Test-flight analyzer**: top speed and sustained climb per 500 m band, best turn, time to altitude, longest WEP | Test flights tab |
 | 💬 | **Discord match summaries**: vehicles, K/D, matchmaking result, who you killed and who killed you | Discord webhook |

@@ -6,6 +6,7 @@ import {
   type Snapshot, type SpotsView, type TeamTop, type Threat, type Tier, type UpdateInfo,
 } from "./common";
 import { drawHeat, Past } from "./past";
+import { nationsHtml, type Nations } from "./nations";
 import { Prints, recognise } from "./prints";
 import { progressHtml, type Progress } from "./progress";
 import { Replay } from "./replay";
@@ -889,14 +890,27 @@ function renderLive() {
 }
 
 // ------------------------------------------------------------------ stats
-/** Rows after the first `n` start hidden, with this button after the table. */
+/** Rows after the first `n` start hidden, with this button after the table or list. */
 const moreRows = (n: number, all: number) => all > n ? `<p class="session"><button type="button" class="btn" data-rows>Show all ${all}</button></p>` : "";
 app.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-rows]");
   if (!b) return;
-  b.closest(".plate")!.querySelectorAll<HTMLElement>("tr[hidden]").forEach((tr) => { tr.hidden = false; });
+  b.closest(".part, .plate")!.querySelectorAll<HTMLElement>("tr[hidden], li[hidden]").forEach((row) => { row.hidden = false; });
   b.parentElement!.remove();
 });
+
+/** The nation open in Stats; the most played one until you pick. */
+let nation = "", nations: Nations | null = null;
+const renderNations = () => patch("st-nations", nations ? nationsHtml(nations, nation, moreRows) : `<div class="head"><h2 class="h">Nations</h2></div><p class="empty">Couldn't load your nations. Open Stats again to retry.</p>`);
+app.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-nation]");
+  if (!b) return;
+  nation = b.dataset.nation!;
+  renderNations();
+  document.querySelector<HTMLElement>(`[data-nation="${nation}"]`)?.focus({ preventScroll: true });
+});
+// No internet, or a vehicle the wiki has no picture of: the words are enough.
+app.addEventListener("error", (e) => { if ((e.target as HTMLElement).matches?.(".car img")) (e.target as HTMLElement).style.visibility = "hidden"; }, true);
 
 async function renderStats() {
   app.innerHTML = loading();
@@ -909,7 +923,7 @@ async function renderStats() {
   };
   let ms: MatchRow[] = [];
   try {
-    [s, ms] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>(ALL_BATTLES).catch(() => [])]);
+    [s, ms, nations] = await Promise.all([api<typeof s>("/api/stats"), api<MatchRow[]>(ALL_BATTLES).catch(() => []), api<Nations>("/api/nations").catch(() => null)]);
   } catch (e) { app.innerHTML = failed("your stats", e); return; }
   if (tab !== "stats") return;
   // Totals count finished battles.
@@ -960,6 +974,7 @@ async function renderStats() {
           : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
       </section>
     </div>
+    <section class="plate nation" id="st-nations"></section>
     <section class="plate scrollx"><div class="head"><h2 class="h">By battle rating</h2></div>
       ${s.by_br.length
         ? `<table><thead><tr><th>BR</th><th></th><th class="num">Battles</th><th class="num">K/D</th>${ended.length ? `<th class="num">Won</th>` : ""}<th class="num">Uptiered</th><th class="num">Full uptier</th></tr></thead>
@@ -989,6 +1004,7 @@ async function renderStats() {
       ${ranked("Vehicles you destroy most", s.victims_vehicles)}
     </div>
   </div>`;
+  renderNations();
   const wanted = mapToName;
   mapToName = null;
   await renderMapsPlate(wanted ?? undefined);
@@ -1437,6 +1453,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
     field("auto_update", "Update by itself", "check", "Installs a new version when you open the app or close the game, never during a battle. Off: the app only tells you, with a button to install it."),
     field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
     field("prints", "In-game pictures from WarDevOps", "check", "In Ground RB, shows what good positions look like on the maps WarDevOps has pictures for. They load from wardevops.github.io (about 1.5 MB each, only the ones on screen); nothing about you is sent."),
+    field("vehicle_pictures", "Vehicle pictures from the War Thunder Wiki", "check", "In Stats, shows a picture of each vehicle you drove. They load from warthunder.com's wiki (about 0.1 MB each, only the ones on screen); only the vehicle's name is sent."),
     field("replay_results", "Results and lineups from the game's replays", "check", "When a battle ends, reads from the replay the game saved who won, which lineup you took and the battle's highest BR. Who won is only there if you stayed to the end. It never changes the files, or a result you marked."),
   ]],
   ["Alerts", [

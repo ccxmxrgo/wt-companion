@@ -28,4 +28,6 @@ It sends nothing anywhere unless you turn on an integration in Settings: a Disco
 webhook, a smart-light webhook, a chat translator, or ThunderSpots map statistics
 (which downloads public map data from thunderspots.com and sends nothing about you).
 The updater downloads release files from GitHub, and "Refresh BR data" downloads public
-vehicle data from the War Thunder datamine on GitHub. No other data leaves your computer.
+vehicle data from the War Thunder datamine on GitHub. The dashboard loads pictures from
+wardevops.github.io (positions on a map) and from the War Thunder Wiki (vehicles you
+drove); each has a switch in Settings. No other data leaves your computer.

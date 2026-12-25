@@ -268,6 +268,10 @@ Done on Windows since then (2026-12-11):
   - The block also has every player's entry (`uiScriptsData/playersInfo`: `rank`, `mrank`, `crafts`). Yours is found by
     `authorUserId`; of the others only the highest `mrank` is taken. Never read a replay during a battle.
   - Never put a real replay in the repo: it holds players' names and ids. The tests build their own.
+- Nations (`nations.rs`, `GET /api/nations`, `ui/src/nations.ts`): a battle belongs to the nation of its lineup (the replay's, or what you
+  spawned when there is none). Lineups are the same with the same vehicles at the same BR, so guided weapons make another one. A kill goes
+  to the vehicle of that battle the feed's name fits best; what you drove outside the lineup is only listed if you did something in it.
+  Pictures: `static.encyclopedia.warthunder.com/images/<id in lower case>.png`, loaded by the page itself (`vehicle_pictures` in Settings), never kept.
 - Overlay heights, from what the user reported at 2560×1440 (never seen on a screenshot with the chat open): in a tank a column that
   starts at 60 % is on the game's chat and one at 50 % is not, but the enemy list under it, down to 66 %, was; in a plane 38 % is on the
   instruments. So the list stands beside the column and ends by 60 %.

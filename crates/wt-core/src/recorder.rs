@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::config::strip_tag;
 use crate::killfeed::{short_for, tidy, FeedEvent};
 use crate::maps::{heat_cells, top_squares, Heat, MapFrame, MapSummary};
+use crate::nations::Outing;
 
 pub struct Recorder {
     pub(crate) db: Connection,
@@ -351,6 +352,37 @@ impl Recorder {
         }
         out.sort_by(|a, b| b.army.cmp(&a.army).then(a.br.total_cmp(&b.br)));
         Ok(out)
+    }
+
+    /// Every finished battle with what you took, drove, killed and lost, oldest first.
+    pub fn outings(&self) -> Result<Vec<Outing>> {
+        let mut q = self.db.prepare("SELECT id, army, lineup, real_br, result FROM matches WHERE ended_at IS NOT NULL ORDER BY id")?;
+        let mut out: Vec<(i64, Outing)> = q
+            .query_map([], |r| {
+                let (lineup, result): (Option<String>, Option<String>) = (r.get(2)?, r.get(4)?);
+                let lineup = lineup.map(|l| l.split(',').filter(|v| !v.is_empty()).map(str::to_string).collect::<Vec<_>>()).filter(|l| !l.is_empty());
+                let o = Outing { army: r.get(1)?, lineup, br: r.get(3)?, won: result.map(|x| x == "won"), ..Default::default() };
+                Ok((r.get(0)?, o))
+            })?
+            .collect::<Result<_, _>>()?;
+        let at = |out: &[(i64, Outing)], id: i64| out.binary_search_by_key(&id, |b| b.0).ok();
+        let mut q = self.db.prepare("SELECT match_id, vehicle_id, vehicle_name FROM match_vehicles ORDER BY rowid")?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            if let Some(i) = at(&out, r.get(0)?) {
+                out[i].1.spawned.push((r.get(1)?, r.get(2)?));
+            }
+        }
+        let mut q = self.db.prepare(&format!(
+            "SELECT match_id, CASE WHEN {MY_DEATH} AND on_me = 1 THEN target_vehicle ELSE actor_vehicle END, {MY_KILL} FROM events WHERE {MY_KILL} OR {MY_DEATH}",
+        ))?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            if let (Some(i), Some(name)) = (at(&out, r.get(0)?), r.get::<_, Option<String>>(1)?) {
+                out[i].1.marks.push((name, r.get(2)?));
+            }
+        }
+        Ok(out.into_iter().map(|b| b.1).collect())
     }
 
     pub fn set_army(&self, id: i64, army: &str) -> Result<()> {

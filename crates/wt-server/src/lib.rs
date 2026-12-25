@@ -113,6 +113,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/stream", get(stream))
         .route("/api/info", get(info))
         .route("/api/stats", get(stats))
+        .route("/api/nations", get(nations))
         .route("/api/matches", get(matches))
         .route("/api/matches/:id", get(match_detail))
         .route("/api/matches/:id/notes", get(match_notes))
@@ -296,6 +297,15 @@ async fn discord_test(State(e): State<Engine>) -> ApiResult {
 async fn stats(State(e): State<Engine>) -> ApiResult {
     let s = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).stats().map_err(err)?;
     Ok(Json(s).into_response())
+}
+
+/// Your lineups and vehicles by nation, and whether to show the wiki's pictures of them.
+async fn nations(State(e): State<Engine>) -> ApiResult {
+    let battles = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).outings().map_err(err)?;
+    let cfg = e.config();
+    let db = e.brdb.read().unwrap_or_else(PoisonError::into_inner);
+    let nations = wt_core::nations::nations(&battles, &db, cfg.mode);
+    Ok(Json(json!({ "pictures": cfg.vehicle_pictures, "nations": nations })).into_response())
 }
 
 #[derive(Deserialize)]

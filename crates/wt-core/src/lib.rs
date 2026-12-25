@@ -13,6 +13,7 @@ pub mod integrations;
 pub mod killfeed;
 pub mod maps;
 pub mod met;
+pub mod nations;
 pub mod recorder;
 mod repair;
 pub mod replays;
