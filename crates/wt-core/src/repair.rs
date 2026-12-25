@@ -210,7 +210,7 @@ impl Run {
             drawn += (b.0 - a.0).hypot(b.1 - a.1) * width;
             driven += w[1].tas / 3.6 * dt;
         }
-        (steps >= 10 && drawn > 0.0).then(|| width * driven / drawn)
+        (steps >= 10 && drawn > 0.0).then_some(width * driven / drawn)
     }
 }
 

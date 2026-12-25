@@ -177,7 +177,8 @@ Done on Windows since then (2026-12-11):
   needs it in the environment:
   `$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$env:USERPROFILE\.tauri\wt-companion.key"; $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""`.
   Release = bump the version in Cargo.toml, package.json, ui/package.json and
-  tauri.conf.json, then push a `vX.Y.Z` tag.
+  tauri.conf.json, push main, wait for its test job (GitHub's clippy is newer than the PC's), then
+  push a `vX.Y.Z` tag. The v0.3.0 tag has no release for that reason: 0.3.1 is the same thing.
 - Automatic install (`wt-core/src/update.rs` decides, `src-tauri` installs): on by default
   (`auto_update`), within 2 min of opening the app (start, shortcut or tray) or once the game's API
   has been silent for 60 s, never in a battle or with the dashboard focused. It checks 3 s after
