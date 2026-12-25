@@ -19,6 +19,7 @@ dirs = "5"
 libloading = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 ruzstd = "0.9"
+zune-jpeg = "0.5"
 
 # Where Steam is, to find the game's replays.
 [target.'cfg(windows)'.dependencies]

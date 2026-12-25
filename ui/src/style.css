@@ -290,12 +290,12 @@ main:focus { outline: none; }
 .spots .guide:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 20px; }
 .spots .guide .btn { gap: 8px; text-decoration: none; }
 .spots .guide .dim { flex: 1 1 220px; }
-/* The map picture; clicking it opens the full tactical map. */
+/* The map picture; a click on it asks for the route there. */
 .spots .spotmap { position: relative; display: block; margin-top: 16px; border: 1px solid var(--ln); }
 .spots .spotmap[hidden] { display: none; }
-.spots .spotmap canvas { display: block; width: 100%; aspect-ratio: 1; }
-.spots .spotmap .open { position: absolute; right: 0; bottom: 0; padding: 8px 12px; background: var(--fg); color: var(--bg); text-transform: lowercase; opacity: 0; transition: opacity .15s ease; }
-.spots .spotmap:hover .open, .spots .spotmap:focus-visible .open { opacity: 1; }
+.spots .spotmap canvas { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; }
+.spots .route:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 30px; margin-top: 12px; }
+.spots .route .dim { flex: 1 1 220px; }
 .spots .credit, .bigshot .credit { margin-top: 16px; font-size: 12px; line-height: 18px; color: var(--mu); }
 
 /* Your past on this map */

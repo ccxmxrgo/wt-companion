@@ -1,10 +1,10 @@
 // Phone / tablet tactical map. Shows exactly what the in-game minimap shows,
-// just bigger, plus grid labels, a tap-to-measure range tool and, on maps
-// ThunderSpots covers, the best grid square for each spawn (community stats).
+// just bigger, plus grid labels, the fastest route to the place you tap (in a
+// plane, how far it is) and, on maps ThunderSpots covers, the best grid square for each spawn (community stats).
 
 import "./style.css";
 import { br, live, mmss, num, tierShort, tierState, vname, type Snapshot } from "./common";
-import { TacMap } from "./tacmap";
+import { setRoute, TacMap } from "./tacmap";
 
 const css = `
 /* dvh and the safe-area insets: as a home-screen app the page runs full-bleed,
@@ -59,7 +59,7 @@ function renderBar(s: Snapshot) {
   if (barHtml !== h) { barHtml = h; bar.innerHTML = h; }
 }
 
-// Tap to measure; pinch / wheel to zoom; drag to pan when zoomed. The zoom
+// Tap for the route or the range; pinch / wheel to zoom; drag to pan when zoomed. The zoom
 // buttons and the keyboard (+ - 0 and arrows) do the same without gestures.
 const pointers = new Map<number, { x: number; y: number }>();
 let pinch0: { d: number; zoom: number } | null = null;
@@ -92,9 +92,7 @@ canvas.addEventListener("pointerup", (e) => {
   pointers.delete(e.pointerId);
   if (pointers.size < 2) pinch0 = null;
   if (!moved && pointers.size === 0) {
-    const p = tm.pointAt(e.clientX, e.clientY);
-    tm.measure = p && !tm.measure ? p : null;
-    draw();
+    tm.tap(e.clientX, e.clientY);
   }
 });
 canvas.addEventListener("wheel", (e) => {
@@ -125,18 +123,22 @@ window.addEventListener("keydown", (e) => {
     "+": () => zoomBy("in"), "=": () => zoomBy("in"), "-": () => zoomBy("out"), "0": () => zoomBy("fit"),
     ArrowLeft: () => tm.panBy(-step, 0), ArrowRight: () => tm.panBy(step, 0),
     ArrowUp: () => tm.panBy(0, -step), ArrowDown: () => tm.panBy(0, step),
-    Escape: () => { tm.measure = null; draw(); },
+    Escape: () => { tm.measure = null; if (route) void setRoute(null); draw(); },
   };
   if (act[e.key]) { e.preventDefault(); act[e.key](); }
 });
 
 const hint = document.getElementById("hint")!;
-let said = "";
+let said = "", route = false;
 live((s) => {
   hint.hidden = !s.map;
   zoomer.hidden = !s.map;
   renderBar(s);
   tm.update(s);
+  route = !!s.route;
+  const tip = s.route ? s.route.note ?? (s.route.crosses ? "This route crosses water or a building" : "Tap the yellow square to clear the route")
+    : `${tm.onGround ? "Tap a place for the fastest route" : "Tap to measure distance from you"} · pinch or +/− to zoom`;
+  if (hint.textContent !== tip) hint.textContent = tip;
   const d = tm.describe();
   if (d !== said) { said = d; canvas.setAttribute("aria-label", d); }
 });

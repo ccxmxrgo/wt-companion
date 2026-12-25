@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use tokio::sync::broadcast;
 use wt_api::{Client, Indicators, MapInfo, MapObj, State};
@@ -18,8 +18,10 @@ use crate::config::{AlertConfig, strip_tag, Config, OverlayConfig, VoiceConfig};
 use crate::flight::{Alert, FlightInfo, FlightTracker, Level, VehicleLimits};
 use crate::integrations::{looks_foreign, post_discord, LightState, Lights, MatchSummary, Translator};
 use crate::killfeed::{self, FeedEvent, Medal};
+use crate::maps::MapFrame;
 use crate::met::{Met, Regulars};
 use crate::recorder::{PastLineup, Recorder, Sample};
+use crate::route::{Field, Pace, Terrain};
 use crate::server_replays::{ServerReplays, Told};
 use crate::tank::{TankInfo, TankTracker};
 use crate::teams::{Team, TeamGraph};
@@ -191,6 +193,23 @@ pub struct MapView {
     pub objects: Vec<MapObj>,
 }
 
+/// The way to the place you picked on the ground map (see [`crate::route`]).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RouteView {
+    /// The place, on the map image (0..1).
+    pub to: [f64; 2],
+    /// From you to it. Empty while it is worked out and while you have no vehicle.
+    pub points: Vec<[f64; 2]>,
+    pub metres: Option<f64>,
+    pub seconds: Option<f64>,
+    /// As the crow flies, for the range.
+    pub straight_m: Option<f64>,
+    /// The only way goes over something that looks closed.
+    pub crosses: bool,
+    /// Why there is no line.
+    pub note: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub connected: bool,
@@ -228,6 +247,7 @@ pub struct Snapshot {
     pub overlay: OverlayConfig,
     pub voice: VoiceConfig,
     pub map: Option<MapView>,
+    pub route: Option<RouteView>,
     pub lights: serde_json::Value,
     pub db_generated: String,
     pub db_vehicles: usize,
@@ -320,6 +340,10 @@ struct Battle {
     spots_asked_at: f64,
 }
 
+/// A place on one map, on its image (0..1). The map goes by its frame: back from a
+/// plane the game can give the same map another number.
+type Place = (MapFrame, [f64; 2]);
+
 pub struct Shared {
     pub config: RwLock<Config>,
     pub brdb: RwLock<BrDb>,
@@ -340,6 +364,10 @@ pub struct Shared {
     in_battle: AtomicBool,
     /// What you said about your lineup in this battle: in it or not, by [`Taken::key`].
     lineup_said: Mutex<HashMap<String, bool>>,
+    /// Where you asked the way to.
+    route_to: Mutex<Option<Place>>,
+    /// The map on screen, under the number the pages know it by ([`crate::maps::screen_id`]).
+    screen: Mutex<Option<(i64, MapFrame)>>,
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
     pub thunderspots: ThunderSpots,
@@ -387,6 +415,8 @@ impl Shared {
             replay_results: AtomicU32::new(0),
             in_battle: AtomicBool::new(false),
             lineup_said: Mutex::new(HashMap::new()),
+            route_to: Mutex::new(None),
+            screen: Mutex::new(None),
             show_dashboard: tokio::sync::Notify::new(),
             update: RwLock::new(UpdateInfo::default()),
             check_update: tokio::sync::Notify::new(),
@@ -440,6 +470,20 @@ impl Shared {
     /// starts: by then the replay has told.
     pub fn say_lineup(&self, key: &str, counts: bool) {
         self.lineup_said.lock().unwrap_or_else(PoisonError::into_inner).insert(key.to_string(), counts);
+    }
+
+    /// Show the way to a place on map `id`, or stop showing one. False when the game
+    /// shows another map by now.
+    pub fn set_route(&self, to: Option<(i64, [f64; 2])>) -> bool {
+        let place = match to {
+            None => None,
+            Some((id, at)) => match self.screen.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+                Some((now, frame)) if *now == id => Some((frame.clone(), at)),
+                _ => return false,
+            },
+        };
+        *self.route_to.lock().unwrap_or_else(PoisonError::into_inner) = place;
+        true
     }
 
     pub fn snapshot_json(&self) -> Arc<String> {
@@ -521,6 +565,51 @@ impl Shared {
         *g = id.map(|id| CachedImage { id, since, settled, bytes: bytes.clone() });
         Ok(bytes)
     }
+}
+
+/// The game's picture of map `id`, straight from it: the copy kept for the live map may
+/// be too early. `None` when the game shows another map, before or after: you may be
+/// changing to a plane right now, and then the picture is that map's.
+async fn picture_of(client: &Client, id: i64) -> Result<Option<Vec<u8>>> {
+    let still_here = async || client.map_info().await.is_ok_and(|i| i.valid && crate::maps::screen_id(&i) == id);
+    if !still_here().await {
+        return Ok(None);
+    }
+    let bytes = client.map_image(Some(id)).await?;
+    Ok(still_here().await.then_some(bytes))
+}
+
+/// Read the ground of the map on screen (`id`), unless it is the one in `ground`, and find the ways to
+/// `to`. Half a second of one core, away from the loop that reads the game.
+fn find_way(e: Engine, id: i64, to: [f64; 2], frame: MapFrame, ground: Ground, found: Arc<Mutex<Found>>) {
+    tokio::spawn(async move {
+        let work = async {
+            let mut known = ground.lock().await;
+            let terrain = match known.as_ref().filter(|(of, _)| *of == frame) {
+                Some((_, t)) => t.clone(),
+                None => {
+                    let picture = picture_of(&e.client(), id).await?.context("the map changed")?;
+                    let f = frame.clone();
+                    let t = Arc::new(tokio::task::spawn_blocking(move || Terrain::read(&picture, &f)).await??);
+                    *known = Some((frame, t.clone()));
+                    t
+                }
+            };
+            drop(known);
+            let t = terrain.clone();
+            let field = tokio::task::spawn_blocking(move || t.field(to)).await?;
+            anyhow::Ok((terrain, field))
+        };
+        let r = match work.await {
+            Ok((terrain, Some(field))) => Found::Way(terrain, field),
+            Ok((_, None)) => Found::None("That place is outside the battle area."),
+            Err(err) => {
+                tracing::warn!("route: {err:#}");
+                Found::None("This map's picture could not be read.")
+            }
+        };
+        *found.lock().unwrap_or_else(PoisonError::into_inner) = r;
+    });
 }
 
 fn load_brdb_override() -> Option<BrDb> {
@@ -653,6 +742,32 @@ struct Runner {
     climb: Option<ClimbRun>,
     /// [`Snapshot::replay_results`] when it was last looked at.
     replays_seen: u32,
+    guide: Guide,
+}
+
+/// The last map whose ground was read, for the next place on it.
+type Ground = Arc<tokio::sync::Mutex<Option<(MapFrame, Arc<Terrain>)>>>;
+
+/// The way to the place you picked, as it is worked out and followed.
+#[derive(Default)]
+struct Guide {
+    asked: Option<Place>,
+    started: bool,
+    found: Arc<Mutex<Found>>,
+    ground: Ground,
+    view: Option<RouteView>,
+    /// How fast you go in the tank you are in, and when that was last looked at.
+    pace: Pace,
+    vehicle: Option<String>,
+    paced_at: f64,
+}
+
+#[derive(Default)]
+enum Found {
+    #[default]
+    Working,
+    Way(Arc<Terrain>, Field),
+    None(&'static str),
 }
 
 struct ClimbRun {
@@ -694,6 +809,7 @@ impl Runner {
             map_named: false,
             climb: None,
             replays_seen: 0,
+            guide: Guide::default(),
         }
     }
 
@@ -774,6 +890,7 @@ impl Runner {
             self.record_sample();
             self.update_test_flight();
             self.update_tier(&cfg);
+            self.follow_route(read_map);
         } else {
             if self.connected && self.tick_n.is_multiple_of(5) {
                 self.drain_feeds(&client).await;
@@ -899,6 +1016,8 @@ impl Runner {
             ..Default::default()
         };
         self.e.lineup_said.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.e.set_route(None);
+        self.guide = Guide::default();
         self.sync_anchors(cfg);
         let army = self.ind.army().map(str::to_string);
         self.battle.army = army.clone();
@@ -1473,6 +1592,7 @@ impl Runner {
         let id = crate::maps::screen_id(&self.map_info);
         if self.map_id != Some(id) {
             self.map_id = Some(id);
+            *self.e.screen.lock().unwrap_or_else(PoisonError::into_inner) = MapFrame::from_info(&self.map_info).map(|f| (id, f));
             self.map_tick = self.tick_n;
             self.map_since = Instant::now();
             self.map_key = self.map_keys.get(&id).cloned();
@@ -1492,7 +1612,7 @@ impl Runner {
         }
         let Some(key) = self.map_key.clone() else { return };
         self.keep_picture(&key, id);
-        let Some(frame) = crate::maps::MapFrame::from_info(&self.map_info) else { return };
+        let Some(frame) = MapFrame::from_info(&self.map_info) else { return };
         // ThunderSpots' name, only when its squares belong to this map's grid.
         let name = self.battle.spots.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|sp| {
             let same = frame.grid_zero.is_some_and(|z| (z[0] - sp.grid_zero[0]).abs() < 1.0 && (z[1] - sp.grid_zero[1]).abs() < 1.0)
@@ -1525,21 +1645,11 @@ impl Runner {
         }
         let (e, key) = (self.e.clone(), key.to_string());
         tokio::spawn(async move {
-            // Straight from the game: the copy kept for the live map may be too early.
-            // And only while the game still shows this map, before and after: you may be
-            // changing to a plane right now, and then the picture is another map's.
-            let client = e.client();
-            let still_here = async || client.map_info().await.is_ok_and(|i| i.valid && crate::maps::screen_id(&i) == id);
-            if !still_here().await {
-                return;
-            }
-            let bytes = match client.map_image(Some(id)).await {
-                Ok(b) => b,
+            let bytes = match picture_of(&e.client(), id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => return,
                 Err(err) => return tracing::warn!("map image: {err}"),
             };
-            if !still_here().await {
-                return;
-            }
             let _ = std::fs::create_dir_all(crate::maps::maps_dir());
             if let Err(err) = std::fs::write(&path, &bytes) {
                 return tracing::warn!("saving map image: {err}");
@@ -1547,6 +1657,74 @@ impl Runner {
             let id = crate::maps::picture_id(&bytes);
             let _ = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).set_picture(&key, id.as_deref());
         });
+    }
+
+    /// Keep the way to the place you picked starting where you are.
+    fn follow_route(&mut self, moved: bool) {
+        // Your own pace, in the tank you are in.
+        if self.in_tank() {
+            let (now, vehicle) = (self.battle_s(), self.vehicle_id());
+            let dt = now - std::mem::replace(&mut self.guide.paced_at, now);
+            if self.guide.vehicle != vehicle {
+                (self.guide.vehicle, self.guide.pace) = (vehicle, Pace::default());
+            } else if dt < 2.0 {
+                self.guide.pace.add(self.ind.speed().unwrap_or(0.0), dt);
+            }
+        }
+
+        let wanted = self.e.route_to.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let here = MapFrame::from_info(&self.map_info).filter(|_| self.map_info.valid);
+        let Some((frame, to)) = wanted.clone().filter(|w| here.as_ref() == Some(&w.0)) else {
+            // Nothing asked, or you are in a plane, which has another map: the place
+            // is kept for when you are back.
+            self.guide.view = None;
+            self.guide.asked = None;
+            return;
+        };
+        let asked_now = self.guide.asked != wanted;
+        if asked_now {
+            self.guide.asked = wanted.clone();
+            self.guide.started = false;
+            self.guide.found = Arc::default();
+        }
+        // Until then the game may still give the last map's picture.
+        if !self.guide.started && self.map_since.elapsed() >= PICTURE_AFTER {
+            self.guide.started = true;
+            find_way(self.e.clone(), crate::maps::screen_id(&self.map_info), to, frame.clone(), self.guide.ground.clone(), self.guide.found.clone());
+        }
+        if !moved && !asked_now {
+            return;
+        }
+
+        let me = self.map_objs.iter().find(|o| o.icon == "Player").filter(|_| self.in_tank());
+        let me = me.and_then(|o| Some([o.x?, o.y?]));
+        let span = [frame.map_max[0] - frame.map_min[0], frame.map_max[1] - frame.map_min[1]];
+        let straight_m = me.map(|m| ((m[0] - to[0]) * span[0]).hypot((m[1] - to[1]) * span[1]));
+        if straight_m.is_some_and(|d| d < crate::route::THERE_M) {
+            self.guide.view = None;
+            let mut now = self.e.route_to.lock().unwrap_or_else(PoisonError::into_inner);
+            if *now == wanted {
+                *now = None;
+            }
+            return;
+        }
+        let mut view = RouteView { to, points: vec![], metres: None, seconds: None, straight_m, crosses: false, note: None };
+        match (&*self.guide.found.lock().unwrap_or_else(PoisonError::into_inner), me) {
+            (Found::None(why), _) => view.note = Some(why),
+            (_, None) => view.note = Some("The line starts at your tank once you spawn."),
+            (Found::Working, _) => view.note = Some("Working out the way…"),
+            (Found::Way(ground, field), Some(me)) => match ground.way(field, me) {
+                Some(w) => {
+                    // Five decimals are 4 cm, and a third of the size.
+                    view.points = w.points.iter().map(|p| p.map(|v| (v * 1e5).round() / 1e5)).collect();
+                    view.metres = Some(w.metres);
+                    view.seconds = Some(self.guide.pace.seconds_for(w.metres));
+                    view.crosses = w.crosses;
+                }
+                None => view.note = Some("You are outside the battle area."),
+            },
+        }
+        self.guide.view = Some(view);
     }
 
     fn record_sample(&mut self) {
@@ -1847,6 +2025,7 @@ impl Runner {
             } else {
                 None
             },
+            route: self.guide.view.clone().filter(|_| self.in_battle),
             lights: self.lights.status(),
             db_generated: generated,
             db_vehicles: count,

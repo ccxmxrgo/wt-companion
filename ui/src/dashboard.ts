@@ -11,7 +11,7 @@ import { nationsHtml, type Nations } from "./nations";
 import { Prints, recognise } from "./prints";
 import { progressHtml, type Progress } from "./progress";
 import { Replay } from "./replay";
-import { TacMap } from "./tacmap";
+import { setRoute, TacMap } from "./tacmap";
 import { pickVoice, say } from "./voice";
 
 const app = document.getElementById("app")!;
@@ -302,7 +302,8 @@ function buildLive() {
     <section class="plate"><div class="head"><h2 class="h"><span id="lv-battle-h">This battle</span></h2><span id="lv-battle-more"></span></div><div class="in" id="lv-battle"></div></section>
     <section class="plate spots" id="lv-spots" hidden>
       <div id="lv-spots-top"></div>
-      <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
+      <div class="spotmap" id="lv-spotmap-box" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas></div>
+      <div class="route" id="lv-route"></div>
       <div class="below" id="lv-spots-below"></div>
       <div class="past" id="lv-past"></div>
       <div class="prints" id="lv-prints"></div>
@@ -329,6 +330,8 @@ function buildLive() {
     </div>
   </div>`;
   document.getElementById("lv-past")!.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("[data-past]")) past.toggle(); });
+  document.getElementById("lv-spotmap")!.addEventListener("click", (e) => spotMap?.tap(e.clientX, e.clientY));
+  document.getElementById("lv-route")!.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) void setRoute(null); });
   const shots = document.getElementById("lv-prints")!;
   shots.addEventListener("click", (e) => prints.click(e.target as HTMLElement));
   const point = (t: EventTarget | null) => { if (prints.point(t as HTMLElement | null)) spotMap?.draw(); };
@@ -821,8 +824,7 @@ function renderSpots(s: Snapshot, v: LiveView) {
   // on every map; ThunderSpots adds the best squares when it knows the map.
   const showMap = v.kind === "battle" && !!s.map;
   el.hidden = !sp && !showMap;
-  const link = document.getElementById("lv-spotmap-link")!;
-  link.hidden = !showMap;
+  document.getElementById("lv-spotmap-box")!.hidden = !showMap;
   if (showMap) {
     past.update(s);
     const cv = document.getElementById("lv-spotmap") as HTMLCanvasElement;
@@ -832,6 +834,12 @@ function renderSpots(s: Snapshot, v: LiveView) {
     if (cv.getAttribute("aria-label") !== d) cv.setAttribute("aria-label", d);
   }
   renderPrints(s, v, sp?.name ?? null);
+  const r = s.route;
+  patch("lv-route", !showMap ? "" : r
+    ? `<button type="button" class="btn small">Clear route</button><span class="dim">${esc(r.note ?? (r.crosses
+      ? "The only way found crosses water or a building."
+      : "A suggestion from the map's picture, which doesn't show hills."))}</span>`
+    : `<span class="dim">${spotMap?.onGround ? "Click a place on the map for the fastest route there." : "Click the map to measure how far a place is."}</span>`);
   patch("lv-past", showMap ? past.html() : "");
   if (!sp) {
     const name = s.prints && prints.has(s.match_id) ? prints.name : past.name;

@@ -195,6 +195,19 @@ export interface UpdateInfo {
   by_itself: boolean;
 }
 
+/** The way to the place you picked on the ground map. */
+export interface RouteView {
+  /** The place, and the line from you to it, on the map image (0..1). */
+  to: [number, number]; points: [number, number][];
+  metres: number | null; seconds: number | null;
+  /** As the crow flies, for the range. */
+  straight_m: number | null;
+  /** The only way goes over something that looks closed. */
+  crosses: boolean;
+  /** Why there is no line. */
+  note: string | null;
+}
+
 export interface Snapshot {
   update: UpdateInfo;
   connected: boolean; in_battle: boolean; battle_time_s: number; army: string | null;
@@ -213,7 +226,7 @@ export interface Snapshot {
   /** Your current vehicle is an aircraft, also in a ground battle. */
   flying: boolean; anti_air: boolean;
   last_death: LastDeath | null;
-  map: MapView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
+  map: MapView | null; route: RouteView | null; lights: { wooting_connected: boolean; wooting_error: string | null; state: string | null };
   db_generated: string; db_vehicles: number;
   /** Folder of the raw 8111 capture being written, or null. */
   capture_dir: string | null;

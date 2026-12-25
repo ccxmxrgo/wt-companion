@@ -11,7 +11,7 @@ A Windows app that reads War Thunder's local telemetry API
 after a battle, the replay the game saved (`replays.rs`; the user decided this on 2026-12-25). It turns them into:
 up/downtier detector, lineup tracker (team inference from the kill feed), engine/WEP/fuel
 alerts, energy + turn helper, tank condition, enemy air list, players met before, voice callouts,
-debrief, medals, records, battle replay, transparent click-through overlay, phone tactical map,
+debrief, medals, records, battle replay, transparent click-through overlay, phone tactical map, fastest route on it,
 second-screen gauges, SQLite flight recorder + stats, test-flight analyzer, Discord
 match summaries (webhook), Wooting RGB + smart-light webhook, chat translator
 (LibreTranslate/DeepL).
@@ -32,7 +32,8 @@ Don't add features that cross that line.
     `threats` (enemy air and anti-air), `tank` (condition), `repair` (puts right what older versions recorded wrongly), `testflight`, `integrations` (Discord, lights, translator), `brdb`
     (vehicle → BR), `config`. `src/bin/wt-brgen.rs` regenerates `data/vehicles.json`.
   - `crates/wt-server` — axum: JSON API + SSE `/api/stream` + embedded UI (rust-embed of
-    `ui/dist`). Settings endpoints are loopback-only; read-only endpoints are LAN-open.
+    `ui/dist`). Settings endpoints are loopback-only; read-only endpoints are LAN-open,
+    and so is `POST /api/route`: a phone's map is where you tap.
     Bin `wt-companion-server` = headless mode.
   - `crates/wt-mock` — fake 8111 server looping a scripted air battle (P-51D-5, partial
     uptier, overheat, WEP, chat in RU/PT/ZH) and ground battle (Pz.IV H, full uptier).
@@ -293,7 +294,18 @@ Done on Windows since then (2026-12-11):
   the flight instruments are above it. Free: a tank's top left corner, but for the radar of anti-air vehicles (up to 40 % of the height
   square). Until 0.3.7 the column started at 50 % in tanks, on the order; `Config::from_json` moves that saved default.
 
+- Fastest route (`wt-core/src/route.rs`, 2026-12-25): the ground is read from the map's picture on a grid of 4 m, once per
+  map (about 0.2 s of one core), then one search outward from the place gives the way from everywhere (0.1 s), so each tick only
+  follows it. Closed: darker than half of the ground round it, blue, or with a dark line all round it (pale factory roofs).
+  One snow map draws its roads as dark as others draw buildings; `dark_roads` tells it by a thin dark line of 800 m, and there
+  buildings are the brown places. Checked on 55 ground maps with recorded drives and team-mates' marks from raw captures: 0.13 % of
+  the places driven on are called closed, against 7 % of the ground. Roads gave no speed (34 km/h on and off them), so they only break ties. Known gaps:
+  slopes, fences, dark shade on steep ground (it goes round), rivers drawn grey, amphibious vehicles.
+  The place is kept by the map's frame, not `screen_id`: back from a plane the game gives the same map another generation number.
+  `Snapshot.route`; the pages only draw it (`tacmap.ts`), and a click on the Live map asks for it instead of opening `/map`.
+
 Still unverified against the real game:
+- The route in a live battle (it was tried on raw captures played back).
 - The fuel RTB alert firing for real; voice callouts heard in a battle.
 - Kill-feed vehicle names with odd glyphs (`brdb::normalize_name`) in more battles.
 - Wooting SDK on a real keyboard (names and signatures match the SDK header).

@@ -215,6 +215,8 @@ Square, always. State marks are 7 or 8px squares, filled for a fact and hollow f
 ### Map and best squares
 The picture is the game's own, fitted to the battle grid. Yours are the yellow squares, the enemy's the red ones, plain white until your side is known. The top three per side get a dashed outline and a small square tab. On Live the name of the map is above the picture and the list of squares below it, then WarDevOps' in-game pictures of positions, then your own past on the map: small yellow squares where you scored and red crosses where you died, dimmed under everything live, with a button to hide them; then a button to the map's guide on their site. The pictures are shown whole and in their own colours, two or more in a row, each captioned with its number (P1), square and tank type; the same number sits on the map as a small black tab with a light edge, inverted while you point at the picture. A click enlarges it.
 
+The fastest route is a solid yellow line with a dark edge, from you to a yellow square on the place you picked; the dashed yellow line is the straight range, in a plane. Its label is yellow with dark text: how far and how long, and under it the straight range when the way is not straight. It goes beside, above or below the square, wherever it hides least of the line. Under the Live map one muted line says what a click does, or that the route is a suggestion, with a button to clear it.
+
 ### Overlay
 A click-through window over the game with the same tokens: square black plates with a thin edge, stacked on the left (or right) from 6% of the screen height in tanks and ships and from 60% while flying. The first clears the active order and the chat, the second the flight instruments and the order. In an anti-air vehicle the column moves right, beside the game's radar. A dragged widget leaves the column.
 
@@ -226,7 +228,7 @@ A click-through window over the game with the same tokens: square black plates w
 **The No-ESP Rule.** The overlay shows only what the game's own API says about you and the kill feed. Nothing is ever attached to a vehicle in the 3D view.
 
 ### Phone map and gauges
-- **Map:** opens fitted to the battle grid, with a zoom button for every gesture. Grid labels carry a dark edge so they read over terrain.
+- **Map:** opens fitted to the battle grid, with a zoom button for every gesture. The hint at the foot says what a tap does right now. Grid labels carry a dark edge so they read over terrain.
 - **Gauges:** cells with hairlines between them, one dial each, in the number of columns that makes the dials biggest on that screen. A scale that is too short for the aircraft grows once to the next size. Limits are thin yellow and red marks outside the track; the value takes the colour of the limit it passes, and the cell turns red only while it is still getting worse.
 
 ### Motion

@@ -123,6 +123,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/maps/:key", get(map_heat))
         .route("/api/maps/:key/img", get(saved_map_img))
         .route("/map.img", get(map_img))
+        .route("/api/route", post(set_route).route_layer(middleware::from_fn(same_site)))
         .merge(private)
         .fallback(static_file)
         .with_state(engine)
@@ -151,6 +152,20 @@ fn own_page(headers: &HeaderMap) -> bool {
     };
     let text = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or("?"));
     text(header::HOST).is_none_or(local) && text(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://").is_some_and(local))
+}
+
+/// For what a phone may do too: no page of another site can.
+async fn same_site(req: Request, next: Next) -> Response {
+    if own_site(req.headers()) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "only WT Companion's own pages can do this").into_response()
+    }
+}
+
+fn own_site(headers: &HeaderMap) -> bool {
+    let text = |name: header::HeaderName| headers.get(name).map(|v| v.to_str().unwrap_or("?"));
+    text(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://").is_some_and(|o| Some(o) == text(header::HOST)))
 }
 
 type ApiResult = Result<Response, (StatusCode, String)>;
@@ -364,6 +379,26 @@ async fn say_lineup(State(e): State<Engine>, Json(b): Json<InLineup>) -> Json<Va
     Json(json!({"ok": true}))
 }
 
+#[derive(Deserialize)]
+struct RouteTo {
+    /// The map the place is on (`map.generation`).
+    gen: i64,
+    x: f64,
+    y: f64,
+}
+
+/// Show the way to a place on the map, or with `null` stop showing it. A phone can do
+/// this too: its map is where you tap.
+async fn set_route(State(e): State<Engine>, Json(to): Json<Option<RouteTo>>) -> ApiResult {
+    if to.as_ref().is_some_and(|t| !(0.0..=1.0).contains(&t.x) || !(0.0..=1.0).contains(&t.y)) {
+        return Err((StatusCode::BAD_REQUEST, "not on the map".into()));
+    }
+    if !e.set_route(to.map(|t| (t.gen, [t.x, t.y]))) {
+        return Err((StatusCode::CONFLICT, "the game shows another map now".into()));
+    }
+    Ok(Json(json!({"ok": true})).into_response())
+}
+
 async fn progress(State(e): State<Engine>) -> ApiResult {
     let p = e.recorder.lock().unwrap_or_else(PoisonError::into_inner).progress().map_err(err)?;
     Ok(Json(p).into_response())
@@ -500,5 +535,22 @@ mod tests {
         assert!(!asks("127.0.0.1:8112", Some("null")));
         // A name that was pointed at this PC.
         assert!(!asks("example.com:8112", Some("http://example.com:8112")));
+    }
+
+    #[test]
+    fn a_phone_may_set_the_route_but_no_other_site() {
+        let asks = |host: &str, origin: Option<&str>| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, host.parse().unwrap());
+            if let Some(o) = origin {
+                h.insert(header::ORIGIN, o.parse().unwrap());
+            }
+            own_site(&h)
+        };
+        assert!(asks("192.168.1.20:8112", Some("http://192.168.1.20:8112")));
+        assert!(asks("127.0.0.1:8112", None));
+        assert!(!asks("127.0.0.1:8112", Some("https://example.com")));
+        assert!(!asks("192.168.1.20:8112", Some("http://192.168.1.21:8112")));
+        assert!(!asks("127.0.0.1:8112", Some("null")));
     }
 }

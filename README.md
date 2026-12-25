@@ -21,7 +21,8 @@ Built with Rust (engine and server) + TypeScript (UI) + Tauri (Windows desktop a
 | 🌡️ | **Engine alerts**: water and oil overheating in piston engines, WEP past its limit (with beep); none for jets and helicopters, where the same numbers mean nothing | overlay · dashboard |
 | ⚡ | **Energy and turn helper**: energy height, energy gain/loss rate, climb, turn rate and turn time, G | overlay · gauges |
 | ⛽ | **Fuel vs. time-to-base**: minutes of fuel left against the time to the nearest friendly airfield, with an RTB warning | overlay |
-| 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid, zoom and tap-to-measure range | `/map` |
+| 🗺️ | **Phone/tablet tactical map**: the minimap, full screen, with grid and zoom | `/map` |
+| 🛣️ | **Fastest route**: click a place on the map in a tank and a line shows the quickest way there, round buildings, rocks and water, with how far, how long and the straight range. In a plane a click measures the range | Live tab · `/map` |
 | 🎛️ | **Second-screen gauges**: big dials for speed, altitude, climb, G, throttle, temps, fuel and energy (tanks: speed, rpm, crew) | `/gauges` |
 | 📼 | **Battle replay**: every battle is saved with its kill feed and played back on the map, at 10 to 60 times the speed, next to altitude/speed/energy charts | Matches tab |
 | 📝 | **Debrief**: when a battle ends, what went better or worse than usual, who killed you twice, the square that keeps costing you | Live tab · Matches tab |
@@ -123,7 +124,15 @@ If something goes wrong, the log is at `%APPDATA%\wt-companion\logs\wt-companion
 With **Allow phone / tablet on Wi-Fi** on (the default), open the address shown on the
 dashboard's Live tab, e.g. `http://192.168.1.20:8112/map` or `/gauges`. Windows may ask
 you to allow the app through the firewall; allow it on **Private** networks. Phones can
-only *view*: settings can only be changed on the PC.
+only *view* and pick a route on the map: settings can only be changed on the PC.
+
+### The fastest route
+
+The game doesn't say what the ground is like, so the route comes from the map's picture:
+buildings and rocks are dark on it, water is blue, bridges cross it. It is a good suggestion,
+not a promise: **hills aren't in the picture**, and neither are fences or wrecks. The time
+starts from an average tank and follows your own speed as you drive. The line stays when you
+die or take a plane, and goes away when you get there.
 
 ## Code signing
 
@@ -284,6 +293,6 @@ src-tauri/    desktop shell: transparent click-through overlay + tray
 
 API, for building your own tools: `GET /api/snapshot`, `GET /api/stream` (SSE),
 `GET /api/stats`, `GET /api/matches`, `GET /api/matches/{id}`, `GET /api/perf`,
-`GET /map.img`.
+`GET /map.img`, `POST /api/route` (`{"gen": <map.generation>, "x": 0..1, "y": 0..1}`, or `null` to clear).
 
 Data lives in `%APPDATA%\wt-companion\` (`config.json`, `recorder.sqlite`).

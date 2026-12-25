@@ -3,12 +3,24 @@
 // (the game's own map image and markers from 8111), plus the grid labels and,
 // on maps ThunderSpots covers, the best grid square for each spawn.
 
-import { C, MONO, SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
+import { api, C, MONO, SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
 
 const YELLOW = C.yellow, RED = C.red, INK = C.fg, GROUND = C.bg;
 /** C.bg and C.fg at an opacity: the dark edge under text, and grid lines. */
 const shade = (a: number) => `rgb(10 10 10 / ${a})`;
 const line = (a: number) => `rgb(245 245 245 / ${a})`;
+const distance = (m: number) => m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(0)} m`;
+/** The time a way takes is a guess, so it is said in round numbers. */
+const takes = (s: number) => s < 90 ? `${Math.max(5, Math.round(s / 5) * 5)} s` : `${Math.round(s / 60)} min`;
+/** Bigger maps are the ones planes use, with no ground to find a way on. */
+const GROUND_SPAN = 9000;
+/** How close to a mark a tap means it, in pixels. */
+const NEAR = 16;
+
+/** Ask for the way to a place on the map, or stop showing one. Every open map shows it. */
+export const setRoute = (to: { gen: number; x: number; y: number } | null) =>
+  api("/api/route", { method: "POST", body: JSON.stringify(to) }).catch(() => {});
+
 /** Height of a label tab. */
 const TAB_H = 19;
 
@@ -65,7 +77,7 @@ export class TacMap {
   zoom = 1;
   /** Normalised offset of the view's top-left. */
   pan = { x: 0, y: 0 };
-  /** Normalised point the range tool measures to. */
+  /** Normalised point the range tool measures to, in a plane. */
   measure: { x: number; y: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, opts: TacMapOptions = {}) {
@@ -85,6 +97,7 @@ export class TacMap {
     this.snap = s;
     if (s.map) {
       if (s.map.generation !== this.imgGen) {
+        this.measure = null;
         // A new map: start fitted to its battle area.
         if (this.imgGen === undefined || this.opts.lockFit) this.fitGrid();
         this.imgGen = s.map.generation;
@@ -123,6 +136,30 @@ export class TacMap {
     const top = H > W ? 8 : (H - Math.min(W, H)) / 2;
     const oy = top - this.pan.y * S;
     return { S, ox, oy, W, H };
+  }
+
+  /** A tank's map: a tap asks for the way there. On a plane's it measures. */
+  get onGround(): boolean {
+    const m = this.snap?.map;
+    return !!m?.map_min && !!m.map_max && !this.snap!.flying && m.map_max[0] - m.map_min[0] <= GROUND_SPAN;
+  }
+
+  /** A tap or click on the map. */
+  tap(clientX: number, clientY: number) {
+    const p = this.pointAt(clientX, clientY), m = this.snap?.map;
+    if (!this.onGround || !m) {
+      this.measure = p && !this.measure ? p : null;
+      this.draw();
+      return;
+    }
+    if (!p || m.generation == null) return;
+    const { S } = this.view();
+    const near = (x: number, y: number) => Math.hypot(x - p.x, y - p.y) * S <= NEAR;
+    const to = this.snap?.route?.to;
+    if (to && near(...to)) { void setRoute(null); return; }
+    // On a capture zone: its middle.
+    const zone = m.objects.find((o) => o.type === "capture_zone" && o.x != null && o.y != null && near(o.x, o.y));
+    void setRoute({ gen: m.generation, x: zone?.x ?? p.x, y: zone?.y ?? p.y });
   }
 
   setZoom(z: number) {
@@ -326,6 +363,16 @@ export class TacMap {
       }
     }
     this.opts.overlay?.(ctx, P, S);
+    // The way to the place you picked.
+    const way = snap?.route?.points ?? [];
+    if (way.length > 1) {
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      way.forEach(([x, y], i) => { const [X, Y] = P(x, y); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+      ctx.strokeStyle = shade(0.85); ctx.lineWidth = compact ? 6 : 7; ctx.stroke();
+      ctx.strokeStyle = YELLOW; ctx.lineWidth = compact ? 3 : 4; ctx.stroke();
+      ctx.lineJoin = "miter";
+    }
     const me = m.objects.find((o) => o.icon === "Player");
     for (const o of m.objects) {
       if (o.x == null || o.y == null || o.icon === "Player") continue;
@@ -358,6 +405,16 @@ export class TacMap {
 
     ctx.restore(); // end of the map clip
 
+    // Where the way leads, with how far and how long, and the range for your gun.
+    const r = snap?.route;
+    if (r) {
+      const [X, Y] = P(...r.to);
+      const text = r.metres != null && r.seconds != null ? [`${distance(r.metres)} · ${takes(r.seconds)}`] : [];
+      // Said once when the way is all but straight.
+      if (r.straight_m != null && !(r.metres != null && r.metres < r.straight_m * 1.02)) text.push(`${distance(r.straight_m)} straight`);
+      this.flag(X, Y, text, way.map((q) => P(...q)), W, H);
+    }
+
     // Range tool.
     const ms = this.measure;
     if (ms && me?.x != null && me.y != null && m.map_min && m.map_max) {
@@ -365,24 +422,44 @@ export class TacMap {
       const [cc, d] = P(ms.x, ms.y);
       const dx = (ms.x - me.x) * (m.map_max[0] - m.map_min[0]);
       const dy = (ms.y - me.y) * (m.map_max[1] - m.map_min[1]);
-      const dist = Math.hypot(dx, dy);
       ctx.strokeStyle = YELLOW;
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = YELLOW;
-      ctx.fillRect(cc - 4, d - 4, 8, 8);
-      ctx.font = `600 13px ${MONO}`;
-      const label = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(0)} m`;
-      ctx.fillStyle = YELLOW;
-      // Kept on the canvas when you measure near its right or top edge.
-      const lw = ctx.measureText(label).width + 16;
-      const lx = cc + 10 + lw > W ? cc - 10 - lw : cc + 10, ly = Math.max(4, d - 20);
-      ctx.beginPath(); ctx.rect(lx, ly, lw, 24); ctx.fill();
-      ctx.fillStyle = C.bg;
-      ctx.fillText(label, lx + 8, ly + 17);
+      this.flag(cc, d, [distance(Math.hypot(dx, dy))], [[a, b], [cc, d]], W, H);
     }
+  }
+
+  /** A square on a place you picked and its label: beside, above or below it, wherever
+   *  it stays on the canvas and hides least of the line. */
+  private flag(X: number, Y: number, text: string[], line: (readonly [number, number])[], W: number, H: number) {
+    const ctx = this.ctx;
+    ctx.fillStyle = YELLOW; ctx.strokeStyle = GROUND; ctx.lineWidth = 2;
+    ctx.strokeRect(X - 6, Y - 6, 12, 12);
+    ctx.fillRect(X - 5, Y - 5, 10, 10);
+    if (!text.length) return;
+    ctx.font = `600 13px ${MONO}`;
+    const w = Math.max(...text.map((t) => ctx.measureText(t).width)) + 16, h = text.length * 18 + 6;
+    // The line in steps of a few pixels, to count what a label would hide.
+    const dots = line.slice(1).flatMap(([x1, y1], i) => {
+      const [x0, y0] = line[i], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4);
+      return Array.from({ length: n }, (_, k) => [x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n] as const);
+    });
+    const hides = ([x, y]: readonly [number, number]) =>
+      dots.filter(([a, b]) => a > x - 4 && a < x + w + 4 && b > y - 4 && b < y + h + 4).length
+      + (X + 6 > x && X - 6 < x + w && Y + 6 > y && Y - 6 < y + h ? 100 : 0);
+    const inside = (v: number, size: number, end: number) => Math.min(end - size - 4, Math.max(4, v));
+    const spots = [[X + 12, Y - h / 2], [X - 12 - w, Y - h / 2], [X - w / 2, Y - 12 - h], [X - w / 2, Y + 12]]
+      .map(([x, y]) => [inside(x, w, W), inside(y, h, H)] as const);
+    const [x, y] = spots.reduce((best, q) => hides(q) < hides(best) ? q : best);
+    ctx.fillStyle = YELLOW;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = C.bg;
+    text.forEach((t, i) => {
+      if (i) ctx.font = `400 12px ${MONO}`;
+      ctx.fillText(t, x + 8, y + 17 + i * 18);
+    });
   }
 
   /** Map a pointer event to a normalised map point, or null outside the map. */
@@ -399,6 +476,8 @@ export class TacMap {
     if (!m) return "Map: no battle running.";
     const sp = s?.spots;
     const tops = (sp?.teams ?? []).map((t) => ` ${t.yours == null ? t.label : t.yours ? "Your side's" : "Enemy side's"} best squares: ${t.spots.map((x) => x.sq).join(", ")}.`).join("");
-    return `Map${sp ? ` of ${sp.name}` : ""} with your position and the capture zones.${tops}`;
+    const r = s.route;
+    const way = r?.metres != null && r.seconds != null ? ` Your route: ${takes(r.seconds)}.` : "";
+    return `Map${sp ? ` of ${sp.name}` : ""} with your position and the capture zones.${tops}${way}`;
   }
 }
