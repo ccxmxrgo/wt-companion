@@ -2,7 +2,7 @@ import "./style.css";
 import { lineChart, trackChart } from "./chart";
 import {
   api, br, C, clean, esc, gameText, live, mmss, num, tierChip, tierShort, tierState, tierStateOfLabel, vname,
-  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotsView, type TeamTop, type Tier, climbText } from "./common";
+  type FeedLine, type Heat, type Lineup, type MapSummary, type LineupEntry, type Perf, type Snapshot, type SpotsView, type TeamTop, type Tier, type UpdateInfo, climbText } from "./common";
 import { TacMap } from "./tacmap";
 
 const app = document.getElementById("app")!;
@@ -17,7 +17,8 @@ function fromHash(): { tab: string; match: number | null } {
 let tab = fromHash().tab;
 let pendingMatch = fromHash().match;
 let snap: Snapshot | null = null;
-let info: { lan_url: string | null; is_local: boolean; data_dir: string } | null = null;
+type Info = { version: string; lan_url: string | null; is_local: boolean; data_dir: string };
+let info: Info | null = null;
 
 // Region cache: a region's HTML is only replaced when it changed, so hover,
 // selection and row animations survive the 200 ms snapshot stream.
@@ -47,12 +48,21 @@ function setTab(t: string) {
   render();
 }
 function markTab() {
-  document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((x) => {
-    const on = x.dataset.tab === tab;
-    x.classList.toggle("active", on);
-    if (on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
+  document.querySelectorAll<HTMLButtonElement>("#rail [data-tab]").forEach((x) => {
+    if (x.dataset.tab === tab) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current");
   });
+  // On Live the verdict is the headline.
+  document.getElementById("hero")!.hidden = tab === "live";
+  document.getElementById("lv-devices")!.hidden = tab !== "live";
   document.getElementById("title")!.textContent = TITLES[tab];
+  // Play the entrance again for the new page.
+  const h1 = document.querySelector<HTMLElement>("#hero h1")!;
+  h1.style.animation = "none"; void h1.offsetWidth; h1.style.animation = "";
+  caption("");
+}
+/** The line under the page's headline. */
+function caption(text: string) {
+  document.getElementById("cap")!.textContent = text || "\u00a0";
 }
 markTab();
 window.addEventListener("hashchange", () => {
@@ -66,12 +76,29 @@ window.addEventListener("hashchange", () => {
 });
 // Closing or reloading the window with unsaved settings asks first too.
 window.addEventListener("beforeunload", (e) => { if (settingsDirty) e.preventDefault(); });
-document.getElementById("tabs")!.addEventListener("click", (e) => {
-  const b = (e.target as HTMLElement).closest("button");
-  if (b?.dataset.tab) setTab(b.dataset.tab);
+document.getElementById("rail")!.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-tab]");
+  if (b) setTab(b.dataset.tab!);
 });
 
-app.addEventListener("click", (e) => {
+// The menu can shrink to its drawings, whose names then show on the mouse.
+const slim = document.getElementById("slim")!;
+function paintSlim() {
+  const on = document.documentElement.hasAttribute("data-slim");
+  slim.title = on ? "Widen the menu" : "Narrow the menu";
+  slim.setAttribute("aria-pressed", String(on));
+  document.querySelectorAll<HTMLElement>("#rail li > *, #rail .m-foot button").forEach((x) => { x.title = on ? x.textContent!.trim() : ""; });
+}
+paintSlim();
+slim.addEventListener("click", () => {
+  const on = document.documentElement.toggleAttribute("data-slim");
+  try { localStorage.setItem("slim", on ? "1" : ""); } catch { /* storage unavailable */ }
+  paintSlim();
+  // The map and the charts are drawn to the width they have.
+  window.dispatchEvent(new Event("resize"));
+});
+
+document.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest<HTMLElement>("[data-goto]");
   if (g) { e.preventDefault(); setTab(g.dataset.goto!); }
   // In the desktop app, outside links open in your normal browser.
@@ -95,11 +122,20 @@ function toast(msg: string, ms = 3500) {
   setTimeout(() => t.remove(), ms);
 }
 
-const loading = (n = 2) => `<div class="stack">${`<div class="skel"></div>`.repeat(n)}</div>`;
+const loading = () => `<div class="wait"><span class="sr">Loading</span><i class="dots"></i></div>`;
 const failed = (what: string, err: unknown) =>
   `<div class="notice"><p>Couldn't load ${what}. Check that WT Companion is still running, then open this tab again.</p><details><summary>Details</summary><code>${esc(err)}</code></details></div>`;
 
-api<typeof info>("/api/info").then((i) => { info = i; if (tab === "live") renderLive(); }).catch(() => {});
+api<Info>("/api/info").then((i) => {
+  info = i;
+  if (snap) { renderUpdate(snap); renderVersion(snap); }
+  // Say once that it happened: the app updates while nobody is looking.
+  try {
+    const before = localStorage.getItem("version");
+    if (before && before !== i.version) toast(`WT Companion updated itself to ${i.version}.`, 8000);
+    localStorage.setItem("version", i.version);
+  } catch { /* storage unavailable */ }
+}).catch(() => {});
 
 function renderStatus(s: Snapshot) {
   const dot = document.getElementById("conn")!;
@@ -109,30 +145,65 @@ function renderStatus(s: Snapshot) {
   const txt = s.in_battle ? (s.session === "test_drive" ? "Test drive" : "In battle") : s.connected ? "In hangar" : "Game not running";
   const el = document.getElementById("connText")!;
   if (el.textContent !== txt) el.textContent = txt;
-  const time = s.in_battle ? ` · ${mmss(s.battle_time_s)}` : "";
-  const tl = document.getElementById("connTime")!;
+  const time = s.in_battle ? `${mmss(s.battle_time_s)}${s.vehicle ? ` · ${clean(s.vehicle.name)}` : ""}` : s.connected ? "Waiting for a battle" : "Start War Thunder";
+  const tl = document.getElementById("connSub")!;
   if (tl.textContent !== time) tl.textContent = time;
-  const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>Recording</span>` : "";
+  const rec = s.capture_dir ? `<span class="rec" title="Raw capture is recording this battle"><span class="sq"></span>rec</span>` : "";
   const r = document.getElementById("rec")!;
   if (r.innerHTML !== rec) r.innerHTML = rec;
-  // A new version found by the desktop app; quiet, beside the status, so it
-  // never competes with the verdict.
-  const upd = s.update_available ? `<button class="btn small primary" id="upd-btn" title="Download and install WT Companion ${esc(s.update_available)}; the app restarts">Update ${esc(s.update_available)}</button>` : "";
-  const u = document.getElementById("upd")!;
-  if (u.innerHTML !== upd) u.innerHTML = upd;
 }
 
-document.getElementById("upd")!.addEventListener("click", async (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("#upd-btn");
+// ------------------------------------------------------------------ updates
+/** What the app is doing about a new version, on a card at the foot of the menu
+ *  (on top of the page where the menu is one row). It stays away during a
+ *  battle, where the verdict is the only news. */
+function renderUpdate(s: Snapshot) {
+  const u = s.update, local = !!info?.is_local;
+  const v = esc(u.version ?? "");
+  let html = "";
+  if (u.version && (!s.in_battle || u.step === "installing")) {
+    const card = (title: string, text: string, foot = "", bad = false) =>
+      `<div class="m-card"${bad ? " data-bad" : ""}><b>${title}</b><p>${text}</p>${foot}</div>`;
+    const now = local ? `<button class="btn" data-update>${u.step === "failed" ? "Try again" : "Update now"}</button>` : "";
+    const dots = `<i class="dots"></i>`;
+    if (u.step === "installing") html = card(`Updating to ${v}`, "The app closes and opens again by itself in a few seconds.", dots);
+    else if (u.step === "downloading") html = card(`Getting ${v}`, "You don't have to do anything.", dots);
+    else if (u.step === "ready" && u.by_itself) html = card(`${v} is ready`, "It goes in by itself when you close the game.", now);
+    else if (u.step === "failed") html = card(`${v} didn't install`, u.by_itself ? "The app tries again by itself within half an hour." : "Check your internet connection.", now, true);
+    else html = card(`${v} is out`, "One click: the app closes, updates and opens again by itself.", now);
+  }
+  patch("upd", html);
+  patch("upd-top", html);
+}
+
+/** The version, and whether it is the latest: under the menu and in Settings. */
+function renderVersion(s: Snapshot) {
+  const u = s.update;
+  const state: Record<UpdateInfo["step"], string> = {
+    off: "",
+    checking: "Looking for updates…",
+    current: "Up to date",
+    available: `${u.version} is out`,
+    downloading: `Getting ${u.version}…`,
+    ready: `${u.version} is ready`,
+    installing: `Updating to ${u.version}…`,
+    failed: u.version ? `${u.version} didn't install` : "Couldn't look for updates",
+  };
+  const may = !!info?.is_local && (u.step === "current" || (u.step === "failed" && !u.version));
+  const v = info ? `Version ${esc(info.version)}` : "";
+  patch("ver", `<span>${v}</span>${may ? `<button data-check title="Look for an update now">${state[u.step]}</button>` : `<span>${state[u.step]}</span>`}`);
+  patch("set-ver", `<div class="fld"><label>${v}</label><div>${may ? `<button class="btn" type="button" data-check>Check for updates</button>` : u.version && info?.is_local && (u.step === "available" || u.step === "ready" || u.step === "failed") ? `<button class="btn primary" type="button" data-update>Update now</button>` : ""}</div><div class="hint">${state[u.step] || "Only the desktop app updates itself."}</div></div>`);
+}
+
+document.addEventListener("click", async (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-update], [data-check]");
   if (!b) return;
   b.disabled = true;
   try {
-    const r = await fetch("/api/app/update", { method: "POST" });
-    if (!r.ok) throw new Error(await r.text());
-    toast("Downloading the update. WT Companion restarts by itself when it's installed.", 8000);
+    await api(b.dataset.update != null ? "/api/app/update" : "/api/app/check-update", { method: "POST" });
   } catch (err) {
     b.disabled = false;
-    toast(`Couldn't start the update: ${(err as Error).message}. Try again from the tray icon menu.`, 8000);
+    toast(`Couldn't do that (${(err as Error).message}). Check that WT Companion is still running, then try again.`, 8000);
   }
 });
 
@@ -140,6 +211,8 @@ live(
   (s) => {
     snap = s;
     renderStatus(s);
+    renderUpdate(s);
+    renderVersion(s);
     if (tab === "live") renderLive();
     if (tab === "perf") renderPerfLive();
   },
@@ -147,7 +220,7 @@ live(
     if (up) return;
     document.getElementById("conn")!.className = "st off";
     document.getElementById("connText")!.textContent = "Companion offline";
-    document.getElementById("connTime")!.textContent = "";
+    document.getElementById("connSub")!.textContent = "Start the app again";
   },
 );
 
@@ -169,37 +242,35 @@ let towerMatch: number | null = null;
 function buildLive() {
   liveBuilt = true;
   towerPrimed = false;
-  // One order number per region serves both layouts: on a wide screen the two
-  // columns keep their relative order; on a narrow one the columns dissolve and
-  // the regions interleave (verdict, alerts, this battle, players, feed...).
+  // In reading order: what is happening to you, then who is in the match. On a
+  // wide screen the two halves are the two columns.
   app.innerHTML = `
   <div id="lv-notice"></div>
   <p class="sr" id="lv-say" aria-live="polite"></p>
+  <section class="verdict" id="lv-verdict" data-state="wait" aria-labelledby="lv-say"></section>
+  <section class="alertbar" id="lv-alerts" role="alert" hidden></section>
   <div class="live" id="lv">
     <div class="stack">
-      <section class="verdict o1" id="lv-verdict" data-state="wait" aria-labelledby="lv-say"></section>
-      <section class="alertbar o2" id="lv-alerts" role="alert" hidden></section>
-      <section class="plate o5">
-        <div class="head"><h2 class="h">Players</h2><span class="count" id="lv-count"></span>
-          <div class="seg" id="lv-seg" role="group" aria-label="Filter by team">
-            <button data-f="all">All</button><button data-f="friendly">Your team</button><button data-f="enemy">Enemy</button>
-          </div>
-        </div>
-        <div class="sides" id="lv-sides"></div>
-        <div id="lv-tower"></div>
-      </section>
+    <section class="plate"><div class="head"><h2 class="h"><span id="lv-battle-h">This battle</span></h2></div><div class="in" id="lv-battle"></div></section>
+    <section class="plate spots" id="lv-spots" hidden>
+      <div id="lv-spots-top"></div>
+      <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
+      <div id="lv-spots-credit"></div>
+    </section>
+    <section class="plate" id="lv-flight" hidden></section>
     </div>
     <div class="stack">
-      <section class="plate o3"><div class="head"><h2 class="h" id="lv-battle-h">This battle</h2></div><div class="in" id="lv-battle"></div></section>
-      <section class="plate spots o4" id="lv-spots" hidden>
-        <div id="lv-spots-top"></div>
-        <a class="spotmap" id="lv-spotmap-link" href="/map" target="_blank" hidden><canvas id="lv-spotmap" role="img" aria-label="Map"></canvas><span class="open">Open full map</span></a>
-        <div id="lv-spots-credit"></div>
-      </section>
-      <section class="plate o6"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
-      <section class="plate o8" id="lv-flight" hidden></section>
-      <section class="plate o9"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
-      <section class="plate devices o10" id="lv-devices"></section>
+    <section class="plate">
+      <div class="head"><h2 class="h">Players</h2><span class="count" id="lv-count"></span>
+        <div class="seg" id="lv-seg" role="group" aria-label="Filter by team">
+          <button data-f="all">All</button><button data-f="friendly">Your team</button><button data-f="enemy">Enemy</button>
+        </div>
+      </div>
+      <div class="sides" id="lv-sides"></div>
+      <div id="lv-tower"></div>
+    </section>
+    <section class="plate"><div class="head"><h2 class="h">Kill feed</h2></div><ul class="feed" id="lv-feed"></ul></section>
+    <section class="plate"><div class="head"><h2 class="h">Chat</h2></div><ul class="feed" id="lv-chat"></ul></section>
     </div>
   </div>`;
   const seg = document.getElementById("lv-seg")!;
@@ -280,8 +351,7 @@ function renderVerdict(s: Snapshot, v: LiveView) {
   const shows = v.kind === "battle" || v.kind === "last";
   const state = shows ? tierState(t) : "wait";
   if (el.dataset.state !== state) el.dataset.state = state;
-  // A finished battle keeps its verdict in its colour, but as a record on the
-  // plate, not as a live alarm.
+  // A finished battle is a record, not an alarm: only its full stop keeps the colour.
   el.classList.toggle("ended", v.kind === "last");
   let head: string, proof: string;
   if (v.kind === "test") {
@@ -305,15 +375,16 @@ function renderVerdict(s: Snapshot, v: LiveView) {
   const brTitle = t.my_br_note ? `From ${t.my_br_note}: the matchmaker uses your lineup's highest BR` : "Your highest BR spawned this battle";
   const say = document.getElementById("lv-say")!;
   if (say.textContent !== head) say.textContent = head;
-  patch("lv-verdict", `<div class="vin">
-    <div class="vhead"><div class="v" aria-hidden="true">${esc(head)}</div>
-    <p class="proof">${proof}</p></div>
+  // The number stays on one line with the square full stop that carries the state.
+  const words = esc(head).split(" "), end = words.pop();
+  patch("lv-verdict", `<div class="v" aria-hidden="true">${words.join(" ")} <span class="n">${end}<i class="dot"></i></span></div>
+    <p class="proof">${proof}</p>
     <div class="block">
-      <div class="vcell"><span class="lab">Your vehicle</span><span class="fig">${shows && v.vehicle ? vname(v.vehicle) : "—"}</span></div>
+      <div><span class="lab">Your vehicle</span><span class="fig">${shows && v.vehicle ? vname(v.vehicle) : "—"}</span></div>
       <div title="${esc(brTitle)}"><span class="lab">Your BR</span><span class="fig">${shows ? br(t.my_br) : "—"} <small>${esc((MODE_SHORT[s.mode] ?? s.mode) + src)}</small></span></div>
       <div><span class="lab">Match top</span><span class="fig">${top}</span></div>
       <div title="Vehicles in the kill feed of the same type as yours, with a known BR. Only these count towards the verdict."><span class="lab">Counted</span><span class="fig">${shows ? t.seen : "—"}</span></div>
-    </div></div>`);
+    </div>`);
 }
 
 /** Alerts get their own strip under the verdict: in a battle they are the second
@@ -419,13 +490,13 @@ function renderTower(v: LiveView) {
     return d === 0 ? "=" : d > 0 ? `+${d.toFixed(1)}` : `−${Math.abs(d).toFixed(1)}`;
   };
   const sideName = (s: Side) => (s === "f" ? "Your team" : s === "e" ? "Enemy" : "Side unknown");
-  const GROUPS = [["up", "Above your BR"], ["same", "Your BR"], ["down", "Below your BR"], ["", "Not counted"]];
+  const GROUPS = ["Above your BR", "Your BR", "Below your BR", "Not counted"];
   const groupRow = (i: number) => {
     const g = groupOf(rows[i]);
     if (mine == null || (i > 0 && groupOf(rows[i - 1]) === g)) return "";
-    const [state, name] = GROUPS[g];
+    const name = GROUPS[g];
     const why = g === 3 ? "A different type of vehicle from yours, or its BR isn't known, so it doesn't count towards the verdict" : "";
-    return `<tr class="grp"><td colspan="8"${why ? ` title="${why}"` : ""}><span class="g"><span class="st" data-state="${state}"></span>${name} <em>${rows.filter((x) => groupOf(x) === g).length}</em></span></td></tr>`;
+    return `<tr class="grp"><td colspan="8"${why ? ` title="${why}"` : ""}><span class="g">${name} <em>${rows.filter((x) => groupOf(x) === g).length}</em></span></td></tr>`;
   };
   const html = `<table>
     <caption class="sr">Players seen in the kill feed, ranked by battle rating</caption>
@@ -440,7 +511,7 @@ function renderTower(v: LiveView) {
         <td class="num pos">${i + 1}</td>
         <td class="tk"><i class="tick ${r.side === "u" ? "" : r.side}" title="${sideName(r.side)}"></i><span class="sr">${sideName(r.side)}</span></td>
         <td class="veh" title="${esc(r.vehicles_used.map(clean).join(", "))}">${vname(r.vehicle)}${more}</td>
-        <td class="pl">${vname(r.player)}${r.is_me ? " (you)" : ""}</td>
+        <td class="pl">${r.is_me ? "[you] " : ""}${vname(r.player)}</td>
         <td class="fig num">${br(r.br)}${r.br_ambiguous ? `<span title="Several vehicles share this name; showing the lowest BR">*</span>` : ""}</td>
         <td class="fig num">${r.is_me || nc ? "—" : gap(r.br)}</td>
         <td class="fig num kd">${r.kills}</td><td class="fig num kd">${r.deaths}</td>
@@ -486,13 +557,13 @@ function renderSide(s: Snapshot, v: LiveView) {
     : `<li class="muted">Battle chat shows here, translated when a translator is set up in Settings.</li>`);
   // Housekeeping stays out of the way during a battle.
   const devices = document.getElementById("lv-devices")!;
-  devices.hidden = s.in_battle;
+  devices.hidden = s.in_battle || tab !== "live";
   const lan = info?.lan_url;
   const lights = s.lights.wooting_connected ? "Wooting connected" : s.lights.wooting_error ? "Wooting not connected (see Settings)" : "Lights off";
   patch("lv-devices", `${lan
-      ? `Phone map <a href="${esc(lan)}map" target="_blank">${esc(lan)}map</a><br>Gauges <a href="${esc(lan)}gauges" target="_blank">${esc(lan)}gauges</a>`
+      ? `On your phone: map <a href="${esc(lan)}map" target="_blank">${esc(lan)}map</a>, gauges <a href="${esc(lan)}gauges" target="_blank">${esc(lan)}gauges</a>`
       : `Turn on phone access in <a href="#" data-goto="settings">Settings</a> to open the map on a phone or tablet.`}
-    <br>${lights} · BR data ${esc(s.db_generated || "bundled")}, ${s.db_vehicles} vehicles`);
+    <br>${lights}. BR data ${esc(s.db_generated || "bundled")}, ${s.db_vehicles} vehicles`);
 }
 
 /** The live map, plus ThunderSpots' best squares for both sides when it knows
@@ -541,7 +612,7 @@ function renderSpots(s: Snapshot, v: LiveView) {
 
 function renderLive() {
   const s = snap;
-  if (!s) { app.innerHTML = loading(3); liveBuilt = false; return; }
+  if (!s) { app.innerHTML = loading(); liveBuilt = false; return; }
   if (!liveBuilt || !document.getElementById("lv-verdict")) buildLive();
   patch("lv-notice", s.player_name_set ? "" : `<div class="notice"><p>Set your in-game nickname so the kill feed knows which kills are yours and which team is which.</p><button class="btn primary" data-goto="settings">Open Settings</button></div>`);
   const v = viewOf(s);
@@ -554,7 +625,7 @@ function renderLive() {
 
 // ------------------------------------------------------------------ stats
 async function renderStats() {
-  app.innerHTML = loading(3);
+  app.innerHTML = loading();
   type K = { name: string; count: number; vehicle: string | null };
   let s: {
     matches: number; total_minutes: number; kills: number; deaths: number;
@@ -597,16 +668,17 @@ async function renderStats() {
     }
   });
   const vehicles = s.per_vehicle.filter((v) => v.matches > 0 && !junk(v.vehicle));
+  caption(`${s.matches} battle${s.matches === 1 ? "" : "s"} on record`);
   app.innerHTML = `<div class="stack">
     <div class="cols two">
-      <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="in"><div class="figs big">
+      <section class="plate"><div class="head"><h2 class="h">Career</h2></div><div class="in"><div class="figs big three">
         ${cell("Battles", String(s.matches))}
         ${cell("Hours", (s.total_minutes / 60).toFixed(1))}
         ${cell("K/D", kdOf(s.kills, s.deaths))}
       </div><p class="session">${s.kills} kills, ${s.deaths} deaths.</p></div></section>
-      <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2><span class="count">${called || ""}</span></div>
+      <section class="plate"><div class="head"><h2 class="h">Matchmaking</h2></div>
         ${called
-          ? `<div class="in"><div class="figs big">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Top or down", pct(n("down")), "%", n("down") ? "good" : "")}</div>
+          ? `<div class="in"><div class="figs big three">${cell("Uptiered", pct(upAll), "%")}${cell("Full uptier", pct(n("full")), "%", n("full") ? "bad" : "")}${cell("Top or down", pct(n("down")), "%", n("down") ? "good" : "")}</div>
              <p class="session">Out of ${called} battle${called === 1 ? "" : "s"} with a verdict${states.length > called ? ` (${states.length - called} had too little proof)` : ""}.</p></div>`
           : `<p class="empty"><b>No verdicts yet.</b> Each battle's verdict is saved when it ends; the rates show here.</p>`}
       </section>
@@ -680,12 +752,12 @@ async function renderMapsPlate() {
         ctx.lineWidth = 2;
         for (const [x, y] of h.kills) {
           const [X, Y] = P(x, y);
-          ctx.fillStyle = C.yellow; ctx.strokeStyle = C.canvas;
+          ctx.fillStyle = C.yellow; ctx.strokeStyle = C.bg;
           ctx.fillRect(X - 4, Y - 4, 8, 8); ctx.strokeRect(X - 4, Y - 4, 8, 8);
         }
         for (const [x, y] of h.deaths) {
           const [X, Y] = P(x, y);
-          ctx.strokeStyle = C.canvas; ctx.lineWidth = 5;
+          ctx.strokeStyle = C.bg; ctx.lineWidth = 5;
           ctx.beginPath(); ctx.moveTo(X - 5, Y - 5); ctx.lineTo(X + 5, Y + 5); ctx.moveTo(X + 5, Y - 5); ctx.lineTo(X - 5, Y + 5); ctx.stroke();
           ctx.strokeStyle = C.red; ctx.lineWidth = 2.5; ctx.stroke();
         }
@@ -724,20 +796,21 @@ const chipOf = (m: MatchRow) => liveMatch(m.id)
   : `<span class="chip" data-state="${tierStateOfLabel(m.tier_label)}" title="${esc(m.tier_label ?? "")}">${esc(tierChip(m.tier_label))}</span>`;
 
 async function renderMatches() {
-  app.innerHTML = loading(2);
+  app.innerHTML = loading();
   let rows: MatchRow[];
   try { rows = await api<MatchRow[]>("/api/matches?limit=200"); } catch (e) { app.innerHTML = failed("your battles", e); return; }
   if (tab !== "matches") return;
+  caption(rows.length ? `${rows.length} battle${rows.length === 1 ? "" : "s"}, newest first` : "");
   const days = rows.map((m) => dayOf(m.started_at));
   const dayRow = (i: number) => i > 0 && days[i - 1] === days[i] ? ""
     : `<tr class="grp"><td colspan="7"><span class="g">${days[i]} <em>${days.filter((d) => d === days[i]).length}</em></span></td></tr>`;
   app.innerHTML = `<div class="stack">
-    <section class="plate scrollx"><div class="head"><h2 class="h">Battles</h2><span class="count">${rows.length || ""}</span></div>
+    <section class="plate scrollx"><div class="head"><h2 class="h">Battles</h2></div>
     ${rows.length
-      ? `<table><thead><tr><th>Time</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr></thead>
+      ? `<table class="battles"><thead><tr><th>Time</th><th>Type</th><th>Vehicles</th><th class="num">K</th><th class="num">D</th><th class="num">Length</th><th>Matchmaking</th></tr></thead>
         <tbody>${rows.map((m, i) => `${dayRow(i)}<tr class="click" data-id="${m.id}">
           <td class="time"><a class="rowlink" href="#matches/${m.id}" aria-controls="detail" aria-label="Battle of ${when(m.started_at)}">${clock(m.started_at)}</a></td><td class="dim">${esc((m.army ?? "?").replace(/^./, (c) => c.toUpperCase()))}</td>
-          <td class="veh">${m.vehicles ? vname(m.vehicles) : "—"}</td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
+          <td class="veh" title="${esc(clean(m.vehicles))}"><span class="tr-name">${m.vehicles ? vname(m.vehicles) : "—"}</span></td><td class="fig num">${m.kills}</td><td class="fig num">${m.deaths}</td>
           <td class="fig num">${m.duration_s ? mmss(m.duration_s) : liveMatch(m.id) ? "now" : "—"}</td>
           <td>${chipOf(m)}</td></tr>`).join("")}</tbody></table>`
       : `<p class="empty"><b>No battles recorded yet.</b> Every battle you play with the companion running is saved here with its track, speed and kill feed.</p>`}
@@ -767,7 +840,7 @@ async function showMatch(id: number) {
   type S = { t: number; x: number | null; y: number | null; alt: number | null; tas: number | null; energy: number | null; throttle: number | null };
   type E = { t: number; action: string; actor: string; actor_vehicle: string; target: string | null; target_vehicle: string | null; raw: string; by_me: boolean; on_me: boolean };
   const el = document.getElementById("detail")!;
-  el.innerHTML = loading(1);
+  el.innerHTML = loading();
   let d: { match: MatchRow; samples: S[]; events: E[] };
   try { d = await api(`/api/matches/${id}`); } catch (e) { el.innerHTML = failed("this battle", e); return; }
   const air = d.match.army === "air";
@@ -796,10 +869,10 @@ async function showMatch(id: number) {
     air
       ? [
           { name: "Altitude", color: C.blue, values: d.samples.map((s) => s.alt), unit: "m" },
-          { name: "Speed", color: C.ink, values: d.samples.map((s) => s.tas), unit: "km/h" },
-          { name: "Energy", color: C.greenInk, values: d.samples.map((s) => s.energy), unit: "m" },
+          { name: "Speed", color: C.fg, values: d.samples.map((s) => s.tas), unit: "km/h" },
+          { name: "Energy", color: C.green, values: d.samples.map((s) => s.energy), unit: "m" },
         ]
-      : [{ name: "Speed", color: C.ink, values: d.samples.map((s) => s.tas), unit: "km/h" }],
+      : [{ name: "Speed", color: C.fg, values: d.samples.map((s) => s.tas), unit: "km/h" }],
     markers,
   );
   trackChart(document.getElementById("track") as HTMLCanvasElement, d.samples);
@@ -827,7 +900,7 @@ function climbTable(p: Perf) {
     return { km: +band, best, rate, sure, span: `${pts[0][0]}–${pts[pts.length - 1][0]}` };
   }).sort((a, b) => a.km - b.km);
   if (!rows.length) return "";
-  return `<table><thead><tr><th>Altitude</th><th class="num">Best climb speed (IAS km/h)</th><th class="num">Climb (m/s)</th><th class="num">Speeds tried</th></tr></thead>
+  return `<table><thead><tr><th>Altitude</th><th class="num">Climb at <small>IAS km/h</small></th><th class="num">Rate <small>m/s</small></th><th class="num">Tried</th></tr></thead>
   <tbody>${rows.map((r) => `<tr><td class="fig">${r.km}–${r.km + 1} km</td><td class="fig num">${r.best}${r.sure ? "" : ` <span class="lab">learning</span>`}</td><td class="fig num">${num(r.rate, 1)}</td><td class="fig num">${r.span}</td></tr>`).join("")}</tbody></table>`;
 }
 
@@ -856,7 +929,7 @@ function renderPerfLive() {
   const btn = document.getElementById("testBtn") as HTMLButtonElement | null;
   if (btn) {
     btn.textContent = snap.test_mode ? "Stop test mode" : "Start test mode";
-    // Lavender only when it's the obvious next step: in the hangar, not mid-battle.
+    // Filled only when it's the obvious next step: in the hangar, not mid-battle.
     btn.classList.toggle("primary", !snap.test_mode && !snap.in_battle);
   }
   const html = snap.test_mode
@@ -866,10 +939,11 @@ function renderPerfLive() {
 }
 
 async function renderPerf() {
-  app.innerHTML = loading(2);
+  app.innerHTML = loading();
   let all: { vehicle_id: string; vehicle_name: string; updated_at: string; data: Perf }[];
   try { all = await api("/api/perf"); } catch (e) { app.innerHTML = failed("test-flight results", e); return; }
   if (tab !== "perf") return;
+  caption(`${all.length} aircraft measured`);
   app.innerHTML = `<div class="stack">
     <section class="plate"><div class="head"><h2 class="h">Test-flight analyzer</h2><span class="grow"></span>
       ${info?.is_local ? `<button class="btn" id="testBtn">Start test mode</button>` : ""}</div>
@@ -920,7 +994,7 @@ const FIELDS: [string, ReturnType<typeof field>[], ("fold-int" | "fold-adv")?][]
   ["App", [
     field("open_dashboard_on_start", "Open the dashboard when the app starts", "check", "Off: the app starts in the tray. Click the tray icon to open the dashboard."),
     field("start_with_windows", "Start with Windows", "check", "Starts in the tray when you sign in to Windows."),
-    field("auto_update", "Update by itself", "check", "Installs new versions when the app starts or after you close the game, never during a battle. Off: a button offers the update."),
+    field("auto_update", "Update by itself", "check", "Installs a new version when you open the app or close the game, never during a battle. Off: the app only tells you, with a button to install it."),
     field("thunderspots", "Map tips from ThunderSpots", "check", "In Ground RB, recognises the map and shows the best spot for your spawn from thunderspots.com (a fan project by Narzgel WT). Downloads that site's small map data; nothing about you is sent."),
   ]],
   ["Alerts", [
@@ -967,10 +1041,11 @@ async function renderSettings() {
     app.innerHTML = `<div class="notice"><p>Settings can only be changed on the PC running WT Companion.</p></div>`;
     return;
   }
-  app.innerHTML = loading(3);
+  app.innerHTML = loading();
   let cfg: Cfg;
   try { cfg = await api<Cfg>("/api/config"); } catch (e) { app.innerHTML = failed("settings", e); return; }
   if (tab !== "settings") return;
+  caption("Kept on this PC");
   const fieldset = ([legend, fs]: (typeof FIELDS)[number]) => `<fieldset><legend><h2 class="h">${legend}</h2></legend>${fs.map((f) => {
       const v = getPath(cfg, f.path);
       const id = `f_${f.path.replace(/\./g, "_")}`;
@@ -989,7 +1064,7 @@ async function renderSettings() {
     }).join("")}</fieldset>`;
   const group = (k?: string) => FIELDS.filter((g) => g[2] === k).map(fieldset).join("");
   app.innerHTML = `<form class="settings" id="f" novalidate>
-    ${group(undefined)}
+    ${group(undefined).replace(`<h2 class="h">App</h2></legend>`, `$&<div id="set-ver"></div>`)}
     <details class="fold"><summary><h2 class="h">Discord, lights and chat translation</h2><span class="dim">Optional extras</span></summary><div class="stack">${group("fold-int")}</div></details>
     <details class="fold"><summary><h2 class="h">Connection and troubleshooting</h2><span class="dim">Only if something doesn't connect</span></summary><div class="stack">${group("fold-adv")}</div></details>
     <div class="savebar">
@@ -1000,6 +1075,8 @@ async function renderSettings() {
       <span class="path" title="${esc(info?.data_dir ?? "")}">Data folder ${esc(info?.data_dir ?? "")}</span>
     </div>
   </form>`;
+  cache.delete("set-ver");
+  if (snap) renderVersion(snap);
   const form = document.getElementById("f") as HTMLFormElement;
   const dirtyEl = document.getElementById("dirty")!;
   const setDirty = (d: boolean) => { settingsDirty = d; dirtyEl.hidden = !d; };

@@ -26,6 +26,7 @@ use tokio_stream::StreamExt;
 use wt_core::config::{app_dir, Config};
 use wt_core::integrations::{post_discord, MatchSummary};
 use wt_core::recorder::Recorder;
+use wt_core::update::Step;
 use wt_core::{Engine, Shared};
 
 pub mod logging;
@@ -95,6 +96,7 @@ pub fn router(engine: Engine) -> Router {
         .route("/api/overlay-edit", post(set_overlay_edit))
         .route("/api/app/show", post(show_app))
         .route("/api/app/update", post(install_update))
+        .route("/api/app/check-update", post(check_update))
         .route("/api/open-url", post(open_url))
         .route("/api/brdb/refresh", post(refresh_brdb))
         .route("/api/discord/test", post(discord_test))
@@ -152,10 +154,19 @@ async fn show_app(State(e): State<Engine>) -> Json<Value> {
     Json(json!({ "app": "wt-companion" }))
 }
 
-/// The dashboard's "Install update" button. Only the desktop app installs
+/// The dashboard's "check for updates".
+async fn check_update(State(e): State<Engine>) -> ApiResult {
+    if e.update().step == Step::Off {
+        return Err((StatusCode::CONFLICT, "only the desktop app updates itself".into()));
+    }
+    e.check_update.notify_one();
+    Ok(Json(json!({ "ok": true })).into_response())
+}
+
+/// The dashboard's "update now" button. Only the desktop app installs
 /// updates; headless mode has none to offer.
 async fn install_update(State(e): State<Engine>) -> ApiResult {
-    if e.update_available.read().unwrap_or_else(PoisonError::into_inner).is_none() {
+    if e.update().version.is_none() {
         return Err((StatusCode::CONFLICT, "no update is waiting".into()));
     }
     e.install_update.notify_one();

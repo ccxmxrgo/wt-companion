@@ -23,6 +23,7 @@ use crate::teams::{Team, TeamGraph};
 use crate::testflight::{Perf, TestFlight};
 use crate::thunderspots::{MapFacts, SpotsView, ThunderSpots};
 use crate::tier::{self, TierEstimate, TierStatus};
+use crate::update::UpdateInfo;
 
 const TICK: Duration = Duration::from_millis(200);
 const END_GRACE: Duration = Duration::from_secs(4);
@@ -192,9 +193,8 @@ pub struct Snapshot {
     /// once the lookup has given up.
     pub spots_note: Option<String>,
     pub session_totals: SessionTotals,
-    /// A newer version of the desktop app that is ready to install (the
-    /// desktop shell checks GitHub Releases; always null in headless mode).
-    pub update_available: Option<String>,
+    /// The desktop app's updater (`off` in headless mode).
+    pub update: UpdateInfo,
 }
 
 #[derive(Default)]
@@ -262,8 +262,10 @@ pub struct Shared {
     /// Raised when another launch of the app asks this one to show its dashboard.
     pub show_dashboard: tokio::sync::Notify,
     pub thunderspots: ThunderSpots,
-    /// Set by the desktop shell when an update is found.
-    pub update_available: RwLock<Option<String>>,
+    /// Kept by the desktop shell, which checks, downloads and installs.
+    update: RwLock<UpdateInfo>,
+    /// Raised to look for an update now: the dashboard asks, or you open the app.
+    pub check_update: tokio::sync::Notify,
     /// Raised when the dashboard asks the desktop shell to install it.
     pub install_update: tokio::sync::Notify,
 }
@@ -292,7 +294,8 @@ impl Shared {
             chat_translations: Mutex::new(HashMap::new()),
             capture,
             show_dashboard: tokio::sync::Notify::new(),
-            update_available: RwLock::new(None),
+            update: RwLock::new(UpdateInfo::default()),
+            check_update: tokio::sync::Notify::new(),
             install_update: tokio::sync::Notify::new(),
             thunderspots: ThunderSpots::new(crate::config::app_dir().join("thunderspots")),
         })
@@ -327,6 +330,14 @@ impl Shared {
 
     pub fn set_overlay_edit(&self, on: bool) {
         self.overlay_edit.store(on, Ordering::Relaxed);
+    }
+
+    pub fn update(&self) -> UpdateInfo {
+        self.update.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn set_update(&self, u: UpdateInfo) {
+        *self.update.write().unwrap_or_else(PoisonError::into_inner) = u;
     }
 
     pub fn overlay_edit(&self) -> bool {
@@ -1415,7 +1426,10 @@ impl Runner {
                 None
             },
             session_totals: self.totals.clone(),
-            update_available: self.e.update_available.read().unwrap_or_else(PoisonError::into_inner).clone(),
+            update: {
+                let u = self.e.update();
+                UpdateInfo { by_itself: u.by_itself && cfg.auto_update, ..u }
+            },
         };
         let json = Arc::new(serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into()));
         *self.e.snapshot.write().unwrap_or_else(PoisonError::into_inner) = json.clone();

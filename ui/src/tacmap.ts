@@ -3,12 +3,12 @@
 // (the game's own map image and markers from 8111), plus the grid labels and,
 // on maps ThunderSpots covers, the best grid square for each spawn.
 
-import { C, FONT, SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
+import { C, MONO, SIDE_COLORS, sideOf, type MapObj, type Snapshot } from "./common";
 
-const YELLOW = C.yellow, RED = C.red, INK = C.ink, GROUND = C.canvas;
-/** C.canvas and C.ink at an opacity: the dark edge under text, and grid lines. */
-const shade = (a: number) => `rgb(1 1 2 / ${a})`;
-const line = (a: number) => `rgb(247 248 248 / ${a})`;
+const YELLOW = C.yellow, RED = C.red, INK = C.fg, GROUND = C.bg;
+/** C.bg and C.fg at an opacity: the dark edge under text, and grid lines. */
+const shade = (a: number) => `rgb(10 10 10 / ${a})`;
+const line = (a: number) => `rgb(245 245 245 / ${a})`;
 /** Height of a label tab. */
 const TAB_H = 19;
 
@@ -144,9 +144,9 @@ export class TacMap {
       ctx.beginPath(); ctx.arc(0, 0, 14 * k, 0, 7); ctx.stroke();
     } else if (o.type.startsWith("respawn")) {
       ctx.globalAlpha = 0.6;
-      ctx.beginPath(); ctx.roundRect(-7 * k, -7 * k, 14 * k, 14 * k, 3 * k); ctx.fill();
+      ctx.beginPath(); ctx.rect(-7 * k, -7 * k, 14 * k, 14 * k); ctx.fill();
     } else {
-      ctx.beginPath(); ctx.roundRect(-r, -r * 0.7, r * 2, r * 1.4, 1.5); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.rect(-r, -r * 0.7, r * 2, r * 1.4); ctx.fill(); ctx.stroke();
       if (ang != null) {
         ctx.rotate(ang);
         ctx.strokeStyle = col; ctx.lineWidth = 2;
@@ -169,8 +169,8 @@ export class TacMap {
     ctx.fillRect(0, 0, W, H);
     const m = snap?.map;
     if (!m) {
-      ctx.fillStyle = C.ink3;
-      ctx.font = `400 15px ${FONT}`;
+      ctx.fillStyle = C.mu;
+      ctx.font = `400 13px ${MONO}`;
       const t = this.opts.emptyText?.(snap) ?? (snap?.connected ? "The map appears when a battle starts." : "Game not running. Start War Thunder on your PC.");
       ctx.fillText(t, 20, 40);
       return;
@@ -234,7 +234,7 @@ export class TacMap {
       // placed first, so they get the clear spots. An enemy square that is also
       // one of yours is outlined a little further in, so both outlines show.
       ctx.save();
-      ctx.font = `600 12px ${FONT}`;
+      ctx.font = `600 12px ${MONO}`;
       if (sp) {
         const hit = (q: Box) => tabs.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + TAB_H && o.y < q.y + TAB_H);
         const known = sp.teams.some((t) => t.yours != null);
@@ -251,7 +251,7 @@ export class TacMap {
             const inset = outlined.has(r.sq) ? 6 : 2;
             outlined.add(r.sq);
             ctx.strokeStyle = color; ctx.lineWidth = rank === 1 ? 2.5 : 1.5; ctx.setLineDash(rank === 1 ? [7, 5] : [4, 4]);
-            ctx.beginPath(); ctx.roundRect(X + inset, Y + inset, size - inset * 2, size - inset * 2, Math.min(6, size / 6)); ctx.stroke();
+            ctx.beginPath(); ctx.rect(X + inset, Y + inset, size - inset * 2, size - inset * 2); ctx.stroke();
             ctx.setLineDash([]);
             const text = `${tag(t.side)}${rank} ${r.sq}`;
             const w = ctx.measureText(text).width + 12;
@@ -265,7 +265,7 @@ export class TacMap {
       ctx.restore();
       if (snap?.spots && !sp) {
         // Say why the squares are gone instead of silently dropping them.
-        ctx.font = `500 13px ${FONT}`;
+        ctx.font = `400 12px ${MONO}`;
         ctx.lineWidth = 3;
         ctx.strokeStyle = shade(0.85);
         ctx.fillStyle = INK;
@@ -276,7 +276,7 @@ export class TacMap {
       }
       if (sp && !compact) {
         // Credit pinned to the visible bottom-left, wherever the map is panned.
-        ctx.font = `500 13px ${FONT}`;
+        ctx.font = `400 12px ${MONO}`;
         ctx.lineWidth = 3;
         ctx.strokeStyle = shade(0.85);
         ctx.fillStyle = INK;
@@ -298,7 +298,7 @@ export class TacMap {
         const [cc, d] = P(o.ex, o.ey);
         ctx.strokeStyle = SIDE_COLORS[sideOf(o)];
         ctx.lineWidth = 5;
-        ctx.lineCap = "round";
+        ctx.lineCap = "butt";
         ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
         ctx.lineCap = "butt";
       }
@@ -312,20 +312,20 @@ export class TacMap {
     }
     // Grid labels go on top of the markers, on the grid's own edge, with a dark
     // edge so they read over terrain.
-    ctx.font = `600 ${labelPx - 1}px ${FONT}`;
+    ctx.font = `600 ${labelPx - 1}px ${MONO}`;
     ctx.lineWidth = 3;
     ctx.strokeStyle = shade(0.85);
     ctx.fillStyle = INK;
-    ctx.lineJoin = "round";
+    ctx.lineJoin = "round"; // the dark edge under the letters
     ctx.textAlign = "center";
     for (const [t, x, y] of labels) { ctx.strokeText(t, x, y); ctx.fillText(t, x, y); }
     ctx.textAlign = "start";
     // Best-spot tabs over the markers, so a tank or a zone never hides them.
-    ctx.font = `600 12px ${FONT}`;
+    ctx.font = `600 12px ${MONO}`;
     for (const tb of tabs) {
       ctx.fillStyle = tb.color;
-      ctx.beginPath(); ctx.roundRect(tb.x, tb.y, tb.w, TAB_H, 5); ctx.fill();
-      ctx.fillStyle = C.onColor;
+      ctx.beginPath(); ctx.rect(tb.x, tb.y, tb.w, TAB_H); ctx.fill();
+      ctx.fillStyle = C.bg;
       ctx.fillText(tb.t, tb.x + 6, tb.y + 14);
     }
     ctx.lineWidth = 1;
@@ -350,15 +350,15 @@ export class TacMap {
       ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(cc, d); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = YELLOW;
-      ctx.beginPath(); ctx.arc(cc, d, 4, 0, 7); ctx.fill();
-      ctx.font = `600 14px ${FONT}`;
+      ctx.fillRect(cc - 4, d - 4, 8, 8);
+      ctx.font = `600 13px ${MONO}`;
       const label = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(0)} m`;
       ctx.fillStyle = YELLOW;
       // Kept on the canvas when you measure near its right or top edge.
       const lw = ctx.measureText(label).width + 16;
       const lx = cc + 10 + lw > W ? cc - 10 - lw : cc + 10, ly = Math.max(4, d - 20);
-      ctx.beginPath(); ctx.roundRect(lx, ly, lw, 24, 6); ctx.fill();
-      ctx.fillStyle = C.onColor;
+      ctx.beginPath(); ctx.rect(lx, ly, lw, 24); ctx.fill();
+      ctx.fillStyle = C.bg;
       ctx.fillText(label, lx + 8, ly + 17);
     }
   }

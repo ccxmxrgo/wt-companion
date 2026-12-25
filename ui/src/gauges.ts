@@ -1,23 +1,25 @@
 // Big-gauge dashboard for a second monitor or an old tablet.
 
 import "./style.css";
-import { C, FONT, live, mmss, tierShort, tierState, vname, type Snapshot } from "./common";
+import { C, FONT, MONO, live, mmss, tierShort, tierState, vname, type Snapshot } from "./common";
 
 const css = `
-/* auto-fit: three tank dials spread across the screen, ten aircraft dials wrap. */
-#g { display: grid; gap: 16px; padding: 16px; min-height: 100vh; align-content: start; }
-.dials { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
-.gauge { background: var(--s1); border: 1px solid var(--hair); border-radius: var(--r-lg); padding: 16px 12px; text-align: center; }
+/* auto-fit: three tank dials spread across the screen, ten aircraft dials wrap.
+   The hairlines between dials are the gaps of the grid. */
+#g { min-height: 100vh; }
+.dials { display: grid; gap: 1px; overflow: hidden; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.gauge { padding: 20px 16px 16px; text-align: center; outline: 1px solid var(--ln); }
 .gauge canvas { width: 100%; aspect-ratio: 1.35; display: block; max-height: 62vh; }
-.gauge .t { margin-top: 2px; font: 500 15px/1.3 var(--ui); color: var(--ink-2); }
-.gauge.hot { border-color: var(--red); background: color-mix(in srgb, var(--red) 18%, var(--s1)); }
-.gauge.hot .t { color: var(--ink); }
-/* #g: this bar is a panel of its own, not the header row of one (.head in style.css). */
-#g .head { gap: 10px 22px; min-height: 60px; padding: 12px 18px; background: var(--s1); border: 1px solid var(--hair); border-radius: var(--r-lg); }
-.head .v { font: 600 24px/1.2 var(--ui); letter-spacing: -.025em; }
-.head .f2 { font: 500 20px/1.2 var(--ui); letter-spacing: -.015em; font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.head .chip { font-size: 16px; padding: 5px 13px 5px 11px; }
-.head .idle { font: 500 18px/1.3 var(--ui); letter-spacing: -.015em; color: var(--ink-2); }
+.gauge .t { margin-top: 4px; font-size: 12px; line-height: 18px; letter-spacing: .1em; text-transform: uppercase; color: var(--mu); }
+.gauge.hot { background: var(--red); }
+.gauge.hot .t { color: var(--bg); }
+#g .head { gap: 8px 28px; min-height: 72px; padding: 14px 20px; }
+#g .head::before { content: none; }
+.head .v { font: 700 28px/32px var(--sans); letter-spacing: -.02em; }
+.head .f2 { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--mu); }
+.head .chip { font-size: 16px; line-height: 24px; }
+.head .chip::before { width: 12px; height: 12px; }
+.head .idle { font: 700 28px/32px var(--sans); letter-spacing: -.02em; text-transform: lowercase; }
 `;
 const st = document.createElement("style");
 st.textContent = css;
@@ -59,7 +61,7 @@ function build(gs: G[], head: string) {
 }
 
 /** Thickness of a dial's track. */
-const TRACK = 10;
+const TRACK = 8;
 
 /** Returns "crit" | "warn" | "" for the value against the gauge's limits. */
 function level(g: G, v: number | null, warn?: number, crit?: number): string {
@@ -78,7 +80,9 @@ function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, cr
   const cx = W / 2, cy = H * 0.62, r = Math.min(W / 2, H * 0.62) - 12;
   const warn = warnAt ?? g.warn, crit = critAt ?? g.crit;
   const lv = level(g, v, warn, crit);
-  const col = lv === "crit" ? C.red : lv === "warn" ? C.yellow : v == null ? C.ink3 : C.ink;
+  // A critical dial sits on a red ground (.hot), so it is drawn in black.
+  const hot = lv === "crit";
+  const col = hot ? C.bg : lv === "warn" ? C.yellow : v == null ? C.mu : C.fg;
   const text = v == null || !isFinite(v) ? "—" : g.count ? `${v} / ${g.max}` : v.toFixed(g.digits ?? 0);
   // The value as text too, for screen readers.
   const said = `${g.title}: ${text} ${g.unit}${lv === "crit" ? ", critical" : lv === "warn" ? ", warning" : ""}`;
@@ -86,29 +90,29 @@ function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, cr
   c.textAlign = "center";
   if (g.count) {
     c.fillStyle = col;
-    c.font = `600 ${Math.round(r * 0.5)}px ${FONT}`;
+    c.font = `700 ${Math.round(r * 0.5)}px ${FONT}`;
     c.fillText(text, cx, cy);
-    c.fillStyle = C.ink3;
-    c.font = `400 ${Math.max(13, Math.round(r * 0.14))}px ${FONT}`;
+    c.fillStyle = hot ? C.bg : C.mu;
+    c.font = `400 ${Math.max(12, Math.round(r * 0.13))}px ${MONO}`;
     c.fillText(g.unit, cx, cy + r * 0.3);
     return lv;
   }
   const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
   const at = (x: number) => a0 + (a1 - a0) * Math.min(1, Math.max(0, (x - g.min) / (g.max - g.min)));
-  c.lineCap = "round";
+  c.lineCap = "butt";
   c.lineWidth = TRACK;
-  c.strokeStyle = C.hair2;
+  c.strokeStyle = hot ? "rgb(10 10 10 / .25)" : C.ln;
   c.beginPath(); c.arc(cx, cy, r, a0, a1); c.stroke();
   // Limits as thin solid marks just outside the track, in the job colours.
   const band = (from: number, to: number, colour: string) => {
-    c.lineCap = "butt"; c.lineWidth = 3; c.strokeStyle = colour;
+    c.lineWidth = 3; c.strokeStyle = hot ? C.bg : colour;
     c.beginPath(); c.arc(cx, cy, r + 11, from, to); c.stroke();
   };
   if (warn != null) band(at(warn), crit != null ? at(crit) : a1, C.yellow);
   if (crit != null) band(at(crit), a1, C.red);
   if (g.low) { band(a0, at(g.low.crit), C.red); band(at(g.low.crit), at(g.low.warn), C.yellow); }
   if (v != null && isFinite(v)) {
-    c.lineCap = "round";
+    c.lineCap = "butt";
     c.lineWidth = TRACK;
     c.strokeStyle = col;
     c.beginPath(); c.arc(cx, cy, r, a0, at(v)); c.stroke();
@@ -116,12 +120,12 @@ function dial(cv: HTMLCanvasElement, g: G, v: number | null, warnAt?: number, cr
   c.fillStyle = col;
   // The longest figures (-12.5, 11873) are kept clear of the track.
   let px = Math.round(r * 0.46);
-  c.font = `600 ${px}px ${FONT}`;
+  c.font = `700 ${px}px ${FONT}`;
   const room = (r - TRACK) * 1.62, w = c.measureText(text).width;
-  if (w > room) { px = Math.floor((px * room) / w); c.font = `600 ${px}px ${FONT}`; }
+  if (w > room) { px = Math.floor((px * room) / w); c.font = `700 ${px}px ${FONT}`; }
   c.fillText(text, cx, cy + r * 0.12);
-  c.fillStyle = C.ink3;
-  c.font = `400 ${Math.max(13, Math.round(r * 0.14))}px ${FONT}`;
+  c.fillStyle = hot ? C.bg : C.mu;
+  c.font = `400 ${Math.max(12, Math.round(r * 0.13))}px ${MONO}`;
   c.fillText(g.unit, cx, cy + r * 0.38);
   return lv;
 }

@@ -125,7 +125,7 @@ Done on Windows since then (2026-12-11):
   UI which rows the verdict used (other domain or unknown BR = "not counted").
 - UI pass (2026-12-11): graded uptier (+0.1..+0.4 framed, +0.5 tinted yellow, full tinted red),
   alert strip under the verdict, battle-mode order classes, 12px text floor, overlay
-  opacity ≥ 0.6, settings folds. All in DESIGN.md.
+  opacity ≥ 0.6, settings folds. The look itself changed since; DESIGN.md has the current one.
 
 - Map grid: `/map_info.json` `grid_size` (metres from `grid_zero`) is the battle grid; the
   map image (`map_min..map_max`) is usually much bigger (Cargo Port: 4096 m image, 1800 m
@@ -156,8 +156,11 @@ Done on Windows since then (2026-12-11):
   Release = bump the version in Cargo.toml, package.json, ui/package.json and
   tauri.conf.json, then push a `vX.Y.Z` tag.
 - Automatic install (`wt-core/src/update.rs` decides, `src-tauri` installs): on by default
-  (`auto_update`), within 2 min of start or once the game's API has been silent for 60 s, never in a
-  battle or with the dashboard focused. `update-tried.json` in the data dir stops a failed install
+  (`auto_update`), within 2 min of opening the app (start, shortcut or tray) or once the game's API
+  has been silent for 60 s, never in a battle or with the dashboard focused. It checks 3 s after
+  start, every 30 min, whenever the app is opened and on `POST /api/app/check-update`.
+  `set_update()` in `src-tauri/src/main.rs` is the one place that reports the step, to the tray and
+  to `Snapshot.update`, which the dashboard shows on the update card and under the menu. `update-tried.json` in the data dir stops a failed install
   from repeating on every start, and keeps the dashboard closed if it was closed before.
 - Engine temperatures and throttle read the highest of every engine (`per_engine_max`), so a
   twin's overheating engine 2 alerts; jets report no coolant.
@@ -193,11 +196,12 @@ Still unverified against the real game:
 - Keep feature logic in `wt-core`; server and Tauri stay thin.
 - When adding a `Snapshot` field, update `ui/src/common.ts` to match.
 - UI look is a documented system: `DESIGN.md` (tokens, components, rules) and `PRODUCT.md`
-  (audience, principles). It is the look of cxmxrgo.com: near-black canvas, charcoal panels
-  with hairlines, system sans in sentence case, Cascadia Mono (self-hosted in
-  `ui/public/fonts`) for times and positions, lavender only for pressing, selection and
-  focus. Data colours keep one job (yellow you/uptier, blue friendly, red enemy/critical,
-  green downtier). Extend it, don't invent new colours, shadows or radii. The Live tab
+  (audience, principles). It is the look of cxmxrgo.com: a flat #0a0a0a page, hairlines instead
+  of panels, no radius anywhere, Space Grotesk for headlines, names and figures, Cascadia Mono
+  for the rest (both self-hosted in `ui/public/fonts`), a framed menu with 16px line icons whose
+  open item is lit by a dither. Colour only marks a state of the match (yellow uptier, red full
+  uptier and enemy, green downtier and live, blue your team). Extend it, don't add colours,
+  panels, shadows or rounded corners. The Live tab
   patches regions (`patch()` in dashboard.ts) instead of re-rendering every 200 ms tick.
 - Tier logic must stay conservative: never claim an uptier that the kill feed doesn't prove.
 - The user (Carlos, GitHub `ccxmxrgo`) writes in Portuguese or English. Reply in the

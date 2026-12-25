@@ -69,12 +69,13 @@ The app lives in the system tray. Click it to open the dashboard; right-click fo
 - **Check for updates** / **Install update x.y.z**
 - **Quit WT Companion**
 
-Updates: the app checks GitHub Releases when it starts and every 6 hours, and installs a new
-version by itself: right after it starts, or once the game has been closed for a minute.
-Never during a battle or while you are using the dashboard. The tray item and a button in
-the dashboard header install it sooner, and **Settings → App → Update by itself** turns the
-automatic part off. Updates are signed, and the app refuses one whose signature doesn't
-match.
+Updates: the app looks for a new version when you start or open it and every half hour, and
+installs it by itself: right after you open the app, or once the game has been closed for a
+minute. It closes and opens again on its own. Never during a battle or while you are using
+the dashboard. A card at the foot of the dashboard's menu says what it is doing and has a
+button to install right away (so does the tray item), and the version under the menu says
+whether you have the latest. **Settings → App → Update by itself** turns the automatic part
+off. Updates are signed, and the app refuses one whose signature doesn't match.
 
 Your maps (Stats tab): every battle you play is placed on its map, so you can see where
 you drive or fly most, where your kills were and where you died. Maps ThunderSpots knows

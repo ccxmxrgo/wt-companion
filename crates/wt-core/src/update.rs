@@ -1,17 +1,47 @@
-//! When the desktop app may install an update by itself, and what it remembers
-//! about the last time it did. The shell (`src-tauri`) downloads and installs.
+//! When the desktop app may install an update by itself, what it remembers about
+//! the last time it did, and what it tells the dashboard. The shell (`src-tauri`)
+//! downloads and installs.
 
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// After start, an update may go in even with the game open: you just launched
-/// the app, so a restart interrupts nothing.
-pub const JUST_STARTED: Duration = Duration::from_secs(120);
+/// After you open the app (start, shortcut, tray), an update may go in even with
+/// the game open: a restart interrupts nothing yet.
+pub const JUST_OPENED: Duration = Duration::from_secs(120);
 /// Later on, only once the game has been closed this long. Its API also stops
 /// answering for a few seconds on loading screens.
 pub const GAME_CLOSED: Duration = Duration::from_secs(60);
+
+/// Where the updater is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// Headless mode: nothing here updates itself.
+    #[default]
+    Off,
+    Checking,
+    Current,
+    /// Found, and waiting for the update button.
+    Available,
+    Downloading,
+    /// Downloaded, and waiting for a good moment.
+    Ready,
+    Installing,
+    /// The check failed, or with a `version` its download or install.
+    Failed,
+}
+
+/// The updater's state in the snapshot, so every page can say what happens next.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct UpdateInfo {
+    pub step: Step,
+    pub version: Option<String>,
+    /// It goes in without a click. Off when the setting is, or when this version
+    /// failed to install last time.
+    pub by_itself: bool,
+}
 
 const TRIED_FILE: &str = "update-tried.json";
 
@@ -31,11 +61,11 @@ impl Moment {
 
 /// May the app restart into the update now? Never in a battle, nor while `busy`
 /// (moving widgets, measuring a test flight, using the dashboard).
-pub fn may_install(m: Moment, busy: bool, uptime: Duration, game_closed: Duration) -> bool {
+pub fn may_install(m: Moment, busy: bool, opened: Duration, game_closed: Duration) -> bool {
     if m.in_battle || busy {
         return false;
     }
-    uptime <= JUST_STARTED || (!m.connected && game_closed >= GAME_CLOSED)
+    opened <= JUST_OPENED || (!m.connected && game_closed >= GAME_CLOSED)
 }
 
 /// Written just before an automatic install. If the old version starts again, the
@@ -85,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn right_after_start_or_once_the_game_is_closed() {
+    fn right_after_opening_or_once_the_game_is_closed() {
         assert!(may_install(CLOSED, false, S(10), S(10)));
         assert!(may_install(HANGAR, false, S(10), S(0)));
         // Between battles the game is still open: wait.
@@ -93,6 +123,13 @@ mod tests {
         // A loading screen, not a closed game.
         assert!(!may_install(CLOSED, false, S(9000), S(8)));
         assert!(may_install(CLOSED, false, S(9000), S(60)));
+    }
+
+    #[test]
+    fn the_dashboard_reads_these_names() {
+        let u = UpdateInfo { step: Step::Ready, version: Some("0.3.0".into()), by_itself: true };
+        assert_eq!(serde_json::to_string(&u).unwrap(), r#"{"step":"ready","version":"0.3.0","by_itself":true}"#);
+        assert_eq!(serde_json::to_string(&UpdateInfo::default()).unwrap(), r#"{"step":"off","version":null,"by_itself":false}"#);
     }
 
     #[test]

@@ -6,68 +6,67 @@
 // away from the game's own HUD in the corners, the top-centre score and the
 // bottom-centre weapons. A widget dragged in layout mode keeps its own place.
 
-import { br, C, FONT, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
+import "./fonts.css";
+import { br, C, FONT, MONO, esc, gameText, live, mmss, num, tierShort, tierState, vname, type Snapshot, climbText } from "./common";
 
+const PLATE = "10 10 10";
 const css = `
-body.overlay { margin: 0; font: 500 14px/1.3 ${FONT}; color: ${C.ink}; -webkit-font-smoothing: antialiased; --bg: .8; }
-.col { position: absolute; display: grid; gap: 6px; justify-items: start; }
+body.overlay { margin: 0; font: 400 13px/18px ${MONO}; color: ${C.fg}; --bg: .8; }
+.col { position: absolute; display: grid; gap: 4px; justify-items: start; }
 .col.right { justify-items: end; }
-.w { padding: 8px 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(15,16,17,var(--bg)); white-space: nowrap; user-select: none; text-shadow: 0 1px 2px rgba(0,0,0,.75); }
+/* Square black plates with a hairline, light enough to find their edge over
+   dark ground too. */
+.w { padding: 8px 12px; border: 1px solid rgb(245 245 245 / .22); background: rgb(${PLATE} / var(--bg)); white-space: nowrap; user-select: none; text-shadow: 0 1px 2px rgb(0 0 0 / .75); }
 .w.free { position: absolute; }
-.edit .w { outline: 2px dashed ${C.lavInk}; outline-offset: 2px; cursor: move; }
+.edit .w { outline: 2px dashed ${C.fg}; outline-offset: 2px; cursor: move; }
 .edit::before { content: "Drag a widget to give it its own place, double-click it to put it back in the column. Choose Lock overlay in the tray menu when done.";
-  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: ${C.lav}; color: #fff;
-  padding: 10px 16px; border-radius: 10px; font: 500 14px/1.2 ${FONT}; white-space: nowrap; }
-.fig { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
-.lab { font: 400 13px/1.2 ${FONT}; color: ${C.ink2}; }
-/* The verdict: --vc is the state colour. A partial uptier is framed, the others
-   also tint the plate, so the grade reads before the words do. These
-   plates ignore the opacity setting: coloured text needs the dark behind it. */
-.w.tier { --vc: ${C.ink3}; }
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: ${C.fg}; color: ${C.bg};
+  padding: 10px 16px; white-space: nowrap; }
+.fig { font-family: ${FONT}; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lab { font-size: 12px; line-height: 18px; color: #c4c4c4; }
+/* The verdict, as on the dashboard: white words, and the square full stop and the
+   edge in the state colour (--vc). An uptier colours its number, a full uptier
+   everything. These plates ignore the opacity setting: coloured text needs the
+   dark behind it. */
+.w.tier { --vc: #a0a0a0; background: rgb(${PLATE}); border-color: var(--vc); }
+.w.tier[data-state="wait"] { background: rgb(${PLATE} / var(--bg)); border-color: rgb(245 245 245 / .22); }
 .w.tier[data-state="part"], .w.tier[data-state="up"] { --vc: ${C.yellow}; }
 .w.tier[data-state="full"] { --vc: ${C.red}; }
 .w.tier[data-state="down"] { --vc: ${C.green}; }
-.w.tier[data-state="part"] { border-color: var(--vc); background: rgba(15,16,17,.92); }
-.w.tier[data-state="up"], .w.tier[data-state="full"], .w.tier[data-state="down"] { border-color: var(--vc);
-  background: color-mix(in srgb, color-mix(in srgb, var(--vc) 18%, ${C.s1}) 92%, transparent); }
 .w.tier[data-state="full"] { box-shadow: inset 0 0 0 1px var(--vc); }
-.tier .v { display: flex; align-items: center; gap: 8px; font-size: 22px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; }
-.tier .v::before { content: ""; flex: none; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--vc); }
-.tier[data-state="up"] .v::before, .tier[data-state="full"] .v::before, .tier[data-state="down"] .v::before { background: var(--vc); }
-.tier[data-state="part"] .v, .tier[data-state="up"] .v { color: ${C.yellow}; }
-.tier[data-state="full"] .v { color: #ff9090; }
-.tier[data-state="down"] .v { color: #7be396; }
-.tier .sub { margin-top: 4px; font-size: 13px; line-height: 1.2; font-variant-numeric: tabular-nums; color: ${C.ink2}; }
-.w.tier.mini { padding: 4px 10px 4px 8px; border-radius: 999px; }
-.tier.mini .v { gap: 7px; font-size: 14px; line-height: 1.25; letter-spacing: -.01em; }
-.tier.mini .v::before { width: 9px; height: 9px; }
+.tier .v { font: 700 26px/28px ${FONT}; letter-spacing: -.02em; text-transform: lowercase; }
+.tier .dot { display: inline-block; width: .2em; height: .2em; margin-left: .08em; background: var(--vc); }
+.tier[data-state="part"] .dot { background: none; box-shadow: inset 0 0 0 .05em var(--vc); }
+.tier[data-state="up"] .n, .tier[data-state="full"] .v { color: var(--vc); }
+.tier .sub { margin-top: 2px; font-size: 12px; line-height: 18px; color: #c4c4c4; }
+.w.tier.mini { padding: 3px 9px 4px; }
+.tier.mini .v { font-size: 15px; line-height: 18px; letter-spacing: 0; }
 .tier.mini .sub { display: none; }
 /* Alerts keep a solid fill: they have to be caught in the middle of a fight. */
-.w.alerts { padding: 0; border: 0; border-radius: 0; background: none; display: grid; gap: 6px; justify-items: inherit; text-shadow: none; }
-.alert { padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); font: 600 16px/1.2 ${FONT}; letter-spacing: -.01em; background: rgba(15,16,17,var(--bg)); }
-.alert.warn { background: ${C.yellow}; border-color: ${C.yellow}; color: ${C.onColor}; }
-.alert.critical { background: ${C.red}; border-color: ${C.red}; color: ${C.onColor}; animation: blink .9s steps(2) infinite; }
+.w.alerts { padding: 0; border: 0; background: none; display: grid; gap: 4px; justify-items: inherit; text-shadow: none; }
+.alert { padding: 7px 12px; border: 1px solid rgb(245 245 245 / .22); font: 700 17px/20px ${FONT}; background: rgb(${PLATE} / var(--bg)); }
+.alert.warn { background: ${C.yellow}; border-color: ${C.yellow}; color: ${C.bg}; }
+.alert.critical { background: ${C.red}; border-color: ${C.red}; color: ${C.bg}; animation: blink .9s steps(2) infinite; }
 @keyframes blink { 50% { opacity: .45; } }
-.grid2 { display: grid; grid-template-columns: auto auto; gap: 3px 14px; align-items: baseline; }
-.grid2 .fig { font-size: 16px; line-height: 1.15; text-align: right; }
-.grid2 .fig small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: ${C.ink2}; margin-left: 3px; }
+.grid2 { display: grid; grid-template-columns: auto auto; gap: 1px 16px; align-items: baseline; }
+.grid2 .fig { font-size: 16px; line-height: 20px; text-align: right; }
+.grid2 .fig small { font: 400 12px/18px ${MONO}; color: #c4c4c4; margin-left: 4px; }
 .grid2 .wep { color: ${C.yellow}; }
 .grid2 .neg { color: #ff8080; }
-.lineup .hd { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
-.lineup .r { display: grid; grid-template-columns: 8px 32px auto; gap: 7px; align-items: center; padding: 1px 0; font-size: 13px; }
-.lineup .r i { width: 8px; height: 8px; border-radius: 50%; background: ${C.red}; }
+.lineup .hd { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 2px; }
+.lineup .r { display: grid; grid-template-columns: 8px 34px auto; gap: 8px; align-items: center; line-height: 20px; }
+.lineup .r i { width: 8px; height: 8px; background: ${C.red}; }
 .lineup .r .fig { font-size: 14px; text-align: right; }
-.lineup .r.below { color: ${C.ink2}; }
+.lineup .r.below { color: #c4c4c4; }
 .lineup .r.below i { background: none; box-shadow: inset 0 0 0 1.5px ${C.red}; }
 .w.chat { max-width: 460px; white-space: normal; display: grid; gap: 3px; }
-.spots .r { display: flex; gap: 14px; margin-top: 4px; align-items: baseline; }
-.spots .fig { font-size: 19px; line-height: 1.1; margin-right: 4px; }
+.spots .r { display: flex; gap: 14px; align-items: baseline; }
+.spots .fig { font-size: 20px; line-height: 24px; margin-right: 4px; }
 .spots .fig.sub { font-size: 15px; }
-.spots .r .lab { min-width: 44px; }
+.spots .r .lab { min-width: 40px; }
 .spots .you { color: ${C.yellow}; }
 .spots .foe { color: #ff8080; }
-.chat .l { font-size: 13px; }
-.chat .s { color: ${C.blue}; font-weight: 600; }
+.chat .s { color: ${C.blue}; }
 @media (prefers-reduced-motion: reduce) { .alert.critical { animation: none; } }
 `;
 const style = document.createElement("style");
@@ -83,6 +82,9 @@ root.append(col);
 const ORDER = ["alerts", "tier", "spots", "flight", "fuel", "lineup", "chat"] as const;
 /** Below this the plates let bright sky through the labels. */
 const MIN_OPACITY = 0.6;
+/** The setting, moved halfway to solid: the plates are black first, and only the
+ *  brightest sky shows through a little. */
+const plateAlpha = (opacity: number) => 0.5 + Math.min(1, Math.max(MIN_OPACITY, opacity)) / 2;
 /** The best-spot widget is for planning your first drive, then it goes away. */
 const SPOTS_FOR_S = 90;
 
@@ -166,7 +168,7 @@ function render(s: Snapshot) {
   const edit = s.overlay_edit;
   document.body.classList.toggle("edit", edit);
   document.body.style.zoom = String(o.scale || 1);
-  document.body.style.setProperty("--bg", String(Math.min(1, Math.max(MIN_OPACITY, o.opacity ?? 0.8))));
+  document.body.style.setProperty("--bg", String(plateAlpha(o.opacity ?? 0.8)));
   const right = o.anchor === "right";
   col.classList.toggle("right", right);
   col.style.left = right ? "" : "20px";
@@ -188,7 +190,8 @@ function render(s: Snapshot) {
     const top = t.top_min == null ? "?" : t.top_min === t.top_max ? br(t.top_min) : `${br(t.top_min)}–${br(t.top_max)}`;
     const head = tierShort(t);
     const sub = t.status === "too_early" ? `You ${br(t.my_br)} · top ${top} · ${t.seen} counted` : `You ${br(t.my_br)} · top ${t.status === "uptier" ? `≥ ${br(t.top_min)}` : top} · ${t.seen} counted`;
-    tierHtml = `<div class="v">${esc(head)}</div><div class="sub">${esc(sub)}</div>`;
+    const words = head.split(" "), end = words.pop()!;
+    tierHtml = `<div class="v">${esc(words.join(" "))} <span class="n">${esc(end)}<i class="dot"></i></span></div><div class="sub">${esc(sub)}</div>`;
     const key = `${s.match_id}|${state}|${head}`;
     if (key !== tierKey) { tierKey = key; tierSince = Date.now(); }
     mini = !edit && Date.now() - tierSince > SHRINK_AFTER_MS;

@@ -132,9 +132,16 @@ export interface Perf {
   climb?: Record<string, Record<string, number>>;
 }
 
+/** The desktop app's updater. A `version` means a newer one was found. */
+export interface UpdateInfo {
+  step: "off" | "checking" | "current" | "available" | "downloading" | "ready" | "installing" | "failed";
+  version: string | null;
+  /** It goes in without a click. */
+  by_itself: boolean;
+}
+
 export interface Snapshot {
-  /** A newer desktop app version ready to install, from GitHub Releases. */
-  update_available: string | null;
+  update: UpdateInfo;
   connected: boolean; in_battle: boolean; battle_time_s: number; army: string | null;
   mode: "arcade" | "realistic" | "simulator"; player_name_set: boolean;
   vehicle: VehicleView | null;
@@ -284,19 +291,16 @@ export function sideOf(o: MapObj): Side {
 
 /** The palette of style.css, for canvases and the overlay (no stylesheet there). */
 export const C = {
-  canvas: "#010102", s1: "#0f1011", s2: "#141516", s3: "#191a1b", s4: "#1f2022",
-  hair: "#23252a", hair2: "#34343a", ink: "#f7f8f8", ink2: "#d0d6e0", ink3: "#8a8f98", dim: "#62666d",
-  lav: "#5e6ad2", lavInk: "#a4adff",
-  yellow: "#f2c94c", blue: "#4ea7fc", red: "#eb5757", green: "#27a644", greenInk: "#4cc26a",
-  onColor: "#0b0b0c",
+  bg: "#0a0a0a", ln: "#222222", ln2: "#444444", fg: "#f5f5f5", mu: "#8c8c8c",
+  yellow: "#f2c94c", blue: "#4ea7fc", red: "#ff5c5c", green: "#10b981",
 } as const;
-export const FONT = '"SF Pro Display", -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif';
-export const MONO = '"Cascadia Mono", ui-monospace, Menlo, monospace';
+export const FONT = '"Space Grotesk", system-ui, sans-serif';
+export const MONO = '"Cascadia Mono", Consolas, ui-monospace, Menlo, monospace';
 
 export const SIDE_COLORS: Record<Side, string> = {
   player: C.yellow,
   friendly: C.blue,
   squad: C.green,
   enemy: C.red,
-  neutral: C.ink2,
+  neutral: C.fg,
 };

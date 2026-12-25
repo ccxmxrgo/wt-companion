@@ -1,6 +1,6 @@
 // Minimal canvas line chart: shared x axis, one y axis per series, markers.
 
-import { C, FONT, MONO } from "./common";
+import { C, MONO } from "./common";
 
 export interface Series { name: string; color: string; values: (number | null)[]; unit?: string }
 export interface Marker { x: number; color: string; label: string }
@@ -15,8 +15,8 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   c.scale(dpr, dpr);
   c.clearRect(0, 0, W, H);
   if (xs.length < 2) {
-    c.fillStyle = C.ink3;
-    c.font = `400 14px ${FONT}`;
+    c.fillStyle = C.mu;
+    c.font = `400 13px ${MONO}`;
     c.fillText("No samples recorded for this match.", 16, 28);
     return;
   }
@@ -28,8 +28,8 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   const px = (x: number) => pad.l + ((x - x0) / (x1 - x0 || 1)) * (W - pad.l - pad.r);
 
   // grid + x labels (mm:ss)
-  c.strokeStyle = C.hair;
-  c.fillStyle = C.ink3;
+  c.strokeStyle = C.ln;
+  c.fillStyle = C.mu;
   c.lineWidth = 1;
   c.font = `400 12px ${MONO}`;
   c.textAlign = "center";
@@ -45,17 +45,17 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
   c.textAlign = "start";
   c.beginPath(); c.moveTo(pad.l, H - pad.b + 0.5); c.lineTo(W - pad.r, H - pad.b + 0.5); c.stroke();
 
-  // Legend: a dot and a name per series, each as wide as its own text.
+  // Legend: a square and a name per series, each as wide as its own text.
   // On a phone it starts at the edge, and loses the units only if it must.
-  c.font = `400 13px ${FONT}`;
+  c.font = `400 12px ${MONO}`;
   const full = series.map((s) => (s.unit ? `${s.name} (${s.unit})` : s.name));
   const wide = (names: string[]) => names.reduce((n, t) => n + 14 + c.measureText(t).width + 18, -18);
   const names = wide(full) <= W - 24 ? full : series.map((s) => s.name);
   let lx = Math.max(12, Math.min(pad.l, W - 12 - wide(names)));
   series.forEach((s, si) => {
     c.fillStyle = s.color;
-    c.beginPath(); c.arc(lx + 4, 18, 4, 0, 7); c.fill();
-    c.fillStyle = C.ink2;
+    c.fillRect(lx, 14, 8, 8);
+    c.fillStyle = C.fg;
     c.fillText(names[si], lx + 14, 22.5);
     lx += 14 + c.measureText(names[si]).width + 18;
   });
@@ -68,7 +68,7 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
     const py = (v: number) => H - pad.b - ((v - lo) / (hi - lo)) * (H - pad.t - pad.b);
     c.strokeStyle = s.color;
     c.lineWidth = 1.75;
-    c.lineJoin = "round";
+    c.lineJoin = "miter";
     c.beginPath();
     let pen = false;
     s.values.forEach((v, i) => {
@@ -98,15 +98,15 @@ export function lineChart(canvas: HTMLCanvasElement, xs: number[], series: Serie
     c.setLineDash([]);
     c.fillStyle = m.color;
     c.save();
-    c.font = `400 12px ${FONT}`;
+    c.font = `400 12px ${MONO}`;
     // The label sits right of its line, or left of it when another marker or
     // the right axis is about to run over it.
     const crowded = X + 16 > W - pad.r || markers.some((o) => at(o) > X && at(o) - X < 18);
     c.translate(crowded ? X - 13 : X + 4, pad.t + 4);
     c.rotate(Math.PI / 2);
     c.lineWidth = 3;
-    c.lineJoin = "round";
-    c.strokeStyle = C.canvas;
+    c.lineJoin = "round"; // the dark edge under the letters
+    c.strokeStyle = C.bg;
     c.strokeText(m.label.slice(0, 40), 0, 0);
     c.fillText(m.label.slice(0, 40), 0, 0);
     c.restore();
@@ -121,20 +121,20 @@ export function trackChart(canvas: HTMLCanvasElement, pts: { x: number | null; y
   canvas.height = S * dpr;
   const c = canvas.getContext("2d")!;
   c.scale(dpr, dpr);
-  c.fillStyle = C.canvas;
+  c.fillStyle = C.bg;
   c.fillRect(0, 0, S, S);
   if (img && img.complete && img.naturalWidth) c.drawImage(img, 0, 0, S, S);
   const p = pts.filter((q) => q.x != null && q.y != null) as { x: number; y: number }[];
   if (p.length < 2) return;
   c.strokeStyle = C.yellow;
   c.lineWidth = 2;
-  c.lineJoin = "round";
+  c.lineJoin = "miter";
   c.beginPath();
   p.forEach((q, i) => (i ? c.lineTo(q.x * S, q.y * S) : c.moveTo(q.x * S, q.y * S)));
   c.stroke();
   c.fillStyle = C.green;
-  c.beginPath(); c.arc(p[0].x * S, p[0].y * S, 5, 0, 7); c.fill();
+  c.fillRect(p[0].x * S - 5, p[0].y * S - 5, 10, 10);
   c.fillStyle = C.red;
   const e = p[p.length - 1];
-  c.beginPath(); c.arc(e.x * S, e.y * S, 5, 0, 7); c.fill();
+  c.fillRect(e.x * S - 5, e.y * S - 5, 10, 10);
 }

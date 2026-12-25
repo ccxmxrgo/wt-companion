@@ -10,26 +10,25 @@ const css = `
 /* dvh and the safe-area insets: as a home-screen app the page runs full-bleed,
    under the notch and the home indicator. */
 body.mapbody { overflow: hidden; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
-#bar { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center;
-       padding: calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left));
-       min-height: 52px; background: rgb(1 1 2 / .8); backdrop-filter: blur(12px); border-bottom: 1px solid var(--hair);
-       font: 400 15px/1.3 var(--ui); font-variant-numeric: tabular-nums; color: var(--ink-2); }
-#bar .v { font-size: 17px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
-#bar .idle { font-weight: 500; color: var(--ink); }
+#bar { display: flex; gap: 6px 24px; flex-wrap: wrap; align-items: center;
+       padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));
+       min-height: 53px; border-bottom: 1px solid var(--ln); font-variant-numeric: tabular-nums; color: var(--mu); }
+#bar .v, #bar .idle { font: 700 18px/24px var(--sans); letter-spacing: -.01em; color: var(--fg); }
+#bar .idle { text-transform: lowercase; }
 /* min-height 0: without it the canvas's own pixel height becomes the flex
    minimum and the map never shrinks after a resize or a phone rotation. */
-#map { flex: 1; min-height: 0; width: 100%; display: block; background: var(--canvas); touch-action: none; }
-.zoomer { position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(52px + env(safe-area-inset-bottom)); display: grid; gap: 6px; }
+#map { flex: 1; min-height: 0; width: 100%; display: block; background: var(--bg); touch-action: none; }
+.zoomer { position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(52px + env(safe-area-inset-bottom)); display: grid; border: 1px solid var(--ln2); background: var(--bg); }
 .zoomer[hidden] { display: none; }
-.zoomer button { width: 48px; height: 48px; display: grid; place-items: center; padding: 0;
-                 border: 1px solid var(--hair2); border-radius: var(--r); background: var(--s4); color: var(--ink);
-                 font: 500 14px/1 var(--ui); cursor: pointer; transition: background-color .15s ease; }
-.zoomer button svg { width: 18px; height: 18px; }
-.zoomer button:hover { background: var(--hair2); }
-.zoomer button:active { background: var(--s3); }
+.zoomer button { width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; background: none;
+                 font-size: 20px; line-height: 1; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.zoomer button + button { border-top: 1px solid var(--ln2); }
+.zoomer button[data-z="fit"] { font-size: 13px; }
+.zoomer button:hover { background: var(--fg); color: var(--bg); }
+.zoomer button:focus-visible { outline-offset: -4px; }
 #hint[hidden] { display: none; }
-#hint { position: fixed; bottom: calc(10px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); font: 400 13px/1 var(--ui); color: var(--ink-2);
-        background: var(--s4); border: 1px solid var(--hair2); padding: 8px 12px; border-radius: var(--r); pointer-events: none; white-space: nowrap; }
+#hint { position: fixed; bottom: calc(10px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 18px; color: var(--fg);
+        background: var(--bg); border: 1px solid var(--ln2); padding: 6px 12px; pointer-events: none; white-space: nowrap; }
 `;
 const st = document.createElement("style");
 st.textContent = css;
@@ -106,7 +105,7 @@ window.addEventListener("resize", draw);
 
 const zoomer = document.createElement("div");
 zoomer.className = "zoomer";
-zoomer.innerHTML = `<button type="button" data-z="in" aria-label="Zoom in"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button><button type="button" data-z="out" aria-label="Zoom out"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg></button><button type="button" data-z="fit" aria-label="Fit the battle area">Fit</button>`;
+zoomer.innerHTML = `<button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Fit the battle area">fit</button>`;
 document.body.append(zoomer);
 const zoomBy = (k: "in" | "out" | "fit") => {
   if (k === "fit") { tm.fitGrid(); draw(); return; }
